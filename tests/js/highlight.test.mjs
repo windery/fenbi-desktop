@@ -467,8 +467,11 @@ test("站点重绘后文字变短、偏移对不上：那一条不画、不报�
   env.hover(500, 500);
 
   assert.deepEqual(counts(env), [1, 0, 0]);
-  assert.deepEqual(env.store.get(PRACTICE), [[0, 30, 38, 0], [1, 0, 5, 0]], "对不上只是先不画，存档不动");
+  await env.tick();
+  // 第二笔写在第一笔回执之后才发，按那时的整份（重绘后对不上的那条已退回待恢复，排在后面）
+  assert.deepEqual(env.store.get(PRACTICE), [[1, 0, 5, 0], [0, 30, 38, 0]], "对不上只是先不画，存档不动");
   env.drag(t2, 6, 9, at(80, 100));
+  await env.tick();
   assert.deepEqual(env.store.get(PRACTICE), [[1, 0, 5, 0], [1, 6, 9, 0], [0, 30, 38, 0]], "之后的写入也把它带上");
   void t1;
 });
@@ -491,6 +494,7 @@ test("标记按练习存给 Rust：只存题号、题内偏移、颜色", async 
   env.drag(t2, 0, 5, at(10, 100));
   const later = env.textNode(env.element("p", "", q1));
   env.drag(t1, 15, 3, at(80, 10), later);
+  await env.tick();
 
   assert.deepEqual(env.store.get(PRACTICE), [
     [0, 2, 7, 0],
@@ -519,10 +523,13 @@ test("右键删除、Shift+右键换色都写回；删光了写空列表（Rust 
   env.drag(t1, 0, 5, at(10, 10));
   env.drag(t2, 0, 5, at(10, 100));
   env.contextMenu(20, 15, { shiftKey: true });
+  await env.tick();
   assert.deepEqual(env.store.get(PRACTICE), [[0, 0, 5, 1], [1, 0, 5, 0]]);
   env.contextMenu(20, 105);
+  await env.tick();
   assert.deepEqual(env.store.get(PRACTICE), [[0, 0, 5, 1]]);
   env.contextMenu(20, 15);
+  await env.tick();
   assert.equal(env.store.has(PRACTICE), false);
   assert.deepEqual(env.calls.at(-1), { command: "write_practice_marks", args: { practice: PRACTICE, generation: 1, marks: [] } });
 });
@@ -806,7 +813,7 @@ test("站点按钮用 mousedown.preventDefault 保住了旧选区：单击它不
   assert.equal(dragged.click.defaultPrevented, true);
 });
 
-test("写入被 Rust 拒（超限 / 磁盘写不进去）：页面上的标记留着、不往页面里加提示；下一次改动整份重试，落盘一致", async () => {
+test("写入被 Rust 拒（超限 / 磁盘写不进去）：页面上的标记留着、不往页面里加提示；下一次改动按整份再写，没存上的一起带上，落盘一致", async () => {
   for (const reason of ["标记没保存上：这份练习的标记太多了（最多 500 处）", "标记没保存上：写入本机文件失败"]) {
     const store = new Map([[PRACTICE, [[1, 0, 5, 2]]]]);
     const backend = marksBackend(store);
@@ -905,6 +912,18 @@ test("highlight.js 和 page-settings.js 的每个挂接点都在：注入、热�
   const onLoad = lib.slice(lib.indexOf(".on_page_load({"), lib.indexOf("handle_page_event(&shared, payload.event()"));
   assert.match(onLoad, /settings::apply_script/, "lib.rs 的 on_page_load 要推当前设置");
   assert.doesNotMatch(onLoad, /PageLoadEvent::(Finished|Started)/, "每个页面加载事件都推（Started 提交时、Finished 补推），不能只挑 Finished");
+
+  // 设置和「清除全部」的通知只推给粉笔来源的文档（settings.rs 的 push_allowed），站外导航不推。
+  let sites = 0;
+  for (const file of ["lib.rs", "settings.rs", "marks.rs"]) {
+    const source = read(`src-tauri/src/${file}`);
+    for (const match of source.matchAll(/\.eval\((settings::)?apply_script\(|__fenbiClearMarks\(\{generation\}\)/g)) {
+      sites++;
+      const before = source.slice(Math.max(0, match.index - 400), match.index);
+      assert.match(before, /push_allowed\(/, `${file} 里往内容 WebView 推「${match[0]}」之前要先过 settings::push_allowed（只推给粉笔来源的文档）`);
+    }
+  }
+  assert.equal(sites, 3, "推送点：页面加载、保存设置、清除全部（新增推送点时把它也纳入这条检查）");
 });
 
 /* ── 第 2 轮审查退回的守卫（WP-77） ─────────────────────── */
@@ -914,24 +933,55 @@ const B = "exercise:another";
 const B_PATH = "/ti/exam/exercise/another";
 const A_PATH = "/ti/exam/exercise/1_3e_2k95rs8";
 
-/** 写入先不交给 Rust：由测试决定什么时候交付（交付时 Rust 按「那一刻」的地址认练习）。 */
+/**
+ * 写入先不交给 Rust，由测试决定两个时刻：arrive() = Rust 这时处理最早那笔（按「那一刻」的地址认练习），
+ * deliver() = 把最早那笔的回执交给页面（还没 arrive 的这时才到 Rust）；deliverLatest() 交付最晚发出的那笔，
+ * fail(reason) 让最早那笔以写失败（超限 / 磁盘）回来。
+ */
 function holdWrites(store) {
   const backend = marksBackend(store);
   const held = [];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
   return {
     held,
     invoke(command, args, context) {
       if (command !== "write_practice_marks") return backend(command, args, context);
-      return new Promise((resolve, reject) => held.push(() => backend(command, args, context).then(resolve, reject)));
+      return new Promise((resolve, reject) => {
+        const entry = { args, result: null };
+        entry.arrive = () =>
+          (entry.result ??= backend(command, args, context).then(
+            () => ({ ok: true }),
+            (reason) => ({ ok: false, reason })
+          ));
+        entry.release = async () => {
+          const result = await entry.arrive();
+          if (result.ok) resolve(null);
+          else reject(result.reason);
+          await settle();
+        };
+        entry.fail = async (reason) => {
+          reject(reason);
+          await settle();
+        };
+        held.push(entry);
+      });
+    },
+    arrive() {
+      return held[0].arrive();
     },
     async deliver() {
-      held.shift()();
-      await new Promise((resolve) => setImmediate(resolve));
+      await held.shift().release();
+    },
+    async deliverLatest() {
+      await held.pop().release();
+    },
+    async fail(reason) {
+      await held.shift().fail(reason);
     },
   };
 }
 
-test("#1 在 A 改完标记、站点立刻 SPA 换到 B，A 的写这时才交付（整份 / 空列表）：被拒，A、B 两份存档都不串；回到 A 时整份重试", async () => {
+test("#1 在 A 改完标记、站点立刻 SPA 换到 B，A 的写这时才交付（整份 / 空列表）：被拒，A、B 两份存档都不串；被拒的那份丢掉，回到 A 时界面就是 A 的存档", async () => {
   for (const edit of ["add", "deleteAll"]) {
     const store = new Map([[A, [[0, 0, 5, 0]]], [B, [[1, 2, 7, 1]]]]);
     const rust = holdWrites(store);
@@ -957,12 +1007,15 @@ test("#1 在 A 改完标记、站点立刻 SPA 换到 B，A 的写这时才交�
     env.advance(500);
     assert.deepEqual(counts(env), [0, 1, 0], `${edit}：B 照常恢复`);
 
+    const before = writes(env).length;
     env.history.pushState(null, "", A_PATH);
     renderQuestions(env, b.questions);
     env.advance(500);
     await env.tick();
-    while (rust.held.length) await rust.deliver();
-    assert.deepEqual(store.get(A), edit === "add" ? [[0, 0, 5, 0], [0, 8, 12, 0]] : undefined, `${edit}：回到 A 后被拒的那份整份重试`);
+    env.advance(500);
+    assert.deepEqual(counts(env), [1, 0, 0], `${edit}：回到 A，界面就是 A 的存档（被拒的那笔按 ADR 0004 丢掉）`);
+    assert.equal(writes(env).length, before, `${edit}：被拒的那份不重试`);
+    assert.deepEqual(store.get(A), [[0, 0, 5, 0]]);
     assert.deepEqual(store.get(B), [[1, 2, 7, 1]], `${edit}：B 一直没动`);
   }
 });
@@ -1174,4 +1227,330 @@ test("待恢复的标记只在题目里的节点变了之后才重找，同一�
   env.advance(500);
   assert.equal(env.document.treeWalkers, 1, "题目变了：重找一次，500 条共用一次扫描");
   assert.equal(store.get(A).length, 500, "对不上的照样留在存档里");
+});
+
+/* ── 第 3 轮审查退回的守卫（WP-81）：写入单飞 + 最新整份，被 moved 拒的直接丢 ─────── */
+
+/** 在一处标记上右键删掉 / Shift+右键换色。 */
+function edit(env, kind, text) {
+  env.rectsFor(text, at(10, 10));
+  return env.contextMenu(20, 15, { target: text.parentNode, shiftKey: kind === "recolor" });
+}
+
+/** 站点 SPA 换到 path，旧题目卸下、新题目画出来，等读档回来、恢复完。 */
+async function goTo(env, path, old) {
+  env.history.pushState(null, "", path);
+  const page = renderQuestions(env, old);
+  env.advance(500);
+  await env.tick();
+  env.advance(500);
+  return page;
+}
+
+test("WP-78 #1 在 A 删掉唯一一处、写到 Rust 时已在 B：被拒的删除丢掉不重试；回到 A 时界面就是 A 的存档（读档先于旧题卸下 / 回执晚于恢复两种顺序），回来后的删除照常落盘、重开不复活", async () => {
+  for (const order of ["读档先于旧题卸下", "回执晚于恢复"]) {
+    const store = new Map([[A, [[0, 0, 5, 0]]], [B, [[1, 2, 7, 1]]]]);
+    const rust = holdWrites(store);
+    const { env, q1, q2, t1 } = await practicePage({ store, invoke: rust.invoke });
+    env.rectsFor(t1, at(10, 10));
+    env.advance(500);
+    assert.deepEqual(counts(env), [1, 0, 0], `${order}：前提`);
+    edit(env, "delete", t1);
+    assert.deepEqual(rust.held.map((w) => w.args.marks), [[]]);
+
+    env.history.pushState(null, "", B_PATH);
+    const b = renderQuestions(env, [q1, q2]);
+    await rust.arrive(); // 写到 Rust 时地址已经是 B：被拒
+    if (order === "读档先于旧题卸下") await rust.deliver();
+    env.advance(500);
+    await env.tick();
+    env.advance(500);
+    assert.deepEqual(counts(env), [0, 1, 0], `${order}：B 照常恢复`);
+
+    const before = writes(env).length;
+    env.history.pushState(null, "", A_PATH);
+    let a;
+    if (order === "读档先于旧题卸下") {
+      env.advance(500);
+      await env.tick(); // A 的读档回来了，B 的题目还挂着
+      assert.deepEqual(counts(env), [0, 0, 0], `${order}：过渡中不画`);
+      a = renderQuestions(env, b.questions);
+      env.advance(500);
+    } else {
+      a = renderQuestions(env, b.questions);
+      env.advance(500);
+      await env.tick();
+      env.advance(500);
+      assert.deepEqual(counts(env), [1, 0, 0], `${order}：先按存档恢复`);
+      await rust.deliver(); // 被拒的回执这时才交到页面
+      env.advance(500);
+      await env.tick();
+    }
+    assert.deepEqual(counts(env), [1, 0, 0], `${order}：界面 = A 的存档`);
+    assert.equal(writes(env).length, before, `${order}：回到 A 后没改动就一笔不写（被拒的那份不重试、不合并）`);
+    assert.deepEqual(store.get(A), [[0, 0, 5, 0]]);
+    assert.deepEqual(store.get(B), [[1, 2, 7, 1]], `${order}：B 没动`);
+
+    edit(env, "delete", a.texts[0]);
+    while (rust.held.length) await rust.deliver();
+    assert.deepEqual(counts(env), [0, 0, 0]);
+    assert.equal(store.has(A), false, `${order}：回来之后的删除落盘`);
+    const reopened = await bootHighlight({ store });
+    renderQuestions(reopened);
+    reopened.advance(500);
+    await reopened.tick();
+    assert.deepEqual(counts(reopened), [0, 0, 0], `${order}：重开不复活`);
+  }
+});
+
+test("WP-78 #2 / WP-79 #2 回执逆序：每个页面同一时间只有一笔写在路上，旧快照盖不掉新快照", async () => {
+  // 同一份练习里先换色、再新增：第二笔等第一笔回执；每次都交付最晚发出的那笔
+  {
+    const store = new Map([[A, [[0, 0, 5, 0]]]]);
+    const rust = holdWrites(store);
+    const { env, t1 } = await practicePage({ store, invoke: rust.invoke });
+    env.rectsFor(t1, at(10, 10));
+    env.advance(500);
+    edit(env, "recolor", t1);
+    env.drag(t1, 8, 12, at(80, 10));
+    assert.equal(rust.held.length, 1, "第二笔等第一笔回执，不同时在路上");
+    while (rust.held.length) await rust.deliverLatest();
+    assert.deepEqual(store.get(A), [[0, 0, 5, 1], [0, 8, 12, 0]], "最终存档 = 界面");
+    assert.deepEqual(counts(env), [1, 1, 0]);
+  }
+  // 两笔改动都在 B 上被拒（WP-79 #2 的时序）：只发出过一笔，被拒之后不再发
+  {
+    const store = new Map([[A, [[0, 0, 5, 0]]], [B, [[1, 2, 7, 1]]]]);
+    const rust = holdWrites(store);
+    const { env, q1, q2, t1 } = await practicePage({ store, invoke: rust.invoke });
+    env.rectsFor(t1, at(10, 10));
+    env.advance(500);
+    edit(env, "recolor", t1);
+    env.drag(t1, 8, 12, at(80, 10));
+    assert.equal(rust.held.length, 1);
+    env.history.pushState(null, "", B_PATH);
+    const b = renderQuestions(env, [q1, q2]);
+    await rust.deliverLatest();
+    env.advance(500);
+    await env.tick();
+    env.advance(500);
+    assert.equal(rust.held.length, 0, "被拒之后不再发：换练习前没发出的那份随换练习丢掉");
+    assert.deepEqual(counts(env), [0, 1, 0]);
+
+    const before = writes(env).length;
+    const a = await goTo(env, A_PATH, b.questions);
+    assert.deepEqual(counts(env), [1, 0, 0], "回到 A：界面 = 存档（原色）");
+    assert.equal(writes(env).length, before);
+    assert.deepEqual(store.get(A), [[0, 0, 5, 0]]);
+    assert.deepEqual(store.get(B), [[1, 2, 7, 1]]);
+
+    env.drag(a.texts[0], 8, 12, at(80, 10));
+    while (rust.held.length) await rust.deliver();
+    assert.deepEqual(store.get(A), [[0, 0, 5, 0], [0, 8, 12, 0]], "回来之后的改动按整份落盘");
+  }
+});
+
+test("WP-79 #1 迟到的 moved 回执：不重写、不把旧快照并回来；回到 A 之后的删除和换色（回执前或回执后做的）都照常落盘", async () => {
+  for (const first of ["delete", "recolor"]) {
+    for (const later of ["delete", "recolor"]) {
+      for (const timing of ["回执前改", "回执后改"]) {
+        const label = `${first} → ${later}，${timing}`;
+        const store = new Map([[A, [[0, 0, 5, 0]]], [B, [[1, 2, 7, 1]]]]);
+        const rust = holdWrites(store);
+        const { env, q1, q2, t1 } = await practicePage({ store, invoke: rust.invoke });
+        env.rectsFor(t1, at(10, 10));
+        env.advance(500);
+        edit(env, first, t1);
+
+        env.history.pushState(null, "", B_PATH);
+        const b = renderQuestions(env, [q1, q2]);
+        await rust.arrive(); // 在 B 上被拒，回执还没交到页面
+        env.advance(500);
+        await env.tick();
+        env.advance(500);
+        const a = await goTo(env, A_PATH, b.questions);
+        assert.deepEqual(counts(env), [1, 0, 0], `${label}：回到 A 按存档画（原色）`);
+
+        const before = writes(env).length;
+        if (timing === "回执后改") {
+          await rust.deliver();
+          env.advance(500);
+          await env.tick();
+          assert.equal(writes(env).length, before, `${label}：迟到的 moved 不触发重写`);
+          assert.deepEqual(store.get(A), [[0, 0, 5, 0]]);
+          assert.deepEqual(counts(env), [1, 0, 0]);
+        }
+        edit(env, later, a.texts[0]);
+        if (timing === "回执前改") {
+          assert.equal(writes(env).length, before, `${label}：上一笔还在路上，先不发`);
+          await rust.deliver();
+        }
+        while (rust.held.length) await rust.deliver();
+        env.advance(500);
+        await env.tick();
+        assert.deepEqual(store.get(A), later === "delete" ? undefined : [[0, 0, 5, 1]], `${label}：存档 = 回来之后的改动`);
+        assert.deepEqual(counts(env), later === "delete" ? [0, 0, 0] : [0, 1, 0], `${label}：界面 = 存档`);
+        assert.deepEqual(store.get(B), [[1, 2, 7, 1]], `${label}：B 没动`);
+      }
+    }
+  }
+});
+
+test("WP-79 #3 回到 A 时读档先回来、A 的题目后挂上：过渡中一笔不写；挂上后界面 = 存档，之后的改动连同存档一起落盘", async () => {
+  const store = new Map([[A, [[0, 0, 5, 0]]], [B, [[1, 2, 7, 1]]]]);
+  const rust = holdWrites(store);
+  const { env, q1, q2, t1 } = await practicePage({ store, invoke: rust.invoke });
+  env.rectsFor(t1, at(10, 10));
+  env.advance(500);
+  env.drag(t1, 8, 12, at(80, 10));
+
+  env.history.pushState(null, "", B_PATH);
+  const b = renderQuestions(env, [q1, q2]);
+  await rust.deliver(); // 在 B 上被拒
+  env.advance(500);
+  await env.tick();
+  env.advance(500);
+
+  const before = writes(env).length;
+  env.history.pushState(null, "", A_PATH);
+  env.advance(500);
+  await env.tick(); // A 的读档回来了，B 的题目还挂着
+  env.advance(3000);
+  assert.equal(writes(env).length, before, "过渡中一笔不写");
+  assert.deepEqual(counts(env), [0, 0, 0]);
+
+  const a = renderQuestions(env, b.questions);
+  env.advance(500);
+  await env.tick();
+  assert.deepEqual(counts(env), [1, 0, 0], "界面 = A 的存档");
+  assert.equal(writes(env).length, before, "没改动就不写");
+  assert.deepEqual(store.get(A), [[0, 0, 5, 0]]);
+
+  env.drag(a.texts[1], 0, 3, at(10, 100));
+  while (rust.held.length) await rust.deliver();
+  assert.deepEqual(store.get(A), [[0, 0, 5, 0], [1, 0, 3, 0]]);
+  assert.deepEqual(store.get(B), [[1, 2, 7, 1]]);
+});
+
+test("同一份练习连改三次、第一笔还在路上：只再发一笔（按最新整份），最终存档 = 界面；第一笔写失败也照样发下一笔", async () => {
+  for (const first of ["成功", "写失败"]) {
+    const store = new Map();
+    const rust = holdWrites(store);
+    const { env, t1, t2 } = await practicePage({ store, invoke: rust.invoke });
+    env.drag(t1, 0, 3, at(10, 10));
+    env.drag(t1, 5, 9, at(80, 10));
+    env.drag(t2, 0, 5, at(10, 100));
+    assert.equal(writes(env).length, 1, `${first}：在路上时不再发`);
+    assert.deepEqual(rust.held[0].args.marks, [[0, 0, 3, 0]]);
+
+    if (first === "成功") await rust.deliver();
+    else await rust.fail("标记没保存上：写入本机文件失败");
+    assert.equal(writes(env).length, 2, `${first}：回执一到就发下一笔，不等下一次改动`);
+    assert.deepEqual(rust.held[0].args.marks, [[0, 0, 3, 0], [0, 5, 9, 0], [1, 0, 5, 0]], `${first}：发的是最新整份`);
+    await rust.deliver();
+    assert.equal(writes(env).length, 2, `${first}：中间两次改动没有各发一笔`);
+    assert.deepEqual(store.get(A), [[0, 0, 3, 0], [0, 5, 9, 0], [1, 0, 5, 0]]);
+    assert.deepEqual(counts(env), [3, 0, 0]);
+  }
+});
+
+test("A 的写还在路上就换到 B：B 的读档在过渡中回来时不画不写；B 题目挂上后标的，等 A 的 moved 回执一到就发出（moved 只丢 A 那份）", async () => {
+  const store = new Map([[A, [[0, 0, 5, 0]]], [B, [[1, 2, 7, 1]]]]);
+  const rust = holdWrites(store);
+  const { env, q1, q2, t1 } = await practicePage({ store, invoke: rust.invoke });
+  env.rectsFor(t1, at(10, 10));
+  env.advance(500);
+  env.drag(t1, 8, 12, at(80, 10));
+
+  env.history.pushState(null, "", B_PATH);
+  env.advance(500);
+  await env.tick(); // B 的读档回来，A 的题目还挂着
+  assert.deepEqual(counts(env), [0, 0, 0]);
+  const b = renderQuestions(env, [q1, q2]);
+  env.advance(500);
+  assert.deepEqual(counts(env), [0, 1, 0]);
+  env.drag(b.texts[0], 10, 14, at(80, 10));
+  assert.equal(rust.held.length, 1, "A 那笔还在路上，B 的先不发");
+
+  await rust.deliver(); // A 的写：在 B 上被拒
+  assert.equal(rust.held.length, 1, "回执一到就发 B 的");
+  assert.equal(rust.held[0].args.practice, B);
+  await rust.deliver();
+  assert.deepEqual(store.get(B), [[1, 2, 7, 1], [0, 10, 14, 0]]);
+  assert.deepEqual(store.get(A), [[0, 0, 5, 0]], "A 被拒的那笔丢掉");
+});
+
+test("回执到时地址刚好跳走、又在页面察觉之前跳回同一份练习：在路上时的改动在下一次检查时补发，不等下一次改动", async () => {
+  const store = new Map();
+  const rust = holdWrites(store);
+  const { env, t1 } = await practicePage({ store, invoke: rust.invoke });
+  env.drag(t1, 0, 3, at(10, 10));
+  env.drag(t1, 5, 9, at(80, 10));
+  env.history.pushState(null, "", B_PATH); // 没有事件、定时检查还没跑
+  await rust.deliver(); // 被拒；这时地址不是 A，第二笔先不发
+  assert.equal(rust.held.length, 0);
+  env.history.pushState(null, "", A_PATH);
+  env.advance(500);
+  assert.equal(rust.held.length, 1);
+  await rust.deliver();
+  assert.deepEqual(store.get(A), [[0, 0, 3, 0], [0, 5, 9, 0]]);
+});
+
+test("新题目已经出来、旧题目还没卸下：在旧题目上拖选放行（不画、不吞 click、零写入），在新题目上照常标", async () => {
+  const { env, t1 } = await practicePage();
+  env.history.pushState(null, "", B_PATH);
+  env.advance(500);
+  await env.tick();
+  const b = renderQuestions(env, []); // 旧的 q1、q2 还挂着
+  env.advance(500);
+  await env.tick();
+  const before = writes(env).length;
+
+  const old = env.drag(t1, 0, 5, at(10, 10));
+  assert.equal(old.click.defaultPrevented, false, "旧题目上的 click 照常交给站点");
+  assert.deepEqual(counts(env), [0, 0, 0], "不画临时高亮");
+  assert.equal(env.selection.rangeCount, 1, "选区留着");
+  await env.tick();
+  assert.equal(writes(env).length, before, "零写入");
+
+  const fresh = env.drag(b.texts[0], 0, 5, at(10, 10));
+  assert.equal(fresh.click.defaultPrevented, true);
+  assert.deepEqual(counts(env), [1, 0, 0]);
+  await env.tick();
+  assert.deepEqual(env.store.get(B), [[0, 0, 5, 0]]);
+});
+
+test("Shift+右键按在标记上：拦下 mousedown 的默认行为（WebKit 不会把原生选区从上一次单击处延伸过来），换色照常；别的按下都不拦", async () => {
+  const { env, t1, p1 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  env.click(); // 单击别处
+  const down = (x, y, partial) => env.mouseDown(x, y, { button: 2, target: p1, ...partial }).defaultPrevented;
+
+  assert.equal(down(20, 15, { shiftKey: true }), true, "Shift+右键按在标记上");
+  assert.equal(env.contextMenu(20, 15, { shiftKey: true, target: p1 }).defaultPrevented, true);
+  assert.deepEqual(counts(env), [0, 1, 0], "照常换色");
+
+  assert.equal(down(20, 15, {}), false, "不带 Shift 的右键按下不拦（删除不会扩选区）");
+  assert.equal(down(300, 15, { shiftKey: true }), false, "不在标记上不拦");
+  assert.equal(env.mouseDown(20, 15, { shiftKey: true, target: p1 }).defaultPrevented, false, "Shift+左键（站点或用户扩选区）不拦");
+  const layer = env.element("div", "buy-member-app-popup");
+  assert.equal(down(20, 15, { shiftKey: true, target: env.element("button", "", layer) }), false, "盖在标记上的弹层不拦");
+  press(env, V);
+  assert.equal(down(20, 15, { shiftKey: true }), false, "标记藏起来时不拦");
+});
+
+test("右键 / Shift+右键处理了一处标记：取消选区（macOS WebKit 发 contextmenu 前会先选中右键处的词，盖住刚换的颜色）；没处理的右键不动选区", async () => {
+  const { env, t1, t2, p1, p2 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  env.drag(t1, 8, 12, at(80, 10));
+  for (const [shiftKey, x] of [[true, 20], [false, 90]]) {
+    env.select(t1, 0, 2); // WebKit 替右键选中的词
+    assert.equal(env.contextMenu(x, 15, { shiftKey, target: p1 }).defaultPrevented, true);
+    assert.equal(env.selection.rangeCount, 0, `shift=${shiftKey}：选区取消`);
+  }
+  assert.deepEqual(counts(env), [0, 1, 0]);
+
+  env.select(t2, 0, 2);
+  assert.equal(env.contextMenu(20, 105, { target: p2 }).defaultPrevented, false, "不在标记上：菜单照常");
+  assert.equal(env.selection.rangeCount, 1, "选区不动");
 });

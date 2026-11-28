@@ -377,8 +377,11 @@ fn build_window(
                 // Windows ContentLoading、Linux Committed），这时就推，不等 Finished：页面上挂着一张
                 // 迟迟加载不完的图片时 Finished 一直不来，划词会一直不能用。Finished 再补推一次。
                 // 划词脚本收到推送之前不处理输入（page-settings.js 的 ready），整页重载后不会用旧设置。
-                let current = w.state::<settings::SettingsState>().current();
-                let _ = w.eval(settings::apply_script(&current));
+                // 站外文档（主 WebView 的同窗导航可以离开粉笔域）不推。
+                if settings::push_allowed(payload.url()) {
+                    let current = w.state::<settings::SettingsState>().current();
+                    let _ = w.eval(settings::apply_script(&current));
+                }
                 // Started 后立刻在锁外喊一次，让还在旧文档里的轮询重读 pending。
                 handle_page_event(&shared, payload.event(), shared.now_ms(), || {
                     refresh_page_decision(&w)

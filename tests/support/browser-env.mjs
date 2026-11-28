@@ -431,6 +431,14 @@ function matches(element, selectorList) {
 }
 
 /** 鼠标事件替身：记下有没有被 preventDefault / 拦下传播。 */
+/** 交给 passive 监听器的事件：其余照旧，只有 preventDefault() 是空操作。 */
+function passiveView(event) {
+  if (!event || typeof event !== "object") return event;
+  const view = Object.create(event);
+  view.preventDefault = () => {};
+  return view;
+}
+
 function mouseEvent(partial) {
   const event = {
     defaultPrevented: false,
@@ -608,8 +616,10 @@ export function createEnv(options = {}) {
   const window = {
     listeners: {},
     getSelection: () => selection,
-    addEventListener(type, fn) {
-      (window.listeners[type] ??= []).push(fn);
+    /* 和真浏览器一样：passive 监听器里的 preventDefault() 不生效。 */
+    addEventListener(type, fn, options) {
+      const passive = !!options && typeof options === "object" && options.passive === true;
+      (window.listeners[type] ??= []).push(passive ? (event) => fn(passiveView(event)) : fn);
     },
     dispatch(type, event) {
       for (const fn of window.listeners[type] ?? []) fn(event);
@@ -937,8 +947,10 @@ export function createEnv(options = {}) {
     },
 
     /** 鼠标按下、松开（左键），返回松开那次的事件。 */
-    mouseDown(x = 0, y = 0) {
-      window.dispatch("mousedown", { button: 0, clientX: x, clientY: y });
+    mouseDown(x = 0, y = 0, partial = {}) {
+      const event = mouseEvent({ button: 0, clientX: x, clientY: y, ...partial });
+      window.dispatch("mousedown", event);
+      return event;
     },
     mouseUp(x = 0, y = 0, partial = {}) {
       const event = mouseEvent({ button: 0, clientX: x, clientY: y, ...partial });

@@ -473,7 +473,11 @@ pub fn on_settings_saved(app: &tauri::AppHandle) {
 pub fn clear_practice_marks(webview: Webview, app: tauri::AppHandle) -> Result<(), String> {
     require_toolbar(webview.label())?;
     let generation = app.state::<MarksState>().clear()?;
-    if let Some(content) = app.get_webview(CONTENT) {
+    if let Some(content) = app.get_webview(CONTENT)
+        && content
+            .url()
+            .is_ok_and(|url| super::settings::push_allowed(&url))
+    {
         let _ = content.eval(format!(
             "window.__fenbiClearMarks && window.__fenbiClearMarks({generation});"
         ));
@@ -625,7 +629,7 @@ mod tests {
             Ok((g, "exercise:B".to_string(), vec![[1, 3, 4, 1]]))
         );
 
-        // 回到 A 后整份重试：只落在 A。
+        // 地址回到 A 后再写（页面回来之后的新改动）：只落在 A。
         let (retry, _) = deliver(at_a, vec![[0, 1, 2, 0], [0, 5, 9, 2]]);
         assert!(retry.is_ok());
         let reopened = MarksState::open(Some(path.clone()), ON, NOW);

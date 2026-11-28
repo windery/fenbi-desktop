@@ -13,7 +13,9 @@
  *     write_practice_marks 两条命令交给 Rust（marks.rs）存，只存「第几道题 + 题内文字偏移 + 颜色」，
  *     不存选中的文字；设置里「记住标记」关着时一条命令都不发。练习由 Rust 从页面当前地址认定；
  *     命令带上发起时的练习键只作声明，和 Rust 按地址认出来的不一致就被拒（回 moved），绝不写到别的练习上。
- *     被 moved 拒掉的那份改动按练习键留在内存里，回到那份练习时整份重试。
+ *     每个页面同一时间最多一笔写在路上，在路上时的新改动等回执到了再按最新整份发出；
+ *     被 moved 拒掉的那份直接丢掉、不留不重试：回到那份练习时磁盘存档是唯一真相，读回什么就画什么。
+ *     代价是改完不到一次写盘往返就换练习的那一笔会丢（ADR 0004 写明并接受）。
  *     写盘失败由 Rust 在工具栏上提示，这里不往页面加任何提示。
  *   - 每个文档在收到 Rust 推来的最新设置（page-settings.js 的 ready）之前什么都不做。
  *   - 站点 SPA 换练习时，在确认页面上的题目属于新练习（旧题目全部卸下，或出现了新题目）之前，
@@ -65,9 +67,6 @@
   var SHOW_TEXT = 4;
   /* 隔多久看一次：地址变了没有（站点用 pushState 换页不发事件），还有没恢复上的标记要不要再找。 */
   var WATCH_MS = 500;
-  /* Rust 回这个串：页面地址已经不是发起时那份练习了，这次读写作废（marks.rs 的 MOVED）。
-   * （代次过时回的是 "stale"：中间点过「清除全部」，那次写入本来就该丢，这里不用认它。） */
-  var MOVED = "moved";
   /* 站点弹层：role / aria-modal / <dialog>，或标签名、class 带这些词（实测有 login-web-modal、
    * fb-qrcode-login-modal、buy-member-app-popup）。焦点或点击落在里面时划词一律让路。 */
   var LAYER_WORD = /modal|dialog|popup|overlay/i;
@@ -89,16 +88,18 @@
   var pen = 0;
   /* 当前练习（exercise:<id> / memorize:<id>），不在做题页时为 null。 */
   var practice = null;
-  /* 这份练习存的标记读回来了没有；读回来之前的改动先记着（dirty），读回来合并后再写。 */
+  /* 这份练习存的标记读回来了没有。 */
   var loaded = false;
+  /* 这份练习有还没发出的改动（读回来之前、过渡中、上一笔写还在路上时的改动都先记在这里）。
+   * 发的时候按页面此刻的标记算整份，所以在路上时连改几次只发最新的那一份。换练习时清掉。 */
   var dirty = false;
+  /* 有一笔写在路上（不管是哪份练习的）：回执到了（成功、失败、被拒都算）才发下一笔。 */
+  var writing = false;
   var loadRun = 0;
   var loadFailed = false;
   /* Rust 那边的存储代次：读回来时拿到，写入时带上；「清除全部」后 Rust 推来新代次。 */
   var generation = 0;
   var lastPath = null;
-  /* 被 Rust 以 moved 拒掉（或发出前地址就变了）的整份改动：练习键 → 标记。回到那份练习时整份重试。 */
-  var unsaved = {};
   /* known：地址还没变时最后一次看到的题目容器（每次题目有增删、而地址还是上次那个时更新）。
    * 换练习时其中还挂在页面上的就是上一页的（stale）。它们全部卸下、或出现了不在这里面的新题目之前，
    * 算「过渡中」（waiting）：不恢复、不标、不删改、不写。新题目出现后旧的还没卸下时，旧的不算题目。
@@ -340,40 +341,31 @@
     }
   }
 
-  /* 整份写给 Rust，带上发起时的练习键：Rust 按页面当前地址认出来的不是这份就拒（MOVED），
-   * 这份改动按练习键留着，回到那份练习时整份重试。写失败（超限、磁盘）时页面上的标记照旧留着，
-   * Rust 在工具栏上提示；每次写都是整份，下一次改动自然把没存上的一起重试。
-   * 代次过时（刚清除全部）就作废，等 Rust 推来的清除。过渡中（题目还是上一份练习的）不写。 */
+  /* 记下「这份练习改过了」，能发就发。 */
   function save() {
-    if (!practice || !remembering() || waiting) return;
-    if (!loaded) {
-      dirty = true;
-      return;
-    }
-    var id = practice;
-    var list = records();
-    var at = generation;
-    dirty = false;
-    /* 地址已经换了而还没 sync：先记着，不发（Rust 那边也会拒）。 */
-    if (practiceOf(location.pathname) !== id) {
-      unsaved[id] = { generation: at, marks: list };
-      return;
-    }
-    call("write_practice_marks", { practice: id, generation: at, marks: list }).catch(function (reason) {
-      if (reason === MOVED) unsaved[id] = { generation: at, marks: list };
-    });
+    if (!practice || !remembering()) return;
+    dirty = true;
+    flush();
   }
 
-  /* 已经回到这份练习、存档也读回来了，而它还有一份被 moved 拒掉的改动（读回来之后才收到的拒绝）：并进来再写一次。
-   * 代次变过（中间清除过全部）的不要。 */
-  function retryUnsaved() {
-    var entry = practice && loaded && !waiting ? unsaved[practice] : null;
-    if (!entry || practiceOf(location.pathname) !== practice) return;
-    delete unsaved[practice];
-    if (entry.generation !== generation) return;
-    merge(entry.marks);
-    resolvePending();
-    save();
+  /* 把这份练习此刻的整份标记写给 Rust，带上发起时的练习键和代次。同一时间最多一笔在路上：
+   * 回执到了再看还有没有没发出的改动，有就按最新整份再发一笔（中间连改几次也只发一笔，不会有回执乱序覆盖）。
+   *   - 被 moved 拒（请求在路上时站点换了练习）：那一份丢掉，不留不重试；换练习时 dirty 已经清掉，
+   *     之后的 dirty 只会是新练习（或回来之后）的改动，照常发。
+   *   - 写失败（超限、磁盘）：页面上的标记照旧留着，Rust 在工具栏上提示；下一次改动按整份再写，没存上的一起带上。
+   *   - 代次过时（刚清除全部）：作废，Rust 推来的清除已经处理了页面。
+   * 存档还没读回来、过渡中（题目还是上一份练习的）、地址已经换了而还没 sync 时都先不发，dirty 留着；
+   * 读回来、过渡结束时主动发出（load 和 sync 里调这里），不等下一次改动。 */
+  function flush() {
+    if (!dirty || writing || !loaded || waiting || !practice || !remembering()) return;
+    if (practiceOf(location.pathname) !== practice) return;
+    dirty = false;
+    writing = true;
+    var done = function () {
+      writing = false;
+      flush();
+    };
+    call("write_practice_marks", { practice: practice, generation: generation, marks: records() }).then(done, done);
   }
 
   function validRecord(record) {
@@ -385,7 +377,8 @@
   }
 
   /* 读回这份练习存的标记：请求带上练习键，Rust 按当前地址认练习、不一致就拒；回 [代次, 实际读的练习, 标记]，
-   * 读的不是这份就不用。和读回来之前新标的合并；这份练习有被 moved 拒掉的整份改动时，用那份代替存档（整份重试）。
+   * 读的不是这份就不用。磁盘存档就是这份练习的真相：没有没发出的改动时，界面就是读回来的这些；
+   * 读回来之前就标了（dirty）时，新标的和存着的按位置合并后整份写回（读回来之前看不到存着的，不能当成删了）。
    * 读失败就不写，免得盖掉存着的，下一次 watch 再读。回来时已经换了练习、或中间清除过全部（loadRun 变了），这次结果作废。 */
   function load(id) {
     var run = ++loadRun;
@@ -398,16 +391,9 @@
       }
       generation = reply[0];
       loaded = true;
-      var list = reply[2];
-      var entry = unsaved[id];
-      delete unsaved[id];
-      if (entry && entry.generation === generation) {
-        list = entry.marks;
-        dirty = true;
-      }
-      merge(list);
+      merge(reply[2]);
       resolvePending();
-      if (dirty) save();
+      flush();
     }, function () {
       if (run === loadRun && practice === id) loadFailed = true;
     });
@@ -541,7 +527,7 @@
       domChanged = false;
       resolvePending();
     }
-    retryUnsaved();
+    flush();
     if (loadFailed && practice && !loaded && remembering() && !waiting) load(practice);
   }
 
@@ -572,11 +558,13 @@
 
   /* 一处标记只能属于一道题，否则「清当前题」会误删或删不掉：起点要落在某道题里，
    * 终点在同一道题里。全选这类两端都在题外的选区也不算。页面上认不出题目容器
-   * （站点改版）时不做这道检查（这时的标记算不出题号，不存盘）。 */
+   * （站点改版）时不做这道检查（这时的标记算不出题号，不存盘）。
+   * 换练习后新题目已经出来、旧题目还没卸下时，旧题目不算题目（和恢复用的 questions() 同一套）：在上面拖选放行、不标、不写。 */
   function withinOneQuestion(range) {
     if (!document.querySelector(QUESTION_SELECTOR)) return true;
     var question = closestQuestion(range.startContainer);
-    return !!question && question === closestQuestion(range.endContainer);
+    if (!question || question !== closestQuestion(range.endContainer)) return false;
+    return !stale || stale.indexOf(question) < 0;
   }
 
   /* 把选区标成当前笔色；选区正好是已有的一处就不重复标（按键模式下给它换色）。
@@ -739,7 +727,17 @@
     return [r.startContainer, r.startOffset, r.endContainer, r.endOffset];
   }
 
+  /* Shift+右键按在一处标记上（换色手势）：拦下这次 mousedown 的默认行为。否则 WebKit 把 Shift+按下当成
+   * 「把选区延伸到这里」，从上一次单击的位置拉出一片原生选区（WKWebView 实测）。别的按下都不拦。 */
   function onMouseDown(e) {
+    if (e.button === 2) {
+      if (!e.shiftKey) return;
+      sync();
+      if (!active() || hidden) return;
+      var mark = markAt(e.clientX, e.clientY);
+      if (mark && pointsAtMark(e, mark)) e.preventDefault();
+      return;
+    }
     if (e.button !== 0) return;
     suppressClick = false;
     press = { before: boundaries() };
@@ -768,7 +766,9 @@
     e.stopImmediatePropagation();
   }
 
-  /* 右键点在标记上：删掉这一处（Shift+右键换色），不弹菜单。不在标记上就什么都不做，菜单照常。 */
+  /* 右键点在标记上：删掉这一处（Shift+右键换色），不弹菜单。不在标记上就什么都不做，菜单照常。
+   * 处理了就取消选区：macOS 的 WebKit 在发 contextmenu 之前先选中右键处的词（WKWebView 实测，拦不掉），
+   * 蓝色选中态会盖在刚换的颜色上（和拖选标完取消选区同一个理由）。 */
   function onContextMenu(e) {
     sync();
     if (!active() || hidden) return;
@@ -778,6 +778,8 @@
     e.stopPropagation();
     if (e.shiftKey) nextColor(mark);
     else removeMark(mark);
+    var selection = window.getSelection ? window.getSelection() : null;
+    if (selection) selection.removeAllRanges();
     save();
     setHovered(markAtPointer());
   }
@@ -830,7 +832,6 @@
   window.__fenbiClearMarks = function (next) {
     clearLive();
     pending = [];
-    unsaved = {};
     dirty = false;
     loadRun++;
     loadFailed = false;
@@ -839,14 +840,14 @@
   };
 
   /* 站点 pushState 换练习不发事件：定时看一眼地址，变了就 sync（换练习、读存档、恢复），不等鼠标动。
-   * 还有没恢复上的标记、或还在过渡中时，题目里的节点变过才再看一次；没读成的存档、没存上的改动也在这里重试。
+   * 还有没恢复上的标记、或还在过渡中时，题目里的节点变过才再看一次；没读成的存档在这里重读，没发出的改动在这里补发。
    * 地址没变、什么都不用等时只比一次地址。 */
   function watch() {
     if (
       location.pathname !== lastPath ||
       ((pending.length || waiting) && domChanged) ||
       (loadFailed && practice) ||
-      (practice && loaded && unsaved[practice])
+      (dirty && !writing && loaded && !waiting)
     ) {
       sync();
     }
@@ -854,7 +855,7 @@
 
   var PASSIVE = { capture: true, passive: true };
   window.addEventListener("keydown", onKeyDown, true);
-  window.addEventListener("mousedown", onMouseDown, PASSIVE);
+  window.addEventListener("mousedown", onMouseDown, true);
   window.addEventListener("mouseup", onMouseUp, PASSIVE);
   window.addEventListener("click", onClick, true);
   window.addEventListener("contextmenu", onContextMenu, true);

@@ -60,7 +60,7 @@ pub fn credentials_from(cookie_names: Result<Vec<String>, ()>) -> Credentials {
 
 /// 回环地址：本地模拟站用的 host。两种 IPv6 写法都收，因为 JS 侧
 /// `location.hostname` 带方括号、Rust 侧 `Url::host_str` 不一定。
-fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
 }
 
@@ -85,7 +85,7 @@ pub fn entry_url_policy(scheme: &str, host: Option<&str>) -> Result<(), String> 
 }
 
 /// 这个 host 是不是粉笔（含任意子域）。
-fn is_fenbi_host(host: &str) -> bool {
+pub(crate) fn is_fenbi_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     host == "fenbi.com" || host.ends_with(".fenbi.com")
 }

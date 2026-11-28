@@ -334,7 +334,19 @@ impl SettingsState {
     }
 }
 
-/// 把当前设置推给粉笔页面（`page-settings.js` 的入口）。
+/// 这个文档要不要推设置（以及「清除全部标记」的通知）：只推给粉笔来源的文档（`https://fenbi.com`、
+/// `https://*.fenbi.com`）。主 WebView 的同窗导航可以离开粉笔域，站外文档用不到也不该拿到这份偏好。
+/// debug 构建另外放行回环地址上的 http 假站点（同 `capabilities/dev/`，release 不带）。
+pub fn push_allowed(url: &tauri::Url) -> bool {
+    let host = url.host_str();
+    match url.scheme() {
+        "https" => host.is_some_and(super::login_state::is_fenbi_host),
+        "http" => cfg!(debug_assertions) && host.is_some_and(super::login_state::is_loopback_host),
+        _ => false,
+    }
+}
+
+/// 把当前设置推给粉笔页面（`page-settings.js` 的入口）。调用方先过 `push_allowed`。
 /// 文档刚提交时这段 eval 可能先于 initialization_script 执行：那时入口还没有，就把值放在
 /// `window.__fenbiLatestSettings`，page-settings.js 一开始接过去。
 pub fn apply_script(settings: &Settings) -> String {
@@ -364,7 +376,9 @@ pub fn save_feature_settings(
     require_toolbar(webview.label())?;
     let saved = app.state::<SettingsState>().save(settings)?;
     super::marks::on_settings_saved(&app);
-    if let Some(content) = app.get_webview(CONTENT) {
+    if let Some(content) = app.get_webview(CONTENT)
+        && content.url().is_ok_and(|url| push_allowed(&url))
+    {
         let _ = content.eval(apply_script(&saved));
     }
     Ok(saved)
@@ -373,6 +387,36 @@ pub fn save_feature_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_are_pushed_only_to_fenbi_documents() {
+        let allowed = |url: &str| push_allowed(&tauri::Url::parse(url).unwrap());
+        for url in [
+            "https://spa.fenbi.com/ti/exam/exercise/1",
+            "https://www.fenbi.com/spa/tiku/guide/catalog/xingce",
+            "https://fenbi.com/",
+            "https://SPA.FENBI.COM./x",
+        ] {
+            assert!(allowed(url), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "https://fenbi.com.example.com/",
+            "https://notfenbi.com/",
+            "http://spa.fenbi.com/ti/exam/exercise/1",
+            "about:blank",
+            "data:text/html,x",
+            "file:///tmp/x.html",
+        ] {
+            assert!(!allowed(url), "{url}");
+        }
+        // 本地假站点只在 debug 构建放行（cargo test 是 debug）
+        assert_eq!(
+            allowed("http://127.0.0.1:8850/ti/exam/exercise/1"),
+            cfg!(debug_assertions)
+        );
+        assert!(!allowed("http://example.com/"));
+    }
 
     #[test]
     fn defaults_match_the_fixture_the_js_tests_use() {
