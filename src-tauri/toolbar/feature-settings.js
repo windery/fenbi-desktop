@@ -1,10 +1,17 @@
-/* 设置页面里的「划词标记」「解析页左右分栏」两组（样子照 DESIGN.md）。
+/* 设置页面里的「划词标记」「解析页左右分栏」两组（样子照 DESIGN.md）。分两层：
  *
- * 由 toolbar.js 在打开设置页面时调用 window.__fenbiFeatureSettings(deps)：
- *   deps.call(command, args)  调 Rust（只用 feature_settings / save_feature_settings / clear_practice_marks）
- *   deps.keys                 shortcuts.js 的键位表，录快捷键时查和工具栏冲突没有
- * 返回 { element, load, handleKey }：element 是两组的容器；load() 读一次设置后画出来；
- * handleKey(event) 在录快捷键时吃掉按键（返回 true），工具栏自己的快捷键和 Esc 关设置页面就不会响应。
+ * window.__fenbiFeatureStore(call)：设置的数据和保存队列。toolbar.js 在工具栏 WebView 启动时建一个，
+ *   跟着这个 WebView 活着——设置页面关掉再打开，用的还是同一份队列和同一份「最新的本地意图」，
+ *   关掉之前还没确认的保存照常一个接一个发完，重新打开时界面画的就是队列里最新的意图。
+ *   call(command, args) 调 Rust（只用 feature_settings / save_feature_settings）。
+ *
+ * window.__fenbiFeatureSettings(deps)：设置页面开着时的那块界面，每次打开新建、关掉丢弃。
+ *   deps.store   上面那份数据
+ *   deps.call    调 Rust（只用 clear_practice_marks）
+ *   deps.keys    shortcuts.js 的键位表，录快捷键时查和工具栏冲突没有
+ * 返回 { element, load, handleKey, detach }：element 是两组的容器；load() 拿到设置后画出来（数据层还没读过才读一次）；
+ * handleKey(event) 在录快捷键时吃掉按键（返回 true），工具栏自己的快捷键和 Esc 关设置页面就不会响应；
+ * detach() 在设置页面关掉时调，之后保存的回执不再画到这块界面上。
  *
  * 每改一项就把整份设置交给 Rust 保存（Rust 校验、写盘、推给粉笔页面）。改动按操作顺序排队：
  * 界面按「Rust 确认过的那份 + 还没确认的改动依次套上」画，同一时间只有一个保存在路上，
@@ -46,34 +53,14 @@
     return mac ? mods.join("") + face : mods.concat(face).join("+");
   }
 
-  window.__fenbiFeatureSettings = function (deps) {
-    var call = deps.call;
-    var keys = deps.keys;
-    var mac = keys.isMac();
-    var root = el("div", "fenbi-features");
+  window.__fenbiFeatureStore = function (call) {
     /* confirmed：Rust 最后确认存下的那份；queue：还没确认的改动（按操作顺序）；
-     * sending：在路上的那次保存带了 queue 的前几条；settings：界面按它画 = confirmed 套上 queue。 */
+     * sending：在路上的那次保存带了 queue 的前几条；view：开着的设置页面（关着时为 null）。 */
     var confirmed = null;
+    var defaults = null;
     var queue = [];
     var sending = 0;
-    var settings = null;
-    var defaults = null;
-    var ui = {};
-    var recording = null;
-    var ids = 0;
-
-    function load() {
-      call("feature_settings").then(function (pair) {
-        if (!pair || !pair[0] || !pair[0].highlight) return;
-        confirmed = pair[0];
-        settings = copy(confirmed);
-        defaults = pair[1];
-        build();
-        paint();
-      }, function (error) {
-        console.error("功能设置读取失败", error);
-      });
-    }
+    var view = null;
 
     function intent() {
       var next = copy(confirmed);
@@ -83,44 +70,121 @@
       return next;
     }
 
-    function settled(groups) {
-      groups.forEach(function (group) {
-        if (!recording || recording.group !== group) showStatus(group, null);
+    /* 拿到设置后调 done。读过了就直接用手里的（还没确认的改动也在里面），不再问 Rust——
+     * 设置只有这个工具栏会改，问回来的反而可能比队列旧。读失败下次打开再读。 */
+    function load(done) {
+      if (confirmed) {
+        done();
+        return;
+      }
+      call("feature_settings").then(function (pair) {
+        if (!pair || !pair[0] || !pair[0].highlight) return;
+        if (!confirmed) {
+          confirmed = pair[0];
+          defaults = pair[1];
+        }
+        done();
+      }, function (error) {
+        console.error("功能设置读取失败", error);
       });
     }
 
-    /* 同一时间只发一个保存；回来后若还有排着的改动，再按最新意图发一次整份。 */
+    /* 同一时间只发一个保存；回来后若还有排着的改动，再按最新意图发一次整份。设置页面关着也照常发完。 */
     function pump() {
       if (sending || !queue.length) return;
       sending = queue.length;
-      var batch = queue.slice(0, sending);
-      var groups = batch.map(function (item) {
+      var groups = queue.slice(0, sending).map(function (item) {
         return item.group;
       });
       call("save_feature_settings", { settings: intent() }).then(function (saved) {
         queue.splice(0, sending);
         sending = 0;
         confirmed = saved;
-        settings = intent();
-        settled(groups);
-        paint();
+        if (view) view.saved(groups);
         pump();
       }, function (error) {
         console.error("功能设置保存失败", error);
         queue.splice(0, sending);
         sending = 0;
-        settings = intent();
-        showStatus(groups[groups.length - 1], "error", typeof error === "string" ? error : "设置保存失败，请重试");
-        paint();
+        if (view) view.rejected(groups[groups.length - 1], typeof error === "string" ? error : "设置保存失败，请重试");
         pump();
       });
     }
 
+    return {
+      load: load,
+      /* 界面按它画：Rust 确认过的那份套上还没确认的改动。 */
+      settings: function () {
+        return confirmed ? intent() : null;
+      },
+      defaults: function () {
+        return defaults;
+      },
+      change: function (group, mutate) {
+        queue.push({ group: group, mutate: mutate });
+        pump();
+      },
+      attach: function (next) {
+        view = next;
+      },
+      detach: function (old) {
+        if (view === old) view = null;
+      },
+    };
+  };
+
+  window.__fenbiFeatureSettings = function (deps) {
+    var store = deps.store;
+    var call = deps.call;
+    var keys = deps.keys;
+    var mac = keys.isMac();
+    var root = el("div", "fenbi-features");
+    /* settings：界面按它画（数据层的最新意图）；defaults 给「恢复默认」。 */
+    var settings = null;
+    var defaults = null;
+    var ui = {};
+    var recording = null;
+    var ids = 0;
+    var self = {
+      saved: function (groups) {
+        settings = store.settings();
+        settled(groups);
+        paint();
+      },
+      rejected: function (group, text) {
+        settings = store.settings();
+        showStatus(group, "error", text);
+        paint();
+      },
+    };
+
+    function load() {
+      store.attach(self);
+      store.load(function () {
+        if (!attached) return;
+        settings = store.settings();
+        defaults = store.defaults();
+        build();
+        paint();
+      });
+    }
+
+    var attached = true;
+    function detach() {
+      attached = false;
+      store.detach(self);
+    }
+
+    function settled(groups) {
+      groups.forEach(function (group) {
+        if (!recording || recording.group !== group) showStatus(group, null);
+      });
+    }
+
     function change(group, mutate) {
-      queue.push({ group: group, mutate: mutate });
-      settings = intent();
+      store.change(group, mutate);
+      settings = store.settings();
       paint();
-      pump();
     }
 
     /* ── 行和控件 ─────────────────────────────────────── */
@@ -467,6 +531,6 @@
       setDisabled(ui.widthLine, [ui.width], !s.enabled);
     }
 
-    return { element: root, load: load, handleKey: handleKey, keyLabel: keyLabel };
+    return { element: root, load: load, handleKey: handleKey, detach: detach, keyLabel: keyLabel };
   };
 })();

@@ -16,8 +16,10 @@
   var hasUpdate = false;
   var settingsOpen = false;
   var settingsPage = null;
-  /* 设置页面里「划词标记」「解析页左右分栏」两组（feature-settings.js），设置页面开着时才有。 */
+  /* 设置页面里「划词标记」「解析页左右分栏」两组（feature-settings.js）：界面只在设置页面开着时有，
+   * 数据和保存队列（featureStore）跟着这个工具栏 WebView 活着，关掉设置页面再打开不会丢、不会被旧队列盖掉。 */
   var features = null;
+  var featureStore = null;
   /* 「版本与更新」卡片的状态。check 只管手动检查：idle / checking / ok / error；
      已知的新版记在 newerVersion，启动时查到的和手动查到的都算。 */
   var currentVersion = "";
@@ -212,7 +214,8 @@
     head.appendChild(title);
     column.appendChild(head);
     column.appendChild(buildUpdateGroup());
-    features = window.__fenbiFeatureSettings({ call: call, keys: keys });
+    if (!featureStore) featureStore = window.__fenbiFeatureStore(call);
+    features = window.__fenbiFeatureSettings({ store: featureStore, call: call, keys: keys });
     column.appendChild(features.element);
     features.load();
     page.appendChild(column);
@@ -354,6 +357,7 @@
     if (settingsPage && !wantSettings) {
       host.removeChild(settingsPage);
       settingsPage = null;
+      if (features) features.detach();
       features = null;
       card = null;
     } else if (wantSettings && !settingsPage) {

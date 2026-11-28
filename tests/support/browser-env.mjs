@@ -180,6 +180,7 @@ class Element {
   appendChild(child) {
     this.children.push(child);
     child.parentNode = this;
+    notifyMutation(this, [child], []);
     return child;
   }
 
@@ -188,6 +189,7 @@ class Element {
     if (at < 0) this.children.push(child);
     else this.children.splice(at, 0, child);
     child.parentNode = this;
+    notifyMutation(this, [child], []);
     return child;
   }
 
@@ -195,7 +197,20 @@ class Element {
     const at = this.children.indexOf(child);
     if (at >= 0) this.children.splice(at, 1);
     child.parentNode = null;
+    notifyMutation(this, [], [child]);
     return child;
+  }
+
+  querySelector(selector) {
+    const visit = (el) => {
+      for (const child of el.children ?? []) {
+        if (child.nodeType === 1 && matches(child, selector)) return child;
+        const found = child.nodeType === 1 ? visit(child) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    return visit(this);
   }
 
   get parentElement() {
@@ -238,6 +253,16 @@ class Element {
   /* 记下最后一次被要求滚进视口时的参数（替身没有布局）。 */
   scrollIntoView(options) {
     this.scrolledIntoView = options ?? true;
+  }
+}
+
+/** MutationObserver 的替身：增删子节点时把记录交给挂在 <html> 上的观察者。
+ * 真浏览器在微任务里交付；这里同步交付（划词脚本的回调只记一个标记，下一个定时器或事件才用它，结果一样）。 */
+function notifyMutation(target, addedNodes, removedNodes) {
+  let root = target;
+  while (root.parentNode) root = root.parentNode;
+  for (const observer of root.observers ?? []) {
+    observer.callback([{ type: "childList", target, addedNodes, removedNodes }], observer);
   }
 }
 
@@ -532,9 +557,11 @@ export function createEnv(options = {}) {
     querySelector(selector) {
       return document.querySelectorAll(selector)[0] ?? null;
     },
-    /* 只支持划词脚本用到的：按文档顺序列出 root 里的文字节点。 */
+    /* 只支持划词脚本用到的：按文档顺序列出 root 里的文字节点。建了几个记在 treeWalkers 里（看有没有空转扫文字）。 */
+    treeWalkers: 0,
     createTreeWalker(root, whatToShow) {
       if (whatToShow !== 4) throw new Error("替身的 TreeWalker 只认 SHOW_TEXT");
+      document.treeWalkers++;
       const nodes = documentOrder(root).filter((node) => node.nodeType === 3 && root.contains(node));
       let at = -1;
       return {
@@ -682,6 +709,18 @@ export function createEnv(options = {}) {
   const highlightRegistry = new Map();
   const CSS = options.highlights === false ? {} : { highlights: highlightRegistry };
 
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(target) {
+      (target.observers ??= []).push(this);
+    }
+    disconnect() {
+      documentElement.observers = (documentElement.observers ?? []).filter((o) => o !== this);
+    }
+  }
+
   class FakeXhr {
     open(method, url) {
       network.push(`xhr ${method} ${url}`);
@@ -711,6 +750,7 @@ export function createEnv(options = {}) {
     setInterval: (fn, ms) => clock.setInterval(fn, ms),
     clearTimeout: (id) => clock.clear(id),
     clearInterval: (id) => clock.clear(id),
+    MutationObserver: options.mutationObserver === false ? undefined : FakeMutationObserver,
   };
 
   const names = Object.keys(sandbox);
@@ -720,7 +760,8 @@ export function createEnv(options = {}) {
     ? ["shortcuts.js", "feature-settings.js", "toolbar.js"].map((name) => readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar", name), "utf8")).join("\n")
     : pageSettingsSource(options.settings) + "\n" +
       (options.highlight ? readFileSync(path.join(REPO_ROOT, "src-tauri/highlight.js"), "utf8") : initSource());
-  new Function(...names, source)(...Object.values(sandbox));
+  // options.preload：在注入脚本之前先在同一个页面里跑的代码（模拟 Rust 的 eval 早于 initialization_script 到达）。
+  new Function(...names, (options.preload ?? "") + "\n" + source)(...Object.values(sandbox));
 
   const env = {
     clock,

@@ -11,9 +11,13 @@
  *   - 不记日志、不联网、不调站点接口。
  *   - 按练习落盘（2026-11-28 用户授权放开，仅限划词标记）：只经 read_practice_marks /
  *     write_practice_marks 两条命令交给 Rust（marks.rs）存，只存「第几道题 + 题内文字偏移 + 颜色」，
- *     不存选中的文字；设置里「记住标记」关着时一条命令都不发。命令不带练习 id：Rust 从页面当前地址认定练习。
+ *     不存选中的文字；设置里「记住标记」关着时一条命令都不发。练习由 Rust 从页面当前地址认定；
+ *     命令带上发起时的练习键只作声明，和 Rust 按地址认出来的不一致就被拒（回 moved），绝不写到别的练习上。
+ *     被 moved 拒掉的那份改动按练习键留在内存里，回到那份练习时整份重试。
  *     写盘失败由 Rust 在工具栏上提示，这里不往页面加任何提示。
  *   - 每个文档在收到 Rust 推来的最新设置（page-settings.js 的 ready）之前什么都不做。
+ *   - 站点 SPA 换练习时，在确认页面上的题目属于新练习（旧题目全部卸下，或出现了新题目）之前，
+ *     不恢复、不标记、不删改，免得把新练习的存档画到旧题目上、或在旧题目上删掉新练习的记录。
  *   - 浏览器不支持 CSS.highlights 时整个功能不出现。
  *   - 焦点在输入框、文本框、可编辑区域里，或在站点的弹层（对话框、弹窗）里时一律不拦键、不标记；
  *     只在真的生效时 preventDefault。右键只在点中的就是那处标记所在的题目时才处理。
@@ -28,7 +32,7 @@
  *   显示 / 隐藏键（默认 V）    隐藏全部标记（数据留着），再按恢复；隐藏时别的操作都不生效
  *   Shift+Delete / Shift+Backspace
  *                           清掉鼠标所在那道题的全部标记；页面上找不到题目容器
- *                           （站点改版）时清掉本页全部标记
+ *                           （站点改版）时只清掉本页画着的，不动存档
  * 鼠标离开这个 WebView（移到工具栏、窗口外）或窗口失焦后，悬停类按键都不再生效。
  */
 (function () {
@@ -61,8 +65,9 @@
   var SHOW_TEXT = 4;
   /* 隔多久看一次：地址变了没有（站点用 pushState 换页不发事件），还有没恢复上的标记要不要再找。 */
   var WATCH_MS = 500;
-  /* 写入时 Rust 回这个串：中间点过「清除全部」，这次写入作废（marks.rs 的 STALE）。 */
-  var STALE = "stale";
+  /* Rust 回这个串：页面地址已经不是发起时那份练习了，这次读写作废（marks.rs 的 MOVED）。
+   * （代次过时回的是 "stale"：中间点过「清除全部」，那次写入本来就该丢，这里不用认它。） */
+  var MOVED = "moved";
   /* 站点弹层：role / aria-modal / <dialog>，或标签名、class 带这些词（实测有 login-web-modal、
    * fb-qrcode-login-modal、buy-member-app-popup）。焦点或点击落在里面时划词一律让路。 */
   var LAYER_WORD = /modal|dialog|popup|overlay/i;
@@ -88,9 +93,22 @@
   var loaded = false;
   var dirty = false;
   var loadRun = 0;
+  var loadFailed = false;
   /* Rust 那边的存储代次：读回来时拿到，写入时带上；「清除全部」后 Rust 推来新代次。 */
   var generation = 0;
   var lastPath = null;
+  /* 被 Rust 以 moved 拒掉（或发出前地址就变了）的整份改动：练习键 → 标记。回到那份练习时整份重试。 */
+  var unsaved = {};
+  /* known：地址还没变时最后一次看到的题目容器（每次题目有增删、而地址还是上次那个时更新）。
+   * 换练习时其中还挂在页面上的就是上一页的（stale）。它们全部卸下、或出现了不在这里面的新题目之前，
+   * 算「过渡中」（waiting）：不恢复、不标、不删改、不写。新题目出现后旧的还没卸下时，旧的不算题目。
+   * 站点在改地址的同一刻就换好了题目（换练习前没来得及看一眼）时，换上的不在 known 里，不会被当成旧的。 */
+  var known = [];
+  var stale = null;
+  var waiting = false;
+  /* 题目里的节点或文字变过（MutationObserver）。待恢复的只在变过之后才重新找，免得每 500ms 扫一遍文字节点。 */
+  var observer = null;
+  var domChanged = true;
   /* 本次左键手势：按下时的选区边界。松手时选区和它不一样，才是这次拖出来的。 */
   var press = null;
   var suppressClick = false;
@@ -105,8 +123,9 @@
     return PRACTICE_PATH.test(location.pathname);
   }
 
+  /* 换练习后还在过渡中时也不算生效：页面上的题目还是上一份练习的。 */
   function active() {
-    return source.ready() && settings.enabled && onPracticePage();
+    return source.ready() && settings.enabled && onPracticePage() && !waiting;
   }
 
   function remembering() {
@@ -172,8 +191,13 @@
 
   /* ── 题内偏移 ─────────────────────────────────────────── */
 
+  /* 页面上的题目，按顺序。换练习后新题目出现、旧题目还没卸下的那一会儿，旧的不算。 */
   function questions() {
-    return document.querySelectorAll(QUESTION_SELECTOR);
+    var all = document.querySelectorAll(QUESTION_SELECTOR);
+    if (!stale) return all;
+    return Array.prototype.filter.call(all, function (el) {
+      return stale.indexOf(el) < 0;
+    });
   }
 
   function closestQuestion(node) {
@@ -218,9 +242,9 @@
     return { q: q, start: start, end: end };
   }
 
-  /* 按题内偏移在 root 里重建 Range；文字比偏移短（站点改了这道题）就返回 null。 */
-  function rangeAt(root, start, end) {
-    var nodes = textNodes(root);
+  /* 按题内偏移在 root 里重建 Range；文字比偏移短（站点改了这道题）就返回 null。
+   * nodes 是 root 里的文字节点（同一道题的多条标记共用一份，不必每条都扫一遍）。 */
+  function rangeAt(nodes, start, end) {
     var total = 0;
     var from = null;
     var to = null;
@@ -304,18 +328,52 @@
     return list;
   }
 
-  /* 整份写给 Rust。写失败（超限、磁盘）时页面上的标记照旧留着，Rust 在工具栏上提示；
-   * 每次写都是整份，下一次改动自然把没存上的一起重试。代次过时（刚清除全部）就作废，等 Rust 推来的清除。 */
+  /* 把一批记录并进待恢复的（和画着的、已在待恢复里的重复就跳过）。 */
+  function merge(list) {
+    for (var i = 0; list && i < list.length; i++) {
+      var record = list[i];
+      if (!validRecord(record)) continue;
+      var known = false;
+      for (var j = 0; j < marks.length && !known; j++) known = sameSpot(marks[j].spot, record);
+      for (var k = 0; k < pending.length && !known; k++) known = sameSpot({ q: pending[k][0], start: pending[k][1], end: pending[k][2] }, record);
+      if (!known) pending.push(record.slice());
+    }
+  }
+
+  /* 整份写给 Rust，带上发起时的练习键：Rust 按页面当前地址认出来的不是这份就拒（MOVED），
+   * 这份改动按练习键留着，回到那份练习时整份重试。写失败（超限、磁盘）时页面上的标记照旧留着，
+   * Rust 在工具栏上提示；每次写都是整份，下一次改动自然把没存上的一起重试。
+   * 代次过时（刚清除全部）就作废，等 Rust 推来的清除。过渡中（题目还是上一份练习的）不写。 */
   function save() {
-    if (!practice || !remembering()) return;
+    if (!practice || !remembering() || waiting) return;
     if (!loaded) {
       dirty = true;
       return;
     }
-    /* 地址已经换了而还没 sync：Rust 会按新地址认练习，这时写会写到别的练习上。 */
-    if (practiceOf(location.pathname) !== practice) return;
+    var id = practice;
+    var list = records();
+    var at = generation;
     dirty = false;
-    call("write_practice_marks", { generation: generation, marks: records() }).catch(function () {});
+    /* 地址已经换了而还没 sync：先记着，不发（Rust 那边也会拒）。 */
+    if (practiceOf(location.pathname) !== id) {
+      unsaved[id] = { generation: at, marks: list };
+      return;
+    }
+    call("write_practice_marks", { practice: id, generation: at, marks: list }).catch(function (reason) {
+      if (reason === MOVED) unsaved[id] = { generation: at, marks: list };
+    });
+  }
+
+  /* 已经回到这份练习、存档也读回来了，而它还有一份被 moved 拒掉的改动（读回来之后才收到的拒绝）：并进来再写一次。
+   * 代次变过（中间清除过全部）的不要。 */
+  function retryUnsaved() {
+    var entry = practice && loaded && !waiting ? unsaved[practice] : null;
+    if (!entry || practiceOf(location.pathname) !== practice) return;
+    delete unsaved[practice];
+    if (entry.generation !== generation) return;
+    merge(entry.marks);
+    resolvePending();
+    save();
   }
 
   function validRecord(record) {
@@ -326,44 +384,84 @@
     return record[1] < record[2] && record[3] < NAMES.length;
   }
 
-  /* 读回这份练习存的标记（Rust 按当前地址认练习，回 [代次, 标记]），和读回来之前新标的合并。
-   * 读失败就不写，免得盖掉存着的。回来时已经换了练习、或中间清除过全部（loadRun 变了），这次结果作废。 */
+  /* 读回这份练习存的标记：请求带上练习键，Rust 按当前地址认练习、不一致就拒；回 [代次, 实际读的练习, 标记]，
+   * 读的不是这份就不用。和读回来之前新标的合并；这份练习有被 moved 拒掉的整份改动时，用那份代替存档（整份重试）。
+   * 读失败就不写，免得盖掉存着的，下一次 watch 再读。回来时已经换了练习、或中间清除过全部（loadRun 变了），这次结果作废。 */
   function load(id) {
     var run = ++loadRun;
-    call("read_practice_marks").then(function (reply) {
+    loadFailed = false;
+    call("read_practice_marks", { practice: id }).then(function (reply) {
       if (run !== loadRun || practice !== id || practiceOf(location.pathname) !== id) return;
-      if (!reply || typeof reply[0] !== "number") return;
-      generation = reply[0];
-      var list = reply[1];
-      loaded = true;
-      for (var i = 0; list && i < list.length; i++) {
-        var record = list[i];
-        if (!validRecord(record)) continue;
-        var known = false;
-        for (var j = 0; j < marks.length && !known; j++) known = sameSpot(marks[j].spot, record);
-        if (!known) pending.push(record.slice());
+      if (!reply || typeof reply[0] !== "number" || reply[1] !== id) {
+        loadFailed = true;
+        return;
       }
+      generation = reply[0];
+      loaded = true;
+      var list = reply[2];
+      var entry = unsaved[id];
+      delete unsaved[id];
+      if (entry && entry.generation === generation) {
+        list = entry.marks;
+        dirty = true;
+      }
+      merge(list);
       resolvePending();
       if (dirty) save();
-    }, function () {});
+    }, function () {
+      if (run === loadRun && practice === id) loadFailed = true;
+    });
   }
 
-  /* 换了练习（或离开做题页）：清掉页面上的标记，读新练习存的。 */
+  /* 换了练习（或离开做题页）：清掉页面上的标记，读新练习存的。
+   * 地址变之前看到的题目还挂在页面上，那些是上一页的：先进入过渡，等它们卸下或新题目出现。 */
   function switchPractice(next) {
     clearLive();
     pending = [];
     practice = next;
     dirty = false;
     loadRun++;
+    loadFailed = false;
+    stale = null;
+    waiting = false;
+    var old = known.filter(function (el) {
+      return el.isConnected;
+    });
+    if (next && old.length) {
+      stale = old;
+      waiting = true;
+    }
+    domChanged = true;
     loaded = !(next && remembering());
     if (!loaded) load(next);
   }
 
-  /* 把存着的标记按偏移画上去。题目或文字还没画出来、偏移对不上的都留着等下次（WATCH_MS 一次），
-   * 不写盘：一次没找到不代表删了，写空会把存档抹掉。和已有标记重复的直接去掉（存的内容不变）。 */
+  function rememberQuestions() {
+    known = Array.prototype.slice.call(document.querySelectorAll(QUESTION_SELECTOR));
+  }
+
+  /* 过渡中：上一页的题目全部卸下，或出现了不是上一页的题目，就算换好了。 */
+  function settle() {
+    if (!stale) return;
+    stale = stale.filter(function (el) {
+      return el.isConnected;
+    });
+    if (!stale.length) {
+      stale = null;
+      waiting = false;
+    } else if (questions().length) {
+      waiting = false;
+    }
+    if (!waiting) rememberQuestions();
+  }
+
+  /* 把存着的标记按偏移画上去。题目或文字还没画出来、偏移对不上的都留着，等题目里的节点变了再找；
+   * 不写盘：一次没找到不代表删了，写空会把存档抹掉。和已有标记重复的直接去掉（存的内容不变）。
+   * 同一道题的文字节点只扫一遍，多条标记共用。 */
   function resolvePending() {
     if (!pending.length || !active()) return;
     var all = questions();
+    var index = {};
     var keep = [];
     for (var i = 0; i < pending.length; i++) {
       var record = pending[i];
@@ -371,7 +469,8 @@
       var duplicate = false;
       for (var j = 0; j < marks.length && !duplicate; j++) duplicate = sameSpot(marks[j].spot, record);
       if (duplicate) continue;
-      var range = root ? rangeAt(root, record[1], record[2]) : null;
+      if (root && !index[record[0]]) index[record[0]] = textNodes(root);
+      var range = root ? rangeAt(index[record[0]], record[1], record[2]) : null;
       if (range) addMark(range, record[3], { q: record[0], start: record[1], end: record[2] });
       else keep.push(record);
     }
@@ -392,19 +491,58 @@
       ) {
         removeMark(mark);
         if (mark.spot) pending.push([mark.spot.q, mark.spot.start, mark.spot.end, mark.color]);
+        domChanged = true;
       }
     }
   }
 
+  /* 题目里的节点或文字有没有变：变动落在某道题里，或增删的节点本身是（或含有）题目容器。 */
+  function touchesQuestion(nodes) {
+    for (var i = 0; nodes && i < nodes.length; i++) {
+      var node = nodes[i];
+      if (!node || node.nodeType !== 1) continue;
+      if (node.closest && node.closest(QUESTION_SELECTOR) === node) return true;
+      if (node.querySelector && node.querySelector(QUESTION_SELECTOR)) return true;
+    }
+    return false;
+  }
+
+  /* 题目里有变动：记下来（待恢复的、过渡中的下次再看）；地址还是上次那个时顺便记下现在的题目容器。 */
+  function watchDom() {
+    if (observer || typeof MutationObserver !== "function") return;
+    observer = new MutationObserver(function (list) {
+      var relevant = false;
+      for (var i = 0; i < list.length && !relevant; i++) {
+        var record = list[i];
+        relevant = !!closestQuestion(record.target) || touchesQuestion(record.addedNodes) || touchesQuestion(record.removedNodes);
+      }
+      if (!relevant) return;
+      domChanged = true;
+      if (location.pathname === lastPath && !waiting) rememberQuestions();
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  }
+
   /* 每次操作、鼠标移动、滚动、前进后退时先跑一遍；站点用 pushState 换页不发事件，watch 定时补上。
-   * 收到最新设置之前什么都不做。 */
+   * 收到最新设置之前什么都不做。重新找待恢复的、看过渡有没有结束，都只在题目里的节点变过之后做
+   * （没有 MutationObserver 时每次都做）。 */
   function sync() {
     if (!source.ready()) return;
+    watchDom();
+    var samePath = location.pathname === lastPath;
     lastPath = location.pathname;
     var next = practiceOf(location.pathname);
     if (next !== practice) switchPractice(next);
+    if (!observer) domChanged = true;
+    if (domChanged) settle();
+    if (!waiting && (!observer || !samePath)) rememberQuestions();
     prune();
-    resolvePending();
+    if (domChanged && active()) {
+      domChanged = false;
+      resolvePending();
+    }
+    retryUnsaved();
+    if (loadFailed && practice && !loaded && remembering() && !waiting) load(practice);
   }
 
   /* ── 操作 ─────────────────────────────────────────────── */
@@ -467,14 +605,14 @@
     return true;
   }
 
-  /* 「当前题」= 鼠标所在的那道题（<app-ti>）。鼠标不在任何一道题上、或已经离开内容区就不动；
-   * 页面上一个 <app-ti> 都没有（站点改版、选择器对不上）就清掉本页全部标记。 */
+  /* 「当前题」= 鼠标所在的那道题（<app-ti>）。鼠标不在任何一道题上、或已经离开内容区就不动。
+   * 只有指针命中具体某道题，才删这道题存着的标记。页面上一个 <app-ti> 都没有（站点改版，或题目还没画出来）时
+   * 只清掉本页画着的、不写盘：存档里的那些用户看不见，不能被一键抹掉，题目画出来后照常恢复。 */
   function clearQuestion() {
     if ((!marks.length && !pending.length) || !pointer) return false;
-    if (!document.querySelector(QUESTION_SELECTOR)) {
+    if (!questions().length) {
+      if (!marks.length) return false;
       clearLive();
-      pending = [];
-      save();
       return true;
     }
     var target = document.elementFromPoint ? document.elementFromPoint(pointer.x, pointer.y) : null;
@@ -661,19 +799,28 @@
     setHovered(null);
   }
 
-  /* Rust 推来设置（文档加载完成时一次，之后每次保存一次）：换颜色、开关、记住与否立即生效。
-   * 刚打开「记住标记」时先读回存着的再合并写入。 */
+  /* Rust 推来设置（文档提交、加载完成时各一次，之后每次保存一次）：换颜色、开关、记住与否立即生效。
+   * 刚打开「记住标记」时先读回存着的再合并写入（和画着的按位置去重）。
+   * 刚关掉时作废还在路上的读取，还没恢复上的存档记录也先不管（不画），重新打开时再读。 */
   source.subscribe(function (next) {
     var wasRemembering = remembering();
     settings = next.highlight;
     paintStyle();
     if (!settings.enabled) setHovered(null);
     applyVisibility();
+    if (wasRemembering && !remembering()) {
+      loadRun++;
+      loadFailed = false;
+      pending = [];
+      loaded = true;
+      dirty = false;
+    }
     if (!wasRemembering && remembering() && practice) {
       loaded = false;
       dirty = marks.length > 0;
       load(practice);
     }
+    domChanged = true;
     sync();
   });
 
@@ -683,16 +830,26 @@
   window.__fenbiClearMarks = function (next) {
     clearLive();
     pending = [];
+    unsaved = {};
     dirty = false;
     loadRun++;
+    loadFailed = false;
     loaded = true;
     if (typeof next === "number") generation = next;
   };
 
-  /* 站点 pushState 换练习不发事件：定时看一眼地址，变了就 sync（换练习、读存档、恢复），不等鼠标动；
-   * 还有没恢复上的标记时也再找一次。 */
+  /* 站点 pushState 换练习不发事件：定时看一眼地址，变了就 sync（换练习、读存档、恢复），不等鼠标动。
+   * 还有没恢复上的标记、或还在过渡中时，题目里的节点变过才再看一次；没读成的存档、没存上的改动也在这里重试。
+   * 地址没变、什么都不用等时只比一次地址。 */
   function watch() {
-    if (location.pathname !== lastPath || pending.length) sync();
+    if (
+      location.pathname !== lastPath ||
+      ((pending.length || waiting) && domChanged) ||
+      (loadFailed && practice) ||
+      (practice && loaded && unsaved[practice])
+    ) {
+      sync();
+    }
   }
 
   var PASSIVE = { capture: true, passive: true };

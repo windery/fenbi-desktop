@@ -5,7 +5,7 @@ description = "允许注入脚本重读当前登录判定（只读共享快照�
 commands.allow = ["current_login_decision"]
 
 # 划词标记按练习落盘（marks.rs，2026-11-28 用户授权，仅限划词标记）：只由 capabilities/practice-marks.json
-# 授给 spa.fenbi.com 上的 main WebView。命令不收练习 id，Rust 从调用方当前地址认定练习；
+# 授给 spa.fenbi.com 上的 main WebView。练习由 Rust 从调用方当前地址认定，命令带的练习键只作声明、不一致就拒绝；
 # 不能列举、不能删别的练习；写入由 Rust 校验结构与大小。
 [[permission]]
 identifier = "allow-practice-marks"

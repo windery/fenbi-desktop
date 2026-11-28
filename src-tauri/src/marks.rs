@@ -5,8 +5,10 @@
 //!   只存「第几道题 + 题内文字偏移 + 颜色 + 最后修改时间」，不存选中的文字。先写临时文件再改名。
 //! - 粉笔页面只拿到两条窄命令：读、写**当前这份练习**（`allow-practice-marks`，单独一份 capability
 //!   `capabilities/practice-marks.json`，只给 `https://spa.fenbi.com` 上的 main WebView）。
-//!   命令不收练习 id：Rust 从调用方 WebView 的当前地址认定练习（[`practice_of`]，和 highlight.js 的
-//!   PRACTICE_PATH 是同一条规则，`tests/fixtures/practice-urls.json` 锁住两边一致），地址不是做题页就拒绝。
+//!   练习由 Rust 从调用方 WebView 的当前地址认定（[`practice_of`]，和 highlight.js 的
+//!   PRACTICE_PATH 是同一条规则，`tests/fixtures/practice-urls.json` 锁住两边一致）。命令带上页面发起时的
+//!   练习键只作声明：和按地址认出来的不一致（请求在路上时站点 SPA 换了练习、或地址已不是做题页）就拒绝，
+//!   回 [`MOVED`]，绝不读写地址所指的另一份。读回值带上实际读的练习键，页面核对后才用。
 //!   写入时校验每条标记的结构、单个练习和整个文件的大小，超限直接拒绝。没有列举、删别的练习的能力。
 //! - 存储代次：读回 `[代次, 标记]`，写要带上读到的代次。「清除全部」把代次加一，清除之前发出的迟到写入一律拒绝。
 //! - 「记住标记」关着时两条命令都不碰文件，启动时也不读、不清过期；打开时才读文件并按保留天数清过期的。
@@ -38,6 +40,8 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const PRACTICE_HOST: &str = "spa.fenbi.com";
 /// 写入时带的代次已经过时（中间点过「清除全部」）。页面认这个串，不当成保存失败。
 pub const STALE: &str = "stale";
+/// 页面发起时的练习和地址现在所指的不是同一份。页面认这个串：读作废，写的那份改动留着、回到那份练习时重试。
+pub const MOVED: &str = "moved";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Entry {
@@ -320,12 +324,59 @@ fn require_content(label: &str) -> Result<(), String> {
     }
 }
 
-/// 调用方是 main WebView、当前地址是做题页：返回这份练习的键。
-fn caller_practice(label: &str, url: Option<tauri::Url>) -> Result<String, String> {
+/// 调用方是 main WebView、当前地址是做题页，且就是页面声明的那份练习：返回这份练习的键。
+/// 声明的和地址所指的不一致（含地址已经不是做题页）回 [`MOVED`]。
+fn caller_practice(label: &str, url: Option<tauri::Url>, declared: &str) -> Result<String, String> {
     require_content(label)?;
-    url.as_ref()
-        .and_then(practice_of)
-        .ok_or_else(|| "当前页面不是做题页".into())
+    if !valid_practice(declared) {
+        return Err("练习键的格式不对".into());
+    }
+    match url.as_ref().and_then(practice_of) {
+        Some(actual) if actual == declared => Ok(actual),
+        _ => Err(MOVED.into()),
+    }
+}
+
+/// 读命令的全部逻辑（不含取 WebView 地址）：回 `(代次, 实际读的练习, 标记)`。
+fn read_for_caller(
+    state: &MarksState,
+    label: &str,
+    url: Option<tauri::Url>,
+    declared: &str,
+    policy: Policy,
+    now: u64,
+) -> Result<(u64, String, Vec<Mark>), String> {
+    let practice = caller_practice(label, url, declared)?;
+    let (generation, marks) = state.read(&practice, policy, now);
+    Ok((generation, practice, marks))
+}
+
+/// 写命令的全部逻辑（不含取 WebView 地址）：先认练习、再看「记住标记」，最后写；失败时该告诉用户的交给 `notify`。
+#[allow(clippy::too_many_arguments)]
+fn write_for_caller(
+    state: &MarksState,
+    label: &str,
+    url: Option<tauri::Url>,
+    declared: &str,
+    generation: u64,
+    marks: Vec<Mark>,
+    policy: Policy,
+    now: u64,
+    notify: impl FnOnce(&str),
+) -> Result<(), String> {
+    let practice = caller_practice(label, url, declared)?;
+    if !policy.remember {
+        return Err("「记住标记」已关闭".into());
+    }
+    write_reporting(
+        state,
+        &practice,
+        generation,
+        marks,
+        policy.retention_days,
+        now,
+        notify,
+    )
 }
 
 fn policy(app: &tauri::AppHandle) -> Policy {
@@ -347,40 +398,44 @@ fn notify_toolbar(app: &tauri::AppHandle, text: &str) {
     ));
 }
 
-/// 粉笔页面：读当前这份练习的标记，回 `[代次, 标记]`。「记住标记」关着时不读文件，回空。
+/// 粉笔页面：读当前这份练习的标记，回 `[代次, 实际读的练习, 标记]`。`practice` 是页面发起时的练习，
+/// 和地址所指的不一致回 [`MOVED`]。「记住标记」关着时不读文件，回空。
 #[tauri::command]
 pub fn read_practice_marks(
     webview: Webview,
     app: tauri::AppHandle,
-) -> Result<(u64, Vec<Mark>), String> {
-    let practice = caller_practice(webview.label(), webview.url().ok())?;
-    Ok(app
-        .state::<MarksState>()
-        .read(&practice, policy(&app), now_ms()))
+    practice: String,
+) -> Result<(u64, String, Vec<Mark>), String> {
+    read_for_caller(
+        &app.state::<MarksState>(),
+        webview.label(),
+        webview.url().ok(),
+        &practice,
+        policy(&app),
+        now_ms(),
+    )
 }
 
-/// 粉笔页面：整份替换当前这份练习的标记。「记住标记」关着时拒绝、不碰文件；写盘失败时工具栏上提示一句。
+/// 粉笔页面：整份替换当前这份练习的标记。`practice` 是页面发起时的练习，和地址所指的不一致回 [`MOVED`]、不碰文件。
+/// 「记住标记」关着时拒绝、不碰文件；写盘失败时工具栏上提示一句。
 #[tauri::command]
 pub fn write_practice_marks(
     webview: Webview,
     app: tauri::AppHandle,
+    practice: String,
     generation: u64,
     marks: Vec<Mark>,
 ) -> Result<(), String> {
-    let practice = caller_practice(webview.label(), webview.url().ok())?;
-    let policy = policy(&app);
-    if !policy.remember {
-        return Err("「记住标记」已关闭".into());
-    }
-    let notify = |text: &str| notify_toolbar(&app, text);
-    write_reporting(
+    write_for_caller(
         &app.state::<MarksState>(),
+        webview.label(),
+        webview.url().ok(),
         &practice,
         generation,
         marks,
-        policy.retention_days,
+        policy(&app),
         now_ms(),
-        notify,
+        |text: &str| notify_toolbar(&app, text),
     )
 }
 
@@ -475,21 +530,27 @@ mod tests {
     fn only_the_page_on_a_practice_address_can_read_and_write() {
         let page = "https://spa.fenbi.com/ti/exam/exercise/a";
         assert_eq!(
-            caller_practice(CONTENT, Some(url(page))).unwrap(),
+            caller_practice(CONTENT, Some(url(page)), "exercise:a").unwrap(),
             "exercise:a"
         );
-        assert!(caller_practice(TOOLBAR, Some(url(page))).is_err());
+        assert!(caller_practice(TOOLBAR, Some(url(page)), "exercise:a").is_err());
         for other in [
             "https://spa.fenbi.com/ti/exam/solution/a",
             "https://www.fenbi.com/spa/tiku/guide/catalog",
             "https://x.fenbi.com/ti/exam/exercise/a",
         ] {
-            assert!(
-                caller_practice(CONTENT, Some(url(other))).is_err(),
+            assert_eq!(
+                caller_practice(CONTENT, Some(url(other)), "exercise:a"),
+                Err(MOVED.to_string()),
                 "{other}"
             );
         }
-        assert!(caller_practice(CONTENT, None).is_err());
+        assert!(caller_practice(CONTENT, None, "exercise:a").is_err());
+        // 声明的练习键本身不合法：不当成「换了练习」，直接拒
+        for bad in ["", "exercise:", "exercise:a/b", "other:a", "a"] {
+            let result = caller_practice(CONTENT, Some(url(page)), bad);
+            assert!(result.is_err() && result != Err(MOVED.to_string()), "{bad}");
+        }
     }
 
     #[test]
@@ -500,6 +561,7 @@ mod tests {
         let at_a = caller_practice(
             CONTENT,
             Some(url("https://spa.fenbi.com/ti/exam/exercise/A")),
+            "exercise:A",
         )
         .unwrap();
         state
@@ -508,6 +570,70 @@ mod tests {
         assert_eq!(read(&state, "exercise:A"), vec![[0, 1, 2, 0]]);
         assert_eq!(read(&state, "exercise:B"), Vec::<Mark>::new());
         assert_eq!(read(&state, "memorize:A"), Vec::<Mark>::new());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_request_sent_from_one_practice_and_delivered_after_an_spa_switch_touches_neither() {
+        // 页面在 A 改完标记，站点立刻 SPA 换到 B，A 的读写这时才到 Rust：地址已经是 B。
+        let path = temp_path("moved");
+        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let g = generation(&state);
+        state
+            .write("exercise:A", g, vec![[0, 1, 2, 0]], 30, NOW)
+            .unwrap();
+        state
+            .write("exercise:B", g, vec![[1, 3, 4, 1]], 30, NOW)
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let at_a = Some(url("https://spa.fenbi.com/ti/exam/exercise/A"));
+        let at_b = Some(url("https://spa.fenbi.com/ti/exam/exercise/B?x=1"));
+        let deliver = |at: Option<tauri::Url>, marks: Vec<Mark>| {
+            let mut notices = Vec::new();
+            let result = write_for_caller(
+                &state,
+                CONTENT,
+                at,
+                "exercise:A",
+                g,
+                marks,
+                ON,
+                NOW,
+                |text| notices.push(text.to_string()),
+            );
+            (result, notices)
+        };
+
+        // 整份替换、空列表（删光）都一样：拒绝、回 moved、不提示用户，两份磁盘快照都不动。
+        for marks in [vec![[0, 1, 2, 0], [0, 5, 9, 2]], vec![]] {
+            let (result, notices) = deliver(at_b.clone(), marks.clone());
+            assert_eq!(result, Err(MOVED.to_string()), "{marks:?}");
+            assert!(notices.is_empty());
+            assert_eq!(std::fs::read(&path).unwrap(), before, "{marks:?}");
+        }
+        assert_eq!(read(&state, "exercise:A"), vec![[0, 1, 2, 0]]);
+        assert_eq!(read(&state, "exercise:B"), vec![[1, 3, 4, 1]]);
+
+        // 跨练习交付的读：同样拒绝，不会把 B 的存档当成 A 的交给页面。
+        assert_eq!(
+            read_for_caller(&state, CONTENT, at_b.clone(), "exercise:A", ON, NOW),
+            Err(MOVED.to_string())
+        );
+        // 读回值带上实际读的练习键。
+        assert_eq!(
+            read_for_caller(&state, CONTENT, at_b, "exercise:B", ON, NOW),
+            Ok((g, "exercise:B".to_string(), vec![[1, 3, 4, 1]]))
+        );
+
+        // 回到 A 后整份重试：只落在 A。
+        let (retry, _) = deliver(at_a, vec![[0, 1, 2, 0], [0, 5, 9, 2]]);
+        assert!(retry.is_ok());
+        let reopened = MarksState::open(Some(path.clone()), ON, NOW);
+        assert_eq!(
+            read(&reopened, "exercise:A"),
+            vec![[0, 1, 2, 0], [0, 5, 9, 2]]
+        );
+        assert_eq!(read(&reopened, "exercise:B"), vec![[1, 3, 4, 1]]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

@@ -372,12 +372,13 @@ fn build_window(
         .on_page_load({
             let shared = Arc::clone(&shared);
             move |w, payload| {
-                // initialization_script 里是启动时的设置；之后改过的话，新文档加载完再推一次当前值。
-                // 划词脚本收到这一次推送之前不处理输入（page-settings.js 的 ready），整页重载后不会用旧设置。
-                if payload.event() == PageLoadEvent::Finished {
-                    let current = w.state::<settings::SettingsState>().current();
-                    let _ = w.eval(settings::apply_script(&current));
-                }
+                // initialization_script 里是启动时的设置；之后改过的话，新文档要拿到当前值。
+                // Started 在三个平台上都是新文档已经提交的时候（macOS didCommitNavigation、
+                // Windows ContentLoading、Linux Committed），这时就推，不等 Finished：页面上挂着一张
+                // 迟迟加载不完的图片时 Finished 一直不来，划词会一直不能用。Finished 再补推一次。
+                // 划词脚本收到推送之前不处理输入（page-settings.js 的 ready），整页重载后不会用旧设置。
+                let current = w.state::<settings::SettingsState>().current();
+                let _ = w.eval(settings::apply_script(&current));
                 // Started 后立刻在锁外喊一次，让还在旧文档里的轮询重读 pending。
                 handle_page_event(&shared, payload.event(), shared.now_ms(), || {
                     refresh_page_decision(&w)

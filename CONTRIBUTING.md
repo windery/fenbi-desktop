@@ -23,7 +23,7 @@
 | 窗口尺寸 | 首次启动最大化，之后由 `tauri-plugin-window-state` 恢复上次的尺寸与位置 |
 | 双 WebView 布局 | macOS / Windows 用 `set_bounds` 绝对定位；**Linux 另有一套**：tauri-runtime-wry 把子 WebView pack 进 GtkBox，`set_bounds` 是空操作，`toolbar.rs` 的 linux 版 `layout` 直接改 GTK packing（工具栏固定高、内容区 expand） |
 
-开发入口 `pnpm dev`（`scripts/dev-run.mjs`）三平台通用。清理旧实例时：macOS / Linux 用 `pkill -f target/debug/fenbi-desktop`；
+开发入口 `pnpm dev`（`scripts/dev-run.mjs`）三平台通用。别同时开两个 `pnpm dev`：两个开发版共用 `dev/` 下的设置和标记文件，会互相覆盖（正式版有单实例保护，且和开发版目录隔离）。清理旧实例时：macOS / Linux 用 `pkill -f target/debug/fenbi-desktop`；
 Windows 用 PowerShell，**只结束完整路径等于本仓库 `target\debug\fenbi-desktop.exe` 的进程**，因为已安装的正式版 exe 也叫 `fenbi-desktop.exe`，不能误杀。
 Windows 上的验证情况：清理旧实例、启动、不误杀同名 exe，这三项在 Windows 11 ARM64 虚拟机里实测过（编译步骤用替身短路）；
 在 Windows 真机上用 MSVC 原生 `cargo build` 这一步**未验证**。
@@ -388,12 +388,15 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
   以后加设置项老文件照样能读。默认值同时写在 `tests/fixtures/default-settings.json`，Rust 测试锁住两边一致，JS 测试拿它当「Rust 注入的设置」。
 - **谁能读写**：`feature_settings` / `save_feature_settings` 只授权给工具栏 WebView（`capabilities/toolbar.json`）。粉笔页面没有读设置的命令。
 - **怎么到粉笔页面**：`page-settings.js` 拼在 `initialization_script` 最前面，占位符换成启动时的设置；之后设置页面保存时、
-  以及每次页面加载完成（`PageLoadEvent::Finished`，因为 `initialization_script` 里还是启动时那份）时，Rust `eval`
-  `window.__fenbiApplySettings(新设置)`。`init.js`（分栏样式）和 `highlight.js` 订阅它，改了立即生效。
+  每个文档提交时（`PageLoadEvent::Started`：macOS 是 `didCommitNavigation`、Windows 是 `ContentLoading`、Linux 是 `Committed`，
+  都是新文档已经提交、页面资源还没加载完的时候）和加载完成时（`Finished`，补推一次），Rust `eval` `settings.rs` 的 `apply_script`。
+  `init.js`（分栏样式）和 `highlight.js` 订阅它，改了立即生效。
   `page-settings.js` 的 `ready()` 在收到这个文档的第一次推送之前是 false，`highlight.js` 在那之前不处理输入、不读写标记——
-  设置改过之后整页重载，新文档里烤进去的还是启动时那份，等加载完成的那一推才用最新的。分栏样式先按启动时那份画，收到推送再改。
+  设置改过之后整页重载，新文档里烤进去的还是启动时那份。提交时就推，所以页面上挂着一张迟迟加载不完的图片（`Finished` 一直不来）也不影响划词。
+  这段 eval 若早于 `initialization_script` 执行，值先放在 `window.__fenbiLatestSettings`，`page-settings.js` 一开始接过去。分栏样式先按启动时那份画，收到推送再改。
 - **设置页面**：`toolbar/feature-settings.js`。改动按操作顺序排队：界面按「Rust 确认过的那份 + 还没确认的改动依次套上」画，
   同一时间只有一个保存在路上，下一个保存从最新的本地意图算整份（连改两项不会互相盖掉）；某次被拒就只退回那一批，并在那一组底下说原因。
+  队列和最新意图（`__fenbiFeatureStore`）跟着工具栏 WebView 活着，设置页面的开关只建、拆那块界面：关掉时没确认的保存照常发完，重开时画的就是队列里最新的意图。
   快捷键录入框录的是 `Ctrl+Alt+Shift+Meta+<KeyboardEvent.code>` 的子集（字母、数字、F1–F12），拒绝和工具栏键位、
   系统常用键（mac 的 `⌘` + A/C/H/M/N/Q/T/V/W/X/Z，Windows / Linux 的 `Ctrl` + 同样的字母、`Alt+F4`）和本组别的键重复。
   工具栏键位和系统常用键是 `shortcuts.js` 里夹在注释中间的两段纯 JSON，`settings.rs` 用 `include_str!` 切出来解析，落盘校验和录入框查的是同一份。
@@ -431,7 +434,7 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
 | `Shift` + 右键 | 同上 | 这一处换下一种颜色（3 色循环） |
 | 切换笔色键（默认 `C`） | | 之后新标的用下一种颜色 |
 | 显示 / 隐藏键（默认 `V`） | | 把 3 组高亮从 `CSS.highlights` 登记表里拿掉 / 登记回去，标记数据留着；隐藏时别的操作都不生效 |
-| `Shift+Delete` / `Shift+Backspace` | 鼠标在一道题（`app-ti`）上 | 清掉这道题的全部标记；页面上一个 `app-ti` 都没有（站点改版）时清掉本页全部标记 |
+| `Shift+Delete` / `Shift+Backspace` | 鼠标在一道题（`app-ti`）上 | 清掉这道题的全部标记（含存着、暂时没画出来的）；页面上一个 `app-ti` 都没有（站点改版或题目还没画出来）时只清本页画着的，不写盘 |
 
 - **画法**：只用 CSS Custom Highlight API。3 个 `Highlight` 各管一种颜色（`fenbi-mark-1..3`），
   悬停的那一处另外登记进优先级更高的 `fenbi-mark-hover`，只加一条下划线。第一次标记时往页面加一条
@@ -458,21 +461,27 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
   不存选中的文字。题内偏移 = 这道题里所有文字节点长度之和（`TreeWalker` 数长度，不取文字），元素边界（三击整段）按「第 offset 个子节点之前」算。
   粉笔页面只拿到 `read_practice_marks` / `write_practice_marks` 两条命令：权限 `allow-practice-marks` 单独一份 capability
   （`capabilities/practice-marks.json`，`remote.urls` 只有 `https://spa.fenbi.com`，只给 main WebView），不挂在整个粉笔域的 `default` 上。
-  两条命令都**不收练习 id**：Rust 从调用方 WebView 的当前地址认定练习（`marks.rs` 的 `practice_of`，和 `highlight.js` 的 `PRACTICE_PATH` 同一条规则，
-  `tests/fixtures/practice-urls.json` 锁住两边），地址不是做题页就拒绝。写入整份替换当前练习，Rust 校验每条的结构（起点 < 终点、颜色 < 3、题号和偏移有上限）、
+  练习由 Rust 从调用方 WebView 的当前地址认定（`marks.rs` 的 `practice_of`，和 `highlight.js` 的 `PRACTICE_PATH` 同一条规则，
+  `tests/fixtures/practice-urls.json` 锁住两边，含主机大小写、显式 443、点路径段、userinfo 这些规范化行为）。两条命令带上页面**发起时**的练习键，只作声明：
+  和地址所指的不一致（请求在路上时站点 SPA 换了练习、或地址已不是做题页）就拒绝、回 `"moved"`，不读写地址所指的另一份。
+  读回 `[代次, 实际读的练习, 标记]`，页面核对练习键后才用。被 `moved` 拒掉的写，页面按练习键把那份整份改动留在内存里，回到那份练习时整份重试。写入整份替换当前练习，Rust 校验每条的结构（起点 < 终点、颜色 < 3、题号和偏移有上限）、
   单个练习最多 500 处、整个文件最多 2 MB（启动读文件也按 2 MB 封顶），超限拒绝、文件不动。
-  - **存储代次**：读回 `[代次, 标记]`，写入带上代次。「清除全部标记」由 Rust 删文件、代次加一，再 `eval` `window.__fenbiClearMarks(新代次)`：
+  - **存储代次**：读回的代次，写入时带上。「清除全部标记」由 Rust 删文件、代次加一，再 `eval` `window.__fenbiClearMarks(新代次)`：
     页面清掉画着的、待恢复的、待保存的，作废还在路上的读取；清除之前发出、之后才到的写入 Rust 按旧代次拒绝（回 `"stale"`，页面不当成失败）。
   - **写失败**（超限、磁盘）：页面上的标记留着，Rust 让工具栏的状态位显示一句「标记没保存上：……」（`toolbar.js` 的 `__fenbiShowError`），
     不往粉笔页面插任何东西；每次写都是整份，下一次改动自然连同没存上的一起重试。
   - 「记住标记」关着时脚本一条命令都不发，Rust 那边也不碰文件；**启动时也不读、不清过期**。打开时（设置保存后）才读文件并按「标记保留时长」清过期的练习。
     「清除全部标记」关着时照常可用。
-- **恢复**：进入一份练习时先读回存着的，题目画出来之后按偏移重建 `Range`。题目或文字还没画出来、偏移对不上的都留在「待恢复」里，每 500 毫秒再找一次，
-  **不写盘**——站点常常先挂空的 `app-ti`、过一会儿才填文字，一次没找到就写回会把存档抹掉。站点真改了某道题（文字变短）的那一条不画、一直留在存档里，按保留时长过期。
+- **恢复**：进入一份练习时先读回存着的，题目画出来之后按偏移重建 `Range`。题目或文字还没画出来、偏移对不上的都留在「待恢复」里，
+  题目里的节点或文字变了（`MutationObserver`）才再找一次，同一道题的多条共用一次文字节点扫描；静置、鼠标移动都不扫。**不写盘**——站点常常先挂空的 `app-ti`、过一会儿才填文字，一次没找到就写回会把存档抹掉。站点真改了某道题（文字变短）的那一条不画、一直留在存档里，按保留时长过期。
   读回来之前新标的先记着，读回来后合并再写，不覆盖存着的；读失败就不写。
 - **换页、站点重绘**：每次操作、鼠标移动、页面滚动和浏览器前进后退（`popstate`）时先检查一遍；站点用 `pushState` 换页不发事件，所以另有一个
-  500 毫秒的定时检查看地址变了没有，静置不动也会切换。练习变了就清掉页面上的标记、读新练习的；
-  节点被站点摘掉或换掉的那几处退回「待恢复」，按偏移重新画到新节点上。
+  500 毫秒的定时检查看地址变了没有，静置不动也会切换。练习变了就清掉页面上的标记、读新练习的。
+  **过渡期**：地址变之前看到的题目（`app-ti`）如果还挂在页面上，那是上一页的；在它们全部卸下、或出现了新题目之前，不恢复、不标、不删改、不写盘，
+  免得把新练习的存档画到旧题目上、在旧题目上一右键删掉新练习的记录。新题目先出现、旧的晚卸下时，旧的不算题号。
+  站点在改地址的同一刻就换好了题目时，换上的不在「地址变之前看到的」里，照常恢复。
+  站点 SPA 换练习时复用同一批 `app-ti` 节点、只换里面的字（推测不常见，真实页面没核实）的话，会一直停在过渡期，要刷新一下才能标。
+  同一份练习里节点被站点摘掉或换掉的那几处退回「待恢复」，按偏移重新画到新节点上。
   认失效时拿标记那一刻记下的四个边界比对，而不是只看范围塌没塌：Chromium 摘节点时把落在里面的边界挪到父节点，
   跨段标记的一端被换掉后范围不塌、两端也都还在文档里。
 - **不读题目数据**：只看选区的边界和文字节点的长度，不调 `toString()`。测试替身的 `Range` / `Selection` 被读文字时直接抛错。

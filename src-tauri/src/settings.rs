@@ -5,8 +5,8 @@
 //!   缺的字段按默认值补上，以后加设置项时老文件照样能读。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
 //! - 粉笔页面拿设置只有两条路，都是 Rust 主动推：启动时拼进 initialization_script
-//!   （`page-settings.js` 的 `__FENBI_SETTINGS__`），之后保存或页面加载完成时 `eval` 推一次新值。
-//!   页面在收到加载完成后的那次推送之前不处理划词输入（见 page-settings.js），免得整页重载后用旧设置。
+//!   （`page-settings.js` 的 `__FENBI_SETTINGS__`），之后保存时、每个文档提交时（Started）和加载完成时 `eval` 推一次新值。
+//!   页面在收到这个文档的第一次推送之前不处理划词输入（见 page-settings.js），免得整页重载后用旧设置。
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -128,6 +128,7 @@ fn json_block<'a>(source: &'a str, name: &str) -> Option<&'a str> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Binding {
     #[serde(default)]
     ctrl: u8,
@@ -165,26 +166,64 @@ impl Binding {
     }
 }
 
+const PLATFORMS: [&str; 2] = ["mac", "win"];
+
+/// 解析 shortcuts.js 的工具栏键位表和系统快捷键表：(mac, Windows / Linux)。
+/// 任何一段切不出来、不是 JSON、缺平台、多了不认识的字段或平台、键名映射不出 code、系统键写法不对，都返回原因。
+/// 测试 `the_reserved_tables_in_shortcuts_js_parse_completely` 锁住当前文件一条不漏。
+fn parse_reserved(source: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let bindings: BTreeMap<String, BTreeMap<String, Binding>> = json_block(source, "键位表")
+        .ok_or_else(|| "shortcuts.js 里切不出「键位表 JSON」那一段".to_string())
+        .and_then(|text| {
+            serde_json::from_str(text).map_err(|e| format!("键位表不是纯 JSON：{e}"))
+        })?;
+    let system: BTreeMap<String, Vec<String>> = json_block(source, "系统快捷键")
+        .ok_or_else(|| "shortcuts.js 里切不出「系统快捷键 JSON」那一段".to_string())
+        .and_then(|text| {
+            serde_json::from_str(text).map_err(|e| format!("系统快捷键表不是纯 JSON：{e}"))
+        })?;
+    if bindings.is_empty() {
+        return Err("键位表是空的".into());
+    }
+    let mut out = Vec::new();
+    for platform in PLATFORMS {
+        let mut keys = Vec::new();
+        for (action, per) in &bindings {
+            if let Some(extra) = per.keys().find(|p| !PLATFORMS.contains(&p.as_str())) {
+                return Err(format!("键位表「{action}」里有不认识的平台 {extra}"));
+            }
+            let binding = per
+                .get(platform)
+                .ok_or_else(|| format!("键位表「{action}」缺 {platform}"))?;
+            keys.push(binding.shortcut().ok_or_else(|| {
+                format!(
+                    "键位表「{action}」的 {platform} 键 {:?} 映射不出 code：在 settings.rs 的 Binding::shortcut 里补上",
+                    binding.key
+                )
+            })?);
+        }
+        let listed = system
+            .get(platform)
+            .ok_or_else(|| format!("系统快捷键表缺 {platform}"))?;
+        if let Some(bad) = listed.iter().find(|k| !valid_shortcut(k)) {
+            return Err(format!("系统快捷键表 {platform} 里的 {bad} 写法不对"));
+        }
+        keys.extend(listed.iter().cloned());
+        out.push(keys);
+    }
+    if let Some(extra) = system.keys().find(|p| !PLATFORMS.contains(&p.as_str())) {
+        return Err(format!("系统快捷键表里有不认识的平台 {extra}"));
+    }
+    let win = out.pop().unwrap_or_default();
+    let mac = out.pop().unwrap_or_default();
+    Ok((mac, win))
+}
+
 /// 划词快捷键不能占的键：(mac, Windows / Linux)。和设置页面录入框查的是同一份定义——
 /// shortcuts.js 的工具栏键位表和系统快捷键表（两段纯 JSON），这里 include_str! 进来解析。
-static RESERVED: LazyLock<(Vec<String>, Vec<String>)> = LazyLock::new(|| {
-    let source = include_str!("../toolbar/shortcuts.js");
-    let bindings: BTreeMap<String, BTreeMap<String, Binding>> = json_block(source, "键位表")
-        .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or_default();
-    let system: BTreeMap<String, Vec<String>> = json_block(source, "系统快捷键")
-        .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or_default();
-    let collect = |platform: &str| {
-        let mut keys: Vec<String> = bindings
-            .values()
-            .filter_map(|per| per.get(platform).and_then(Binding::shortcut))
-            .collect();
-        keys.extend(system.get(platform).cloned().unwrap_or_default());
-        keys
-    };
-    (collect("mac"), collect("win"))
-});
+/// 解析失败由测试拦在合并前（见 [`parse_reserved`]）。
+static RESERVED: LazyLock<(Vec<String>, Vec<String>)> =
+    LazyLock::new(|| parse_reserved(include_str!("../toolbar/shortcuts.js")).unwrap_or_default());
 
 fn reserved_shortcuts(mac: bool) -> &'static [String] {
     if mac { &RESERVED.0 } else { &RESERVED.1 }
@@ -295,13 +334,15 @@ impl SettingsState {
     }
 }
 
-/// 把当前设置推给粉笔页面（`page-settings.js` 的入口）。页面上没有这个入口（不是粉笔页面）时什么都不做。
+/// 把当前设置推给粉笔页面（`page-settings.js` 的入口）。
+/// 文档刚提交时这段 eval 可能先于 initialization_script 执行：那时入口还没有，就把值放在
+/// `window.__fenbiLatestSettings`，page-settings.js 一开始接过去。
 pub fn apply_script(settings: &Settings) -> String {
-    format!(
-        "window.__fenbiApplySettings && window.__fenbiApplySettings({});",
-        settings.to_js()
-    )
+    APPLY_TEMPLATE.replace("__SETTINGS__", &settings.to_js())
 }
+
+/// `tests/js/highlight.test.mjs` 读这一行，在替身里执行同一段脚本。
+const APPLY_TEMPLATE: &str = "if (window.__fenbiApplySettings) window.__fenbiApplySettings(__SETTINGS__); else window.__fenbiLatestSettings = __SETTINGS__;";
 
 /// 设置页面打开时读：(当前设置, 默认设置)。默认设置给「恢复默认」用。
 #[tauri::command]
@@ -456,6 +497,47 @@ mod tests {
     }
 
     #[test]
+    fn the_reserved_tables_in_shortcuts_js_parse_completely() {
+        let source = include_str!("../toolbar/shortcuts.js");
+        let (mac, win) = parse_reserved(source).unwrap_or_else(|e| panic!("{e}"));
+        // 5 个工具栏动作 + 系统表：一条都不能丢
+        assert_eq!(mac.len(), 5 + 11, "{mac:?}");
+        assert_eq!(win.len(), 5 + 12, "{win:?}");
+
+        // 将来改坏了也要变红，不能悄悄变成空表
+        let broken = [
+            ("切不出那一段", source.replace("/* 键位表 JSON 结束 */", "")),
+            (
+                "合法 JS 但不是 JSON",
+                source.replace(r#""back": {"#, r#"back: {"#),
+            ),
+            (
+                "键名映射不出 code",
+                source.replace(r#""key": "r" }, "win""#, r#""key": "up" }, "win""#),
+            ),
+            (
+                "不认识的修饰键字段",
+                source.replace(r#"{ "meta": 1, "key": "r" }"#, r#"{ "cmd": 1, "key": "r" }"#),
+            ),
+            (
+                "缺一个平台",
+                source.replace(
+                    r#""reload": { "mac": { "meta": 1, "key": "r" }, "win": { "ctrl": 1, "key": "r" } },"#,
+                    r#""reload": { "mac": { "meta": 1, "key": "r" } },"#,
+                ),
+            ),
+            (
+                "系统键写法不对",
+                source.replace(r#""Meta+KeyA""#, r#""Cmd+A""#),
+            ),
+        ];
+        for (what, text) in broken {
+            assert_ne!(text, source, "{what}：替换没生效，测试本身要改");
+            assert!(parse_reserved(&text).is_err(), "{what}");
+        }
+    }
+
+    #[test]
     fn missing_fields_take_defaults_and_unknown_ones_are_ignored() {
         let settings = Settings::parse(r#"{"split":{"leftPercent":40},"later":1}"#);
         assert_eq!(settings.split.left_percent, 40);
@@ -498,8 +580,14 @@ mod tests {
     #[test]
     fn the_page_script_carries_settings_as_data() {
         let script = apply_script(&Settings::default());
-        assert!(script.starts_with("window.__fenbiApplySettings && window.__fenbiApplySettings({"));
+        assert!(
+            script.starts_with("if (window.__fenbiApplySettings) window.__fenbiApplySettings({")
+        );
         assert!(script.contains("\"leftPercent\":50"));
+        assert!(
+            script.contains("else window.__fenbiLatestSettings = {"),
+            "早于 page-settings.js 执行时把值留给它"
+        );
     }
 
     #[test]

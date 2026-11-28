@@ -8,14 +8,14 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 const clone = (value) => structuredClone(value);
 
 /** 设置页面开着的工具栏。`save` 决定 Rust 怎么答保存（默认原样存下）。 */
-async function bootFeatures({ current = DEFAULT_SETTINGS, save, clear, platform = "MacIntel" } = {}) {
+async function bootFeatures({ current = DEFAULT_SETTINGS, save, clear, platform = "MacIntel", toolbar = () => [1, false, false, true] } = {}) {
   const saved = [];
   const env = await bootToolbar({
     platform,
     invoke(command, args) {
-      if (command === "toolbar_state") return Promise.resolve([1, false, false, true]);
+      if (command === "toolbar_state") return Promise.resolve(toolbar());
       if (command === "settings_info") return Promise.resolve(["0.1.4", null]);
-      if (command === "feature_settings") return Promise.resolve([clone(current), clone(DEFAULT_SETTINGS)]);
+      if (command === "feature_settings") return Promise.resolve([clone(typeof current === "function" ? current() : current), clone(DEFAULT_SETTINGS)]);
       if (command === "save_feature_settings") {
         saved.push(clone(args.settings));
         return save ? save(args.settings) : Promise.resolve(clone(args.settings));
@@ -333,4 +333,69 @@ test("清除全部标记：先确认一次；取消就什么都不发，确认�
   assert.deepEqual(env.calls.filter((c) => c.command === "clear_practice_marks"), [{ command: "clear_practice_marks", args: undefined }]);
   assert.equal(env.results().at(-1).getAttribute("data-kind"), "ok");
   assert.match(env.results().at(-1).textContent, /已清除全部标记/);
+});
+
+test("关掉设置页面再打开（第一份保存的回执还没回来）：重开后显示的就是队列里最新的意图，接着改不会被旧队列盖掉；最终界面、磁盘、推给页面的一致", async () => {
+  // Rust 那边：磁盘上的设置、每存下一份就推给粉笔页面一次
+  let disk = clone(DEFAULT_SETTINGS);
+  const pushed = [];
+  const held = [];
+  let open = true;
+  let revision = 1;
+  const env = await bootFeatures({
+    current: () => disk,
+    toolbar: () => [revision, false, false, open],
+    save: (settings) =>
+      new Promise((resolve) =>
+        held.push(() => {
+          disk = clone(settings);
+          pushed.push(clone(settings));
+          resolve(clone(settings));
+        })
+      ),
+  });
+  const controls = () => ({
+    remember: env.all(".fenbi-switch")[1],
+    ratio: env.all(".fenbi-range")[0],
+    width: env.all(".fenbi-number")[0],
+  });
+  const toggleSettings = async (next) => {
+    open = next;
+    revision++;
+    await env.refreshToolbar();
+    await settle();
+  };
+
+  controls().ratio.value = "65";
+  controls().ratio.dispatch("change");
+  changeTo(controls().width, "1700");
+  await settle();
+  assert.equal(held.length, 1, "第一份保存还在路上");
+
+  await toggleSettings(false);
+  assert.equal(env.settingsPage(), null, "前提：设置页面关掉了");
+  await toggleSettings(true);
+  const reopened = controls();
+  assert.equal(reopened.ratio.value, "65", "重开后显示队列里最新的意图，不是磁盘上还没更新的那份");
+  assert.equal(reopened.width.value, "1700");
+  assert.equal(reopened.remember.checked, true);
+
+  changeTo(reopened.remember, false);
+  await settle();
+  while (held.length) {
+    held.shift()();
+    await settle();
+  }
+  const expected = [false, 65, 1700];
+  const pick = (s) => [s.highlight.remember, s.split.leftPercent, s.split.minWidth];
+  assert.deepEqual(pick(disk), expected, "磁盘上三项俱在");
+  assert.deepEqual(pick(pushed.at(-1)), expected, "最后推给粉笔页面的也是这份");
+  const final = controls();
+  assert.deepEqual([final.remember.checked, Number(final.ratio.value), Number(final.width.value)], expected, "界面一致");
+
+  // 再关掉重开：照样是这份
+  await toggleSettings(false);
+  await toggleSettings(true);
+  const again = controls();
+  assert.deepEqual([again.remember.checked, Number(again.ratio.value), Number(again.width.value)], expected);
 });

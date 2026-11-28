@@ -53,7 +53,8 @@ export function practiceOfLocation(location) {
 }
 
 /**
- * Rust 那份按练习存的标记（marks.rs）的替身：练习从调用方当前地址认定，读回 [代次, 标记]，写要带对代次。
+ * Rust 那份按练习存的标记（marks.rs）的替身：练习从调用方**此刻**的地址认定，和请求声明的练习不一致就回 "moved"；
+ * 读回 [代次, 实际读的练习, 标记]，写要带对代次。
  * `store` 是 Map（练习 → 标记），代次记在 store.generation；同一个 store 传给下一次 bootHighlight 就是「重启应用」。
  */
 export function marksBackend(store) {
@@ -61,11 +62,11 @@ export function marksBackend(store) {
   return function invoke(command, args, { location }) {
     const practice = practiceOfLocation(location);
     if (command === "read_practice_marks") {
-      if (!practice) return Promise.reject("当前页面不是做题页");
-      return Promise.resolve([store.generation, structuredClone(store.get(practice) ?? [])]);
+      if (!practice || practice !== args?.practice) return Promise.reject("moved");
+      return Promise.resolve([store.generation, practice, structuredClone(store.get(practice) ?? [])]);
     }
     if (command === "write_practice_marks") {
-      if (!practice) return Promise.reject("当前页面不是做题页");
+      if (!practice || practice !== args?.practice) return Promise.reject("moved");
       if (args.generation !== store.generation) return Promise.reject("stale");
       if (args.marks.length) store.set(practice, structuredClone(args.marks));
       else store.delete(practice);
