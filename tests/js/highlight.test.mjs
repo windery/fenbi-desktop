@@ -1281,8 +1281,10 @@ test("WP-78 #1 在 A 删掉唯一一处、写到 Rust 时已在 B：被拒的删
       env.advance(500);
       await env.tick();
       env.advance(500);
-      assert.deepEqual(counts(env), [1, 0, 0], `${order}：先按存档恢复`);
-      await rust.deliver(); // 被拒的回执这时才交到页面
+      // A 自己那笔写的回执还没交到页面：先不读（定向复核 #1），也就不画
+      assert.deepEqual(counts(env), [0, 0, 0], `${order}：A 的写结算前不读档`);
+      await rust.deliver(); // 被拒的回执这时才交到页面，随后才读 A
+      await env.tick();
       env.advance(500);
       await env.tick();
     }
@@ -1353,8 +1355,8 @@ test("WP-78 #2 / WP-79 #2 回执逆序：每个页面同一时间只有一笔写
 test("WP-79 #1 迟到的 moved 回执：不重写、不把旧快照并回来；回到 A 之后的删除和换色（回执前或回执后做的）都照常落盘", async () => {
   for (const first of ["delete", "recolor"]) {
     for (const later of ["delete", "recolor"]) {
-      for (const timing of ["回执前改", "回执后改"]) {
-        const label = `${first} → ${later}，${timing}`;
+      {
+        const label = `${first} → ${later}`;
         const store = new Map([[A, [[0, 0, 5, 0]]], [B, [[1, 2, 7, 1]]]]);
         const rust = holdWrites(store);
         const { env, q1, q2, t1 } = await practicePage({ store, invoke: rust.invoke });
@@ -1369,22 +1371,18 @@ test("WP-79 #1 迟到的 moved 回执：不重写、不把旧快照并回来；�
         await env.tick();
         env.advance(500);
         const a = await goTo(env, A_PATH, b.questions);
-        assert.deepEqual(counts(env), [1, 0, 0], `${label}：回到 A 按存档画（原色）`);
+        // 回到 A 时 A 自己那笔写的回执还没到：先不读档（定向复核 #1），所以「回执前就在 A 上改」不会发生
+        assert.deepEqual(counts(env), [0, 0, 0], `${label}：A 的写结算前不读、不画`);
 
         const before = writes(env).length;
-        if (timing === "回执后改") {
-          await rust.deliver();
-          env.advance(500);
-          await env.tick();
-          assert.equal(writes(env).length, before, `${label}：迟到的 moved 不触发重写`);
-          assert.deepEqual(store.get(A), [[0, 0, 5, 0]]);
-          assert.deepEqual(counts(env), [1, 0, 0]);
-        }
+        await rust.deliver(); // 迟到的 moved
+        await env.tick();
+        env.advance(500);
+        await env.tick();
+        assert.equal(writes(env).length, before, `${label}：迟到的 moved 不触发重写`);
+        assert.deepEqual(store.get(A), [[0, 0, 5, 0]]);
+        assert.deepEqual(counts(env), [1, 0, 0], `${label}：回执之后按存档画（原色）`);
         edit(env, later, a.texts[0]);
-        if (timing === "回执前改") {
-          assert.equal(writes(env).length, before, `${label}：上一笔还在路上，先不发`);
-          await rust.deliver();
-        }
         while (rust.held.length) await rust.deliver();
         env.advance(500);
         await env.tick();
@@ -1480,6 +1478,7 @@ test("A 的写还在路上就换到 B：B 的读档在过渡中回来时不画�
   assert.deepEqual(store.get(A), [[0, 0, 5, 0]], "A 被拒的那笔丢掉");
 });
 
+/* 有意如此（定向复核 #2 不采纳）：页面没察觉换过练习，界面一直是这份练习；补发的整份 = 屏幕，存档与界面一致。 */
 test("回执到时地址刚好跳走、又在页面察觉之前跳回同一份练习：在路上时的改动在下一次检查时补发，不等下一次改动", async () => {
   const store = new Map();
   const rust = holdWrites(store);
@@ -1494,6 +1493,50 @@ test("回执到时地址刚好跳走、又在页面察觉之前跳回同一份�
   assert.equal(rust.held.length, 1);
   await rust.deliver();
   assert.deepEqual(store.get(A), [[0, 0, 3, 0], [0, 5, 9, 0]]);
+});
+
+test("定向复核 #1 删掉的写还在路上就 A→B→A：回到 A 的读档等那笔写结算后才发，读不到正要删掉的旧标记；回来后新标的照常存，删掉的不复活", async () => {
+  const store = new Map([[A, [[0, 0, 5, 0]]]]);
+  const rust = holdWrites(store);
+  const { env, q1, q2, t1 } = await practicePage({ store, invoke: rust.invoke });
+  env.rectsFor(t1, at(10, 10));
+  env.advance(500);
+  assert.deepEqual(counts(env), [1, 0, 0], "前提：A 存着一处");
+  edit(env, "delete", t1);
+  assert.deepEqual(rust.held.map((w) => w.args.marks), [[]], "删光的写扣着，还没到 Rust");
+
+  env.history.pushState(null, "", B_PATH);
+  const b = renderQuestions(env, [q1, q2]);
+  env.advance(500);
+  await env.tick();
+  env.advance(500);
+  env.history.pushState(null, "", A_PATH);
+  const a = renderQuestions(env, b.questions);
+  env.advance(500);
+  await env.tick();
+  env.advance(500);
+  assert.equal(
+    env.calls.filter((c) => c.command === "read_practice_marks" && c.args.practice === A).length,
+    1,
+    "回到 A 时那笔写还在路上：读档先不发（只有开页时那一次）"
+  );
+  assert.deepEqual(counts(env), [0, 0, 0], "旧标记没被读回来画上");
+
+  env.drag(a.texts[0], 8, 12, at(80, 10)); // 回来之后新标一处
+  await rust.deliver(); // 扣着的删除这时到 Rust（地址是 A，照常生效）
+  env.advance(500);
+  await env.tick();
+  env.advance(500);
+  while (rust.held.length) await rust.deliver();
+  assert.deepEqual(store.get(A), [[0, 8, 12, 0]], "最终只存回来后新标的那处，删掉的不复活");
+  assert.deepEqual(counts(env), [1, 0, 0], "界面 = 存档");
+
+  const reopened = await bootHighlight({ store });
+  renderQuestions(reopened);
+  reopened.advance(500);
+  await reopened.tick();
+  reopened.advance(500);
+  assert.deepEqual(reopened.store.get(A), [[0, 8, 12, 0]], "重开后存档不变");
 });
 
 test("新题目已经出来、旧题目还没卸下：在旧题目上拖选放行（不画、不吞 click、零写入），在新题目上照常标", async () => {

@@ -95,6 +95,11 @@
   var dirty = false;
   /* 有一笔写在路上（不管是哪份练习的）：回执到了（成功、失败、被拒都算）才发下一笔。 */
   var writing = false;
+  /* 在路上的那笔写结算（回执到了，不管结果）时兑现。读档要等它：否则回到同一份练习时，
+   * 读档可能先于这笔写到 Rust，读回它正要删掉的旧标记，下一笔整份写又把旧标记写回去。 */
+  var writeSettled = Promise.resolve();
+  /* 在路上的那笔写是哪份练习的：只有读同一份练习时才要等它。 */
+  var writingPractice = null;
   var loadRun = 0;
   var loadFailed = false;
   /* Rust 那边的存储代次：读回来时拿到，写入时带上；「清除全部」后 Rust 推来新代次。 */
@@ -361,11 +366,12 @@
     if (practiceOf(location.pathname) !== practice) return;
     dirty = false;
     writing = true;
+    writingPractice = practice;
     var done = function () {
       writing = false;
       flush();
     };
-    call("write_practice_marks", { practice: practice, generation: generation, marks: records() }).then(done, done);
+    writeSettled = call("write_practice_marks", { practice: practice, generation: generation, marks: records() }).then(done, done);
   }
 
   function validRecord(record) {
@@ -379,11 +385,21 @@
   /* 读回这份练习存的标记：请求带上练习键，Rust 按当前地址认练习、不一致就拒；回 [代次, 实际读的练习, 标记]，
    * 读的不是这份就不用。磁盘存档就是这份练习的真相：没有没发出的改动时，界面就是读回来的这些；
    * 读回来之前就标了（dirty）时，新标的和存着的按位置合并后整份写回（读回来之前看不到存着的，不能当成删了）。
-   * 读失败就不写，免得盖掉存着的，下一次 watch 再读。回来时已经换了练习、或中间清除过全部（loadRun 变了），这次结果作废。 */
+   * 读失败就不写，免得盖掉存着的，下一次 watch 再读。回来时已经换了练习、或中间清除过全部（loadRun 变了），这次结果作废。
+   * 在路上的那笔写正是这份练习的，就先等它结算再读（见 writeSettled），读回的才是这笔写之后的存档。 */
   function load(id) {
     var run = ++loadRun;
     loadFailed = false;
-    call("read_practice_marks", { practice: id }).then(function (reply) {
+    var skipped = {};
+    var reading =
+      writing && writingPractice === id
+        ? writeSettled.then(function () {
+            if (run !== loadRun || practice !== id) return skipped;
+            return call("read_practice_marks", { practice: id });
+          })
+        : call("read_practice_marks", { practice: id });
+    reading.then(function (reply) {
+      if (reply === skipped) return;
       if (run !== loadRun || practice !== id || practiceOf(location.pathname) !== id) return;
       if (!reply || typeof reply[0] !== "number" || reply[1] !== id) {
         loadFailed = true;
