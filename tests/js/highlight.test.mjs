@@ -1896,12 +1896,17 @@ test("WP-86 #1 老用户升级（第二版显示 / 隐藏是 S、换色 Y、标�
  * A 解析页残留 → B 解析页。 */
 const B_SOLUTION_PATH = "/ti/exam/solution/another";
 
-for (const [residue, target] of [
-  [SOLUTION_PATH, B_PATH],
-  [A_PATH, B_PATH],
-  [SOLUTION_PATH, B_SOLUTION_PATH],
+for (const [residue, target, sameTask] of [
+  [SOLUTION_PATH, B_PATH, false],
+  [A_PATH, B_PATH, false],
+  [SOLUTION_PATH, B_SOLUTION_PATH, false],
+  [SOLUTION_PATH, B_PATH, true],
+  [A_PATH, B_PATH, true],
+  [SOLUTION_PATH, B_SOLUTION_PATH, true],
 ]) {
-  const label = `A ${residue === A_PATH ? "练习页" : "解析页"}残留 → B ${target === B_PATH ? "练习页" : "解析页"}`;
+  const label =
+    `A ${residue === A_PATH ? "练习页" : "解析页"}残留 → B ${target === B_PATH ? "练习页" : "解析页"}` +
+    (sameTask ? "，挂题目和改地址在同一个任务里" : "");
   test(`WP-91 连续切页（${label}）：A 残留题目上不画 B 的标记，清本题、拖选都不改 B 的存档；B 题目挂上后正常读写`, async () => {
     const B_MARKS = [[0, 2, 7, 1], [1, 0, 4, 2]];
     const store = new Map([[A, [[0, 0, 5, 0]]], [B, structuredClone(B_MARKS)]]);
@@ -1918,9 +1923,15 @@ for (const [residue, target] of [
 
     env.history.pushState(null, "", residue);
     env.advance(500); // 页面看到 A 换视图：过渡中（first 的题目还挂着）
-    for (const { q } of first) env.remove(q);
-    const left = viewQuestions(env, residue); // A 的 residue 题目挂上了，下一次检查之前……
-    env.history.pushState(null, "", target); // ……地址先切到 B
+    let left;
+    const residueThenTarget = () => {
+      for (const { q } of first) env.remove(q);
+      left = viewQuestions(env, residue); // A 的 residue 题目挂上了，下一次检查之前……
+      env.history.pushState(null, "", target); // ……地址先切到 B
+    };
+    // sameTask：挂题目和改地址在同一个任务里，观察器回调交付时地址已是 B（WP-94 复现的时序）
+    if (sameTask) env.inOneTask(residueThenTarget);
+    else residueThenTarget();
     env.advance(500);
     await env.tick();
     env.advance(500);

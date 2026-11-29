@@ -455,8 +455,13 @@
    * 读回来的是那笔之前的旧快照，会丢掉之后新标的、复活之后删掉的（WP-87 #1）。带过来的改动照旧单飞：
    * 等在路上那笔结算后再按这份整份写出。「清除全部」会清掉带过来的这份（见 __fenbiClearMarks），旧代次的不会再写回。
    * 换视图前存档还没读回来时，带过来的只是读回前新标的，照旧读档合并。 */
+  /* 上一次换页还在过渡中（unsettled）又换了：这期间挂上的题目可能和地址变化落在同一个任务里，
+   * 观察器回调交付时地址已是新的，没被记进 known（WP-94）。此刻挂着的题目归属说不清，全部当上一页的，
+   * 等新题目出现再算换好——宁可晚画，也不能把这一页的存档画到、写到上一页的题目上。
+   * 没在过渡中时照旧只把 known 里的当旧的：站点改地址的同一刻换好题目是常态（见 #2 的测试）。 */
   function switchPractice(nextView, samePath) {
     var next = nextView ? nextView.practice : null;
+    var unsettled = waiting;
     var carry = next && next === practice && remembering() ? { records: records(), dirty: dirty, loaded: loaded } : null;
     clearLive();
     pending = [];
@@ -469,9 +474,11 @@
     waiting = false;
     var old = samePath
       ? []
-      : known.filter(function (el) {
-          return el.isConnected;
-        });
+      : unsettled
+        ? Array.prototype.slice.call(document.querySelectorAll(QUESTION_SELECTOR))
+        : known.filter(function (el) {
+            return el.isConnected;
+          });
     if (next && old.length) {
       stale = old;
       waiting = true;

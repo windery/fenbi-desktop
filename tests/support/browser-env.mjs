@@ -271,12 +271,16 @@ class Element {
 }
 
 /** MutationObserver 的替身：增删子节点时把记录交给挂在 <html> 上的观察者。
- * 真浏览器在微任务里交付；这里同步交付（划词脚本的回调只记一个标记，下一个定时器或事件才用它，结果一样）。 */
+ * 真浏览器在当前任务结束时的微任务里交付；这里默认同步交付。要模拟「同一个任务里先挂题目、再改地址，
+ * 回调交付时看到的已是新地址」，用 env.inOneTask(fn)：fn 里的增删先攒着，fn 跑完再一起交付（WP-94）。 */
+let heldMutations = null;
 function notifyMutation(target, addedNodes, removedNodes) {
   let root = target;
   while (root.parentNode) root = root.parentNode;
   for (const observer of root.observers ?? []) {
-    observer.callback([{ type: "childList", target, addedNodes, removedNodes }], observer);
+    const record = { type: "childList", target, addedNodes, removedNodes };
+    if (heldMutations) heldMutations.push([observer, record]);
+    else observer.callback([record], observer);
   }
 }
 
@@ -812,6 +816,17 @@ export function createEnv(options = {}) {
 
   const env = {
     clock,
+    /** fn 里的 DOM 增删像真浏览器一样攒到 fn 结束后才交给 MutationObserver（同一个任务里的变动一起交付）。 */
+    inOneTask(fn) {
+      heldMutations = [];
+      try {
+        fn();
+      } finally {
+        const held = heldMutations;
+        heldMutations = null;
+        for (const [observer, record] of held) observer.callback([record], observer);
+      }
+    },
     location,
     window,
     document,
