@@ -168,8 +168,13 @@
     return keys.bindings(featureStore.confirmed(), mac);
   }
 
+  /* 按钮提示「返回 (⌘[)」；这个动作未设置快捷键时只写名字。 */
+  function withKey(text, shortcut, mac) {
+    return shortcut ? text + " (" + keys.label(shortcut, mac) + ")" : text;
+  }
+
   function actionButton(item, mac) {
-    var label = item.text + " (" + keys.label(bound(mac)[item.action], mac) + ")";
+    var label = withKey(item.text, bound(mac)[item.action], mac);
     var button = document.createElement("button");
     button.className = "fenbi-toolbar-btn";
     button.setAttribute("type", "button");
@@ -328,7 +333,7 @@
   function toggleButton(state, mac) {
     var expanded = state === "expanded";
     var text = expanded ? "收起" : "展开";
-    var label = text + "工具栏 (" + keys.label(bound(mac).toggle, mac) + ")";
+    var label = withKey(text + "工具栏", bound(mac).toggle, mac);
     var button = document.createElement("button");
     button.className = "fenbi-toolbar-toggle";
     button.setAttribute("type", "button");

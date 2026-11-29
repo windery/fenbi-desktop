@@ -1,9 +1,9 @@
-/* 设置页面里「版本与更新」下面的几组（划词标记、解析页左右分栏、查看答案、快捷键、题目快捷键）：
+/* 设置页面里「版本与更新」下面的几组（划词标记、解析页左右分栏、答案与解析、导航与划词快捷键、题目快捷键）：
    运行真实 toolbar.js + feature-settings.js，断言控件和发给 Rust 的命令。
    样子（间距、颜色、开关的拨钮）按 DESIGN.md 在真实应用里核对。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bootToolbar, DEFAULT_SETTINGS, press } from "../support/boot.mjs";
+import { bootToolbar, DEFAULT_SETTINGS, fixture, press } from "../support/boot.mjs";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const clone = (value) => structuredClone(value);
@@ -71,14 +71,14 @@ function withKeys(changes, base = DEFAULT_SETTINGS) {
   return { ...base, shortcuts: { ...base.shortcuts, keys } };
 }
 
-test("打开设置页面读一次功能设置，在「版本与更新」下面画出划词标记、分栏、查看答案、快捷键、题目快捷键几组", async () => {
+test("打开设置页面读一次功能设置，在「版本与更新」下面画出划词标记、分栏、答案与解析、导航与划词快捷键、题目快捷键几组", async () => {
   const env = await bootFeatures();
   assert.deepEqual(env.all(".fenbi-settings-group").map((h) => [h.tagName, h.textContent]), [
     ["H2", "版本与更新"],
     ["H2", "划词标记"],
     ["H2", "解析页左右分栏"],
-    ["H2", "查看答案"],
-    ["H2", "快捷键"],
+    ["H2", "答案与解析"],
+    ["H2", "导航与划词快捷键"],
     ["H2", "题目快捷键"],
   ]);
   assert.equal(env.calls.filter((c) => c.command === "feature_settings").length, 1, "工具栏启动时读过一次，打开设置页面不再读");
@@ -86,7 +86,7 @@ test("打开设置页面读一次功能设置，在「版本与更新」下面�
   assert.equal(env.markOn.getAttribute("role"), "switch");
   assert.equal(env.mode.value, "release");
   assert.deepEqual(env.colors.map((c) => c.value), DEFAULT_SETTINGS.highlight.colors);
-  assert.equal(env.review.checked, true, "复盘时显示标记默认开");
+  assert.equal(env.review.checked, true, "解析页显示标记默认开");
   assert.equal(env.remember.checked, true);
   assert.equal(env.retention.value, "0", "标记默认永久保留");
   assert.equal(env.splitOn.checked, false, "分栏默认关");
@@ -101,13 +101,13 @@ test("打开设置页面读一次功能设置，在「版本与更新」下面�
   assert.deepEqual(env.saved, [], "只是打开不保存");
 });
 
-test("「快捷键」「题目快捷键」两组列出快捷键表里的每一个动作，写着当前平台的键位", async () => {
+test("「导航与划词快捷键」「题目快捷键」两组列出快捷键表里的每一个动作，写着当前平台的键位", async () => {
   const env = await bootFeatures();
   const rows = (title) => {
     const card = env.all(".fenbi-settings-group").find((h) => h.textContent === title).parentNode.children[1];
     return env.all(".fenbi-key").filter((k) => card.contains(k)).map((k) => [k.getAttribute("data-fenbi-key"), k.textContent]);
   };
-  assert.deepEqual(rows("快捷键"), [
+  assert.deepEqual(rows("导航与划词快捷键"), [
     ["back", "⌘["],
     ["forward", "⌘]"],
     ["reload", "⌘R"],
@@ -138,7 +138,7 @@ test("「快捷键」「题目快捷键」两组列出快捷键表里的每一�
 test("只有每组第一行的总开关按主行排（72px、名称加粗、不带上分隔线），「记住标记」这类开关是附加行", async () => {
   const env = await bootFeatures();
   const main = env.all(".fenbi-setting-main").map((line) => line.children[0].children[0].textContent);
-  assert.deepEqual(main, ["划词标记", "解析页左右分栏", "答案展开方式", "快捷键", "题目快捷键"]);
+  assert.deepEqual(main, ["划词标记", "解析页左右分栏", "答案展开方式", "修改快捷键", "题目快捷键"]);
   assert.doesNotMatch(env.lineOf(env.remember).className, /fenbi-setting-main/);
 });
 
@@ -152,15 +152,18 @@ test("每个控件都有名字（读屏）：开关、下拉框、录入框、�
   assert.deepEqual(env.colors.map((c) => c.getAttribute("aria-label")), ["第 1 种颜色", "第 2 种颜色", "第 3 种颜色"]);
 });
 
-test("怎么用的一行（单行版）：跟着标记方式、标记键和清本题的键变；V / C 在「快捷键」一组里不重复写", async () => {
+test("怎么用的一行（单行版）：跟着标记方式、标记键和清本题的键变；V / C 在「导航与划词快捷键」一组里不重复写", async () => {
   const env = await bootFeatures();
-  assert.equal(env.help.textContent, "拖选松手即标；标记上右键删除、Shift+右键换色；停在题上按 ⇧⌫ 清本题。");
+  assert.equal(env.help.textContent, "拖选文字松手即标；右键点标记删除、Shift+右键换色；指着题目按 ⇧⌫ 清除本题标记。");
   changeTo(env.mode, "key");
   await settle();
-  assert.equal(env.help.textContent, "选中按 H 标记；标记上右键删除、Shift+右键换色；停在题上按 ⇧⌫ 清本题。");
+  assert.equal(env.help.textContent, "选中文字按 H 标记；右键点标记删除、Shift+右键换色；指着题目按 ⇧⌫ 清除本题标记。");
 
   const win = await bootFeatures({ platform: "Win32", current: withKeys({ markKey: "Alt+KeyJ" }, withHighlight({ mode: "key" })) });
-  assert.equal(win.help.textContent, "选中按 Alt+J 标记；标记上右键删除、Shift+右键换色；停在题上按 ⇧+Delete 清本题。");
+  assert.equal(win.help.textContent, "选中文字按 Alt+J 标记；右键点标记删除、Shift+右键换色；指着题目按 ⇧+Delete 清除本题标记。");
+
+  const unset = await bootFeatures({ current: withKeys({ markKey: "", clearQuestion: "" }, withHighlight({ mode: "key" })) });
+  assert.equal(unset.help.textContent, "选中文字按标记键标记（标记键未设置）；右键点标记删除、Shift+右键换色。", "未设置的键不写键名");
 });
 
 test("拨划词总开关：把整份设置交给 Rust 保存；关着时这一组别的控件都禁用", async () => {
@@ -168,23 +171,28 @@ test("拨划词总开关：把整份设置交给 Rust 保存；关着时这一�
   changeTo(env.markOn, false);
   await settle();
   assert.deepEqual(env.saved, [withHighlight({ enabled: false })]);
-  for (const control of [env.mode, env.key("toggleMarks"), env.key("nextColor"), env.key("clearQuestion"), env.review, env.remember, env.retention, ...env.colors]) {
-    assert.ok(disabled(control), control.className + " " + control.getAttribute("data-fenbi-key"));
+  for (const control of [env.mode, env.review, env.remember, env.retention, ...env.colors]) {
+    assert.ok(disabled(control), control.className);
   }
   assert.equal(env.lineOf(env.mode).getAttribute("data-disabled"), "");
-  assert.equal(env.lineOf(env.key("toggleMarks")).getAttribute("data-disabled"), "", "快捷键一组里划词的几行整行变灰");
+  for (const id of ["toggleMarks", "nextColor", "clearQuestion"]) {
+    assert.equal(env.lineOf(env.key(id)).getAttribute("data-disabled"), "", `${id}：快捷键一组里划词的几行整行变灰`);
+    assert.ok(!disabled(env.key(id)), `${id}：键位照样能录（WP-88 风险 1）`);
+  }
   assert.ok(!disabled(env.splitOn), "分栏那组不受影响");
   assert.ok(!disabled(env.key("back")), "工具栏的快捷键不受影响");
   assert.ok(!disabled(env.key("collect")), "题目快捷键不受影响");
 });
 
-test("标记键只在「选中后按键标记」时能改；保留天数只在记住标记时能改", async () => {
+test("标记键只在「选中后按键标记」时生效（不是时整行变灰、仍可预先改键）；保留天数只在记住标记时能改", async () => {
   const env = await bootFeatures();
-  assert.ok(disabled(env.key("markKey")));
+  const idle = () => env.lineOf(env.key("markKey")).getAttribute("data-disabled") !== null;
+  assert.ok(idle());
+  assert.ok(!disabled(env.key("markKey")));
   changeTo(env.mode, "key");
   await settle();
   assert.equal(env.saved.at(-1).highlight.mode, "key");
-  assert.ok(!disabled(env.key("markKey")));
+  assert.ok(!idle());
 
   changeTo(env.retention, "90");
   await settle();
@@ -224,14 +232,19 @@ test("录快捷键：和别的动作（含工具栏、题目快捷键）、系�
   for (const [platform, keyDown, reason] of [
     ["MacIntel", { code: "BracketLeft", key: "[", metaKey: true }, /^⌘\[ 已用于「返回上一页」，请换一个（Esc 取消）$/],
     ["Win32", { code: "KeyB", key: "B", ctrlKey: true, shiftKey: true }, /^Ctrl\+⇧\+B 已用于「收起 \/ 展开工具栏」，请换一个（Esc 取消）$/],
-    ["MacIntel", { code: "KeyC", key: "c" }, /^C 已用于「切换笔色」，请换一个（Esc 取消）$/],
-    ["MacIntel", { code: "KeyH", key: "h" }, /^H 已用于「标记键（选中后按键标记时）」，请换一个（Esc 取消）$/],
-    ["MacIntel", { code: "KeyS", key: "s" }, /^S 已用于「收藏」，请换一个（Esc 取消）$/],
+    ["MacIntel", { code: "KeyC", key: "c" }, /^C 已用于「切换标记颜色」，请换一个（Esc 取消）$/],
+    ["MacIntel", { code: "KeyH", key: "h" }, /^H 已用于「标记文字（按键模式下）」，请换一个（Esc 取消）$/],
+    ["MacIntel", { code: "KeyS", key: "s" }, /^S 已用于「收藏 \/ 取消收藏」，请换一个（Esc 取消）$/],
+    ["MacIntel", { code: "KeyM", key: "m" }, /^M 已用于「标记本题（题号旁）」，请换一个（Esc 取消）$/],
     ["MacIntel", { code: "KeyC", key: "c", metaKey: true }, /^⌘C 是系统常用快捷键，请换一个（Esc 取消）$/],
     ["Win32", { code: "KeyV", key: "v", ctrlKey: true }, /^Ctrl\+V 是系统常用快捷键，请换一个（Esc 取消）$/],
     ["Win32", { code: "F4", key: "F4", altKey: true }, /^Alt\+F4 是系统常用快捷键，请换一个（Esc 取消）$/],
-    ["MacIntel", { code: "Space", key: " " }, /^请用字母、数字、F1–F12 或符号键（可搭配 ⌘ ⌥ ⌃ ⇧），Esc 取消$/],
-    ["Win32", { code: "Tab", key: "Tab" }, /^请用字母、数字、F1–F12 或符号键（可搭配 Ctrl、Alt、Shift），Esc 取消$/],
+    // WP-86 #3：平台的重做键（笔记框里按重做不能变成刷新）
+    ["MacIntel", { code: "KeyZ", key: "z", metaKey: true, shiftKey: true }, /^⌘⇧Z 是系统常用快捷键，请换一个（Esc 取消）$/],
+    ["Win32", { code: "KeyY", key: "y", ctrlKey: true }, /^Ctrl\+Y 是系统常用快捷键，请换一个（Esc 取消）$/],
+    ["Win32", { code: "KeyZ", key: "Z", ctrlKey: true, shiftKey: true }, /^Ctrl\+⇧\+Z 是系统常用快捷键，请换一个（Esc 取消）$/],
+    ["MacIntel", { code: "Space", key: " " }, /^不支持此键，请用字母、数字、方向键、F1–F12 或常用符号（可加 ⌘ ⌥ ⌃ ⇧；Esc 取消）$/],
+    ["Win32", { code: "Tab", key: "Tab" }, /^不支持此键，请用字母、数字、方向键、F1–F12 或常用符号（可加 Ctrl、Alt、Shift；Esc 取消）$/],
   ]) {
     const env = await bootFeatures({ platform });
     env.key("toggleMarks").click();
@@ -264,21 +277,67 @@ test("快捷键「恢复默认」：单项恢复只改这一项的当前平台�
   assert.ok(disabled(env.resetKeys));
 });
 
-test("题目快捷键总开关、Esc 关闭弹层开关：存进设置；关着时对应的几行整行变灰", async () => {
+test("题目快捷键总开关、按键关闭草稿与弹窗开关：存进设置；关着时对应的几行整行变灰", async () => {
   const env = await bootFeatures();
+  const idle = (id) => env.lineOf(env.key(id)).getAttribute("data-disabled") !== null;
   changeTo(env.questionOn, false);
   await settle();
   assert.equal(env.saved.at(-1).shortcuts.question, false);
-  for (const id of ["collect", "note", "draft", "flag", "solution", "prev", "next", "answerCard"]) assert.ok(disabled(env.key(id)), id);
-  assert.ok(!disabled(env.key("closeLayer")), "Esc 有自己的开关");
+  for (const id of ["collect", "note", "draft", "flag", "solution", "prev", "next", "answerCard"]) assert.ok(idle(id), id);
+  assert.ok(!idle("closeLayer"), "Esc 有自己的开关");
   changeTo(env.escapeOn, false);
   await settle();
   assert.equal(env.saved.at(-1).shortcuts.escape, false);
-  assert.ok(disabled(env.key("closeLayer")));
+  assert.ok(idle("closeLayer"));
   assert.ok(!disabled(env.escapeOn), "开关本身照样能拨回来");
 });
 
-test("答案展开方式、复盘时显示标记：选了就存", async () => {
+test("WP-88 风险 1：停用的那几行只是变灰，键位录入和单项「恢复默认」照样能点，能预先改键、腾出被占的键", async () => {
+  const env = await bootFeatures({ current: withKeys({ collect: "Shift+KeyS" }, { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, question: false } }) });
+  assert.ok(!disabled(env.key("draft")));
+  assert.ok(!disabled(env.reset("collect")), "改过的那项能恢复默认");
+  env.key("draft").click();
+  press(env, { code: "KeyX", key: "x" });
+  await settle();
+  assert.deepEqual(env.saved.at(-1).shortcuts.keys.draft, { mac: "KeyX", win: "KeyD" }, "题目快捷键关着也能改键");
+  env.reset("collect").click();
+  await settle();
+  assert.deepEqual(env.saved.at(-1).shortcuts.keys.collect, { mac: "KeyS", win: "Shift+KeyS" });
+});
+
+test("WP-88 风险 2：点键位开始录入时不滚动（提示行在长卡片底部也不把刚点的行顶走）；报错时才滚进视口", async () => {
+  const env = await bootFeatures();
+  env.key("back").click();
+  const hint = env.results().at(-1);
+  assert.equal(hint.getAttribute("data-kind"), "hint");
+  assert.ok(!hint.scrolledIntoView, "只是提示，不滚");
+  press(env, { code: "KeyV", key: "v" });
+  const error = env.results().at(-1);
+  assert.equal(error.getAttribute("data-kind"), "error");
+  assert.ok(error.scrolledIntoView, "报错要看得见");
+});
+
+test("WP-86 #1 老用户升级后被旧划词键占掉的动作显示「未设置」，点开能录；横栏提示只写名字", async () => {
+  const migrated = JSON.parse(fixture("v2-settings-migrated.json"));
+  const env = await bootFeatures({ current: migrated });
+  assert.equal(env.key("collect").textContent, "未设置");
+  assert.equal(env.key("toggleMarks").textContent, "S", "旧键优先");
+  assert.ok(!disabled(env.reset("collect")), "能恢复默认（和 S 撞上时 Rust 会拒并说原因）");
+  env.key("collect").click();
+  press(env, { code: "KeyS", key: "s" });
+  await settle();
+  assert.match(env.results().at(-1).textContent, /^S 已用于「显示 \/ 隐藏划词标记」/, "S 还被旧键占着");
+  press(env, { code: "KeyS", key: "S", shiftKey: true });
+  await settle();
+  assert.deepEqual(env.saved.at(-1).shortcuts.keys.collect, { mac: "Shift+KeyS", win: "" }, "只录当前平台那份");
+  assert.equal(env.key("collect").textContent, "⇧S");
+
+  const unsetBack = await bootFeatures({ current: withKeys({ back: "" }) });
+  assert.equal(unsetBack.hintText(unsetBack.toolbarButton("back")), null, "未设置时提示里没有键位");
+  assert.equal(unsetBack.toolbarButton("back").getAttribute("aria-label"), "返回上一页");
+});
+
+test("答案展开方式、解析页显示标记：选了就存", async () => {
   const env = await bootFeatures();
   changeTo(env.expand, "collapse");
   await settle();

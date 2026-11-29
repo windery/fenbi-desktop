@@ -7,7 +7,7 @@
 //!   `capabilities/practice-marks.json`，只给 `https://spa.fenbi.com` 上的 main WebView）。
 //!   练习由 Rust 从调用方 WebView 的当前地址认定（[`practice_of`]，和 highlight.js 的
 //!   PRACTICE_PATH 是同一条规则，`tests/fixtures/practice-urls.json` 锁住两边一致；解析页 `/ti/exam/solution/<id>`
-//!   和练习页同一个 id，算同一份练习，只在设置里开着「查看答案和解析时显示做题时的标记」时能读写）。命令带上页面发起时的
+//!   和练习页同一个 id，算同一份练习，只在设置里开着「解析页显示标记」时能读写）。命令带上页面发起时的
 //!   练习键只作声明：和按地址认出来的不一致（请求在路上时站点 SPA 换了练习、或地址已不是做题页）就拒绝，
 //!   回 [`MOVED`]，绝不读写地址所指的另一份。读回值带上实际读的练习键，页面核对后才用。
 //!   写入时校验每条标记的结构、单个练习和整个文件的大小，超限直接拒绝。没有列举、删别的练习的能力。
@@ -188,7 +188,7 @@ pub struct MarksState {
 pub struct Policy {
     pub remember: bool,
     pub retention_days: u32,
-    /// 「查看答案和解析时显示做题时的标记」：关着时解析页读写不了标记。
+    /// 「解析页显示标记」：关着时解析页读写不了标记。
     pub review: bool,
 }
 
@@ -334,7 +334,7 @@ fn require_content(label: &str) -> Result<(), String> {
     }
 }
 
-/// 调用方是 main WebView、当前地址是做题页（或设置里开着「复盘时显示标记」时的解析页），且就是页面声明的那份练习：
+/// 调用方是 main WebView、当前地址是做题页（或设置里开着「解析页显示标记」时的解析页），且就是页面声明的那份练习：
 /// 返回这份练习的键。声明的和地址所指的不一致（含地址已经不是做题页）回 [`MOVED`]。
 fn caller_practice(
     label: &str,
@@ -367,6 +367,10 @@ fn read_for_caller(
 }
 
 /// 写命令的全部逻辑（不含取 WebView 地址）：先认练习、再看「记住标记」，最后写；失败时该告诉用户的交给 `notify`。
+///
+/// 解析页「只有选择题能画、能标」的题型限制**不在这里**：Rust 看不到页面结构，只校验记录是数字、容量不超。
+/// 限制由页面侧 `highlight.js` 的 `usable()`（画、标、删都过它）执行，非选择题的记录留在待恢复里原样随整份写回，
+/// 不会被解析页的偏移改写（`tests/js/highlight.test.mjs` 的「混合题型的解析页」锁住）。
 #[allow(clippy::too_many_arguments)]
 fn write_for_caller(
     state: &MarksState,
@@ -592,7 +596,7 @@ mod tests {
         assert_eq!(
             caller_practice(CONTENT, Some(url(solution)), "exercise:A", false),
             Err(MOVED.to_string()),
-            "「复盘时显示标记」关着时解析页碰不到标记"
+            "「解析页显示标记」关着时解析页碰不到标记"
         );
         assert!(
             caller_practice(

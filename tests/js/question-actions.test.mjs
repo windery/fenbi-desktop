@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boot, DEFAULT_SETTINGS, press } from "../support/boot.mjs";
+import { boot, DEFAULT_SETTINGS, fixture, press } from "../support/boot.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EXERCISE = "https://spa.fenbi.com/ti/exam/exercise/1_3e_2k95rs8";
@@ -276,6 +276,37 @@ test("Esc 在笔记框里：让它失焦（站点失焦时内容没改就退出�
   assert.equal(press(env, { ...ESC, target: field }).defaultPrevented, false);
 });
 
+test("WP-86 #2 / WP-87 #2 页面脚本造的键盘事件（isTrusted 为 false）：题目快捷键和 Esc 都不点、不拦；用户真按的照常", async () => {
+  const env = await bootPage();
+  const q = question(env);
+  env.hover(300, 300, q.text);
+  for (const [key, tool] of [[S, "collect"], [D, "draft"], [M, "mark"]]) {
+    assert.equal(press(env, { ...key, isTrusted: false }).defaultPrevented, false, tool);
+    assert.equal(q.buttons[tool].clicks, 0, `${tool}：造的事件不点`);
+  }
+  const card = env.element("div", "answer-card-tag", env.element("app-answer-card"));
+  assert.equal(press(env, { ...A, isTrusted: false }).defaultPrevented, false);
+  assert.equal(card.clicks, 0);
+  const close = env.element("div", "close", env.element("div", "image-preview-operations", env.element("app-image-preview")));
+  assert.equal(press(env, { ...ESC, isTrusted: false }).defaultPrevented, false);
+  assert.equal(close.clicks, 0, "造的 Esc 不关弹层");
+  assert.equal(press(env, ESC).defaultPrevented, true);
+  assert.equal(close.clicks, 1, "真按的 Esc 照常");
+  env.remove(close.parentNode.parentNode);
+  assert.equal(press(env, S).defaultPrevented, true);
+  assert.equal(q.buttons.collect.clicks, 1, "真按的 S 照常收藏");
+});
+
+test("WP-86 #1 老用户升级（第二版把显示 / 隐藏改成了 S）：Rust 迁移后的设置里收藏是「未设置」，指着题按 S 不收藏", async () => {
+  const migrated = JSON.parse(fixture("v2-settings-migrated.json"));
+  const env = await bootPage({ settings: migrated });
+  const q = question(env);
+  env.hover(300, 300, q.text);
+  assert.equal(press(env, S).defaultPrevented, false, "S 不归题目快捷键");
+  assert.equal(q.buttons.collect.clicks, 0, "不收藏 / 不取消收藏");
+  assert.equal(press(env, D).defaultPrevented, true, "没撞上的照常");
+});
+
 /* ── 答案展开方式 ───────────────────────────────────────── */
 
 test("答案展开方式「跟随粉笔」（默认）：一个折叠箭头都不点", async () => {
@@ -325,6 +356,35 @@ test("「全部折叠」；试卷类解析点一道会连带改全部：点一�
   env.advance(2000);
   assert.deepEqual(qs.map((q) => collapsed(q.buttons.toggle)), [true, true, true]);
   assert.equal(qs.reduce((sum, q) => sum + q.buttons.toggle.clicks, 0), 1, "只点了一次");
+});
+
+test("WP-86 建议 1 试卷类折叠状态晚一拍才变（站点 250ms 后才改 class）：等这次点击的状态落地再看下一道，只点一次、最后全部是想要的", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: withExpand("collapse") });
+  const qs = [0, 1, 2, 3].map(() => question(env, { solution: "expanded" }));
+  for (const q of qs) {
+    q.buttons.toggle.onClick = () => {
+      const next = !collapsed(q.buttons.toggle);
+      env.clock.setTimeout(() => {
+        for (const other of qs) other.buttons.toggle.className = next ? "toggle-btn toggle-btn-active" : "toggle-btn";
+      }, 250);
+    };
+  }
+  env.advance(3000);
+  assert.equal(qs.reduce((sum, q) => sum + q.buttons.toggle.clicks, 0), 1, "只点了一次");
+  assert.deepEqual(qs.map((q) => collapsed(q.buttons.toggle)), [true, true, true, true]);
+});
+
+test("WP-86 建议 1 点了之后状态一直不变（站点没响应）：最多等一会儿就接着处理下一道，不卡死", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: withExpand("expand") });
+  const stuck = question(env, { solution: "collapsed" });
+  stuck.buttons.toggle.onClick = () => {};
+  const next = question(env, { solution: "collapsed" });
+  env.advance(1000);
+  assert.equal(next.buttons.toggle.clicks, 0, "还在等第一道的状态");
+  env.advance(2000);
+  assert.equal(stuck.buttons.toggle.clicks, 1, "等不到也不重复点");
+  assert.equal(next.buttons.toggle.clicks, 1);
+  assert.equal(collapsed(next.buttons.toggle), false);
 });
 
 test("设置里换了展开方式：按新的重来一遍；换回「跟随粉笔」就不再动", async () => {

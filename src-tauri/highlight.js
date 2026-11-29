@@ -1,7 +1,7 @@
 /* 粉笔刷题 wrapper —— 做题页的划词标记
  *
  * 由 src-tauri/src/lib.rs 和 init.js 一起拼进 initialization_script，每个粉笔页面都带，
- * 但只在 spa.fenbi.com 的做题页（和设置里开着「复盘时显示标记」时它的解析页）生效：每次操作时按当前地址判断
+ * 但只在 spa.fenbi.com 的做题页（和设置里开着「解析页显示标记」时它的解析页）生效：每次操作时按当前地址判断
  * （站点是 SPA，换页不重载）。
  *
  * 边界（AGENTS.md「包装层的边界」、docs/adr/0004）：
@@ -25,13 +25,13 @@
  *   - 焦点在输入框、文本框、可编辑区域里，或在站点的弹层（对话框、弹窗）里时一律不拦键、不标记；
  *     只在真的生效时 preventDefault。右键只在点中的就是那处标记所在的题目时才处理。
  *
- * 操作（键位在设置页面的「快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表；颜色在「划词标记」一组）：
+ * 操作（键位在设置页面的「导航与划词快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表；颜色在「划词标记」一组）：
  *   拖选题目文字松手          按当前笔色标记，并取消选区让底色露出来；这次拖选不再触发站点的点击（不会误选选项）。
  *                           设置成「选中后按键标记」时改成选中后按标记键（默认 H）；
  *                           那时没有选区、鼠标停在一处标记上按标记键，给这处换下一种颜色
  *   右键点一处标记            删掉这一处，不弹菜单；不在标记上的右键照常
  *   Shift+右键点一处标记      这一处换下一种颜色（3 色循环）
- *   切换笔色键（默认 C）       之后新标的用下一种颜色
+ *   切换标记颜色键（默认 C）       之后新标的用下一种颜色
  *   显示 / 隐藏键（默认 V）    隐藏全部标记（数据留着），再按恢复；隐藏时别的操作都不生效
  *   清除本题标记键（默认 mac Shift+⌫、Windows / Linux Shift+Delete）
  *                           清掉鼠标所在那道题的全部标记；页面上找不到题目容器
@@ -129,7 +129,7 @@
   var press = null;
   var suppressClick = false;
 
-  /* 地址 → { practice, review }；解析页在设置里关了「复盘时显示标记」时不算。 */
+  /* 地址 → { practice, review }；解析页在设置里关了「解析页显示标记」时不算。 */
   function pageOf(path) {
     var match = PRACTICE_PATH.exec(path);
     if (!match) return null;
@@ -447,9 +447,15 @@
 
   /* 换了练习（或离开做题页）：清掉页面上的标记，读新练习存的。
    * 地址变之前看到的题目还挂在页面上，那些是上一页的：先进入过渡，等它们卸下或新题目出现。 */
-  /* samePath：地址没变，只是设置换了（开关「复盘时显示标记」）：页面上的题目就是这一页的，不进过渡。 */
+  /* samePath：地址没变，只是设置换了（开关「解析页显示标记」）：页面上的题目就是这一页的，不进过渡。
+   * 同一份练习换视图（练习页 ↔ 解析页，练习键不变）：页面此刻的整份标记（画着的 + 没画上的）就是这份练习最新的真相，
+   * 连同「还有没发出的改动」一起带到新视图（carry），代次不变、不重新读档——在路上那笔写的回执还没到时，
+   * 读回来的是那笔之前的旧快照，会丢掉之后新标的、复活之后删掉的（WP-87 #1）。带过来的改动照旧单飞：
+   * 等在路上那笔结算后再按这份整份写出。「清除全部」会清掉带过来的这份（见 __fenbiClearMarks），旧代次的不会再写回。
+   * 换视图前存档还没读回来时，带过来的只是读回前新标的，照旧读档合并。 */
   function switchPractice(nextView, samePath) {
     var next = nextView ? nextView.practice : null;
+    var carry = next && next === practice && remembering() ? { records: records(), dirty: dirty, loaded: loaded } : null;
     clearLive();
     pending = [];
     view = nextView;
@@ -469,7 +475,13 @@
       waiting = true;
     }
     domChanged = true;
-    loaded = !(next && remembering());
+    if (carry) {
+      pending = carry.records;
+      dirty = carry.dirty;
+      loaded = carry.loaded;
+    } else {
+      loaded = !(next && remembering());
+    }
     if (!loaded) load(next);
   }
 
@@ -689,8 +701,9 @@
     return !question || question.contains(target);
   }
 
+  /* 只认用户真的按的键：页面脚本造的键盘事件不能借划词去清本题、隐藏或改存档。 */
   function onKeyDown(e) {
-    if (e.defaultPrevented || e.isComposing || e.repeat) return;
+    if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.repeat) return;
     sync();
     if (!active() || typing(e) || inLayer(e.target) || inLayer(document.activeElement)) return;
 

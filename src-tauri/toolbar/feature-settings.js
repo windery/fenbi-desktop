@@ -1,4 +1,4 @@
-/* 设置页面里「版本与更新」下面的几组：划词标记、解析页左右分栏、查看答案、快捷键、题目快捷键（样子照 DESIGN.md）。分两层：
+/* 设置页面里「版本与更新」下面的几组：划词标记、解析页左右分栏、答案与解析、导航与划词快捷键、题目快捷键（样子照 DESIGN.md）。分两层：
  *
  * window.__fenbiFeatureStore(call)：设置的数据和保存队列。toolbar.js 在工具栏 WebView 启动时建一个，
  *   跟着这个 WebView 活着——设置页面关掉再打开，用的还是同一份队列和同一份「最新的本地意图」，
@@ -315,8 +315,8 @@
     function rejectReason(event, shortcut, id) {
       if (!keys.validCode(keys.codeOf(event))) {
         return mac
-          ? "请用字母、数字、F1–F12 或符号键（可搭配 ⌘ ⌥ ⌃ ⇧），Esc 取消"
-          : "请用字母、数字、F1–F12 或符号键（可搭配 Ctrl、Alt、Shift），Esc 取消";
+          ? "不支持此键，请用字母、数字、方向键、F1–F12 或常用符号（可加 ⌘ ⌥ ⌃ ⇧；Esc 取消）"
+          : "不支持此键，请用字母、数字、方向键、F1–F12 或常用符号（可加 Ctrl、Alt、Shift；Esc 取消）";
       }
       if (keys.isSystem(shortcut, mac)) return keys.label(shortcut, mac) + " 是系统常用快捷键，请换一个（Esc 取消）";
       var current = bound(settings);
@@ -371,8 +371,9 @@
       (actions || []).forEach(function (button) {
         line.appendChild(button);
       });
-      /* 有的组很长，结果行在卡片最底下，窗口不高时会在视口外：出现时滚到能看见。 */
-      if (line.scrollIntoView) line.scrollIntoView({ block: "nearest" });
+      /* 有的组很长，结果行在卡片最底下，窗口不高时会在视口外：报错、要用户点确认时滚到能看见。
+       * 只是「请按下新的快捷键」这种提示不滚：录入的按钮自己已经变成「请按快捷键…」，滚一下反而把刚点的那行顶走。 */
+      if ((kind === "error" || (actions && actions.length)) && line.scrollIntoView) line.scrollIntoView({ block: "nearest" });
     }
 
     function button(text, className, onClick) {
@@ -449,7 +450,7 @@
         });
       }));
 
-      ui.review = toggle(mark, "查看答案和解析时显示做题时的标记", "复盘时照样能接着标、删", function (s) {
+      ui.review = toggle(mark, "解析页显示标记", "查看答案和解析时显示做题标记，也能接着标、删（仅选择题）", function (s) {
         return s.highlight.review;
       }, function (s, on) {
         s.highlight.review = on;
@@ -513,18 +514,19 @@
       });
       ui.splitStatus = status(split);
 
-      var answers = group("查看答案");
+      var answers = group("答案与解析");
       ui.expand = select(answers, "答案展开方式", EXPAND, function (s) {
         return s.solution.expand;
       }, function (s, value) {
         s.solution.expand = value;
-      }, "solution", "解析页里每道题的解析默认展开还是折叠", true);
+      }, "solution", "进入解析页时自动展开或收起解析，手动点过的题不再改动", true);
       ui.solutionStatus = status(answers);
 
-      var shortcuts = group("快捷键");
-      var head = row(shortcuts, "快捷键", "点键位后按下新的组合键，Esc 取消");
+      var shortcuts = group("导航与划词快捷键");
+      var head = row(shortcuts, "修改快捷键", "点右侧键位后按下新按键，按 Esc 取消");
       head.line.className += " fenbi-setting-main";
-      ui.resetKeys = head.line.appendChild(button("全部恢复默认", "fenbi-keys-reset", function () {
+      /* 跨两组：「题目快捷键」那一组的键位也一起恢复。 */
+      ui.resetKeys = head.line.appendChild(button("全部快捷键恢复默认", "fenbi-keys-reset", function () {
         change("keys", function (next) {
           next.shortcuts.keys = copy(defaults.shortcuts.keys);
         });
@@ -535,7 +537,7 @@
       ui.keysStatus = status(shortcuts);
 
       var question = group("题目快捷键");
-      ui.questionOn = toggle(question, "题目快捷键", "鼠标指着哪道题，按键就点这道题上粉笔自带的按钮", function (s) {
+      ui.questionOn = toggle(question, "题目快捷键", "对鼠标指着的题目按键操作；翻题与答题卡整页可用，打字时不触发", function (s) {
         return s.shortcuts.question;
       }, function (s, on) {
         s.shortcuts.question = on;
@@ -543,7 +545,7 @@
       entries(["question"]).forEach(function (item) {
         recorder(question, item, "question");
       });
-      ui.escapeOn = toggle(question, "Esc 关闭弹层", "关掉草稿、放大的图片、弹窗；在笔记框里时退出输入", function (s) {
+      ui.escapeOn = toggle(question, "按键关闭草稿与弹窗", "关掉草稿、放大图和弹窗；在笔记框里按则退出输入，不丢字", function (s) {
         return s.shortcuts.escape;
       }, function (s, on) {
         s.shortcuts.escape = on;
@@ -568,13 +570,18 @@
       else control.setAttribute("disabled", "");
     }
 
-    /* 一行说清鼠标操作和清本题；显示 / 隐藏、切换笔色在「快捷键」一组里，不重复写。 */
+    /* 一行说清鼠标操作和清本题；显示 / 隐藏、切换标记颜色在「导航与划词快捷键」一组里，不重复写。键未设置时不写键名。 */
     function helpText(h, current) {
-      var mark = h.mode === "key" ? "选中按 " + keys.label(current.markKey, mac) + " 标记" : "拖选松手即标";
-      return mark + "；标记上右键删除、Shift+右键换色；停在题上按 " + keys.label(current.clearQuestion, mac) + " 清本题。";
+      var mark = "拖选文字松手即标";
+      if (h.mode === "key") {
+        mark = current.markKey ? "选中文字按 " + keys.label(current.markKey, mac) + " 标记" : "选中文字按标记键标记（标记键未设置）";
+      }
+      var clear = current.clearQuestion ? "；指着题目按 " + keys.label(current.clearQuestion, mac) + " 清除本题标记" : "";
+      return mark + "；右键点标记删除、Shift+右键换色" + clear + "。";
     }
 
-    /* 这一行快捷键眼下用不上（整行变灰）：划词关着、「松手即标记」时的标记键、题目快捷键或 Esc 关着。 */
+    /* 这一行快捷键眼下用不上（整行变灰）：划词关着、「松手即标记」时的标记键、题目快捷键或 Esc 关着。
+     * 只是变灰，键位录入和这一项的「恢复默认」照样能点：停用的动作也占着键位，要能预先改掉、腾出被占的键（WP-88 风险 1）。 */
     function keyIdle(item, s) {
       if (item.group === "highlight") return !s.highlight.enabled || (item.id === "markKey" && s.highlight.mode !== "key");
       if (item.group === "question") return !s.shortcuts.question;
@@ -623,8 +630,8 @@
         var idle = keyIdle(item, settings);
         line.button.textContent = active ? "请按快捷键…" : keys.label(current[item.id], mac);
         line.button.setAttribute("aria-pressed", active ? "true" : "false");
-        setDisabled(line.line, [line.button], idle);
-        setEnabled(line.reset, !idle && current[item.id] !== fallback[item.id]);
+        setDisabled(line.line, [], idle);
+        setEnabled(line.reset, current[item.id] !== fallback[item.id]);
         if (current[item.id] !== fallback[item.id]) changed = true;
       });
       setEnabled(ui.resetKeys, changed);

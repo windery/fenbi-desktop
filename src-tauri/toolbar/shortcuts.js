@@ -3,14 +3,15 @@
  * 工具栏 WebView（toolbar/index.html）和粉笔页面（lib.rs 拼进 initialization_script，排在 init.js 前面）都加载这一份。
  * settings.rs 用 include_str! 读这个文件，把下面夹在注释中间的三段纯 JSON 切出来解析：
  *   - 快捷键表：每个动作的 id、分组、名称和 mac / Windows·Linux 的默认键位。Rust 拿它生成默认设置、
- *     认得哪些动作、校验存盘的键位；设置页面拿它画「快捷键」一组的每一行；匹配和按钮提示都按它找。
+ *     认得哪些动作、校验存盘的键位；设置页面拿它画「导航与划词快捷键」「题目快捷键」两组的每一行；匹配和按钮提示都按它找。
  *   - 可用的特殊键：字母、数字、F1–F12 之外还能录哪些键（KeyboardEvent.code 写法）。
  *   - 系统快捷键：不能占的系统 / 编辑常用键。
  * 改格式前先看 settings.rs 的 parse_table。
  *
  * 键位写成「Ctrl+Alt+Shift+Meta+<KeyboardEvent.code>」的子集，修饰键按这个顺序、不重复；匹配时修饰键全等
  * （没写的必须没按）。用户改过的键位存在设置的 shortcuts.keys 里（每个动作 mac / win 各一份），
- * 没改过的按这张表的默认值；当前平台用哪份由 bindings() 决定。
+ * 没改过的按这张表的默认值；当前平台用哪份由 bindings() 决定。键位是空串表示「未设置」（老用户升级时被旧划词键占了，
+ * 见 settings.rs 的 adopt_v2_keys）：hits() 永远不中、不占键位，提示文字写「未设置」。
  *
  * 曾经这里是两份实现：按钮提示手写一份，匹配逻辑另写一份，于是「收起 ⌃」写着一个根本没有绑定的键。
  * 现在提示文字（label）、匹配（hits / match）、录入校验（validCode）、Rust 落盘校验都从这里来。 */
@@ -27,7 +28,7 @@
 
   /* group：toolbar 工具栏（返回、前进…，全站都能用）；highlight 划词标记（做题页、解析页）；
    * question 题目快捷键（作用在鼠标指着的那道题上，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）；
-   * page 页面上的弹层（Esc 关闭草稿、放大的图片等）。
+   * page 页面上的弹层（Esc 关闭草稿、放大图和弹窗）。
    * 默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发）。 */
   var SHORTCUTS = /* 快捷键表 JSON 开始 */ [
     { "id": "back", "group": "toolbar", "name": "返回上一页", "mac": "Meta+BracketLeft", "win": "Alt+ArrowLeft" },
@@ -35,19 +36,19 @@
     { "id": "reload", "group": "toolbar", "name": "刷新", "mac": "Meta+KeyR", "win": "Ctrl+KeyR" },
     { "id": "catalog", "group": "toolbar", "name": "回题库", "mac": "Shift+Meta+BracketLeft", "win": "Ctrl+Shift+BracketLeft" },
     { "id": "toggle", "group": "toolbar", "name": "收起 / 展开工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
-    { "id": "toggleMarks", "group": "highlight", "name": "显示 / 隐藏标记", "mac": "KeyV", "win": "KeyV" },
-    { "id": "nextColor", "group": "highlight", "name": "切换笔色", "mac": "KeyC", "win": "KeyC" },
-    { "id": "markKey", "group": "highlight", "name": "标记键（选中后按键标记时）", "mac": "KeyH", "win": "KeyH" },
-    { "id": "clearQuestion", "group": "highlight", "name": "清除本题标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
-    { "id": "collect", "group": "question", "name": "收藏", "mac": "KeyS", "win": "KeyS" },
+    { "id": "toggleMarks", "group": "highlight", "name": "显示 / 隐藏划词标记", "mac": "KeyV", "win": "KeyV" },
+    { "id": "nextColor", "group": "highlight", "name": "切换标记颜色", "mac": "KeyC", "win": "KeyC" },
+    { "id": "markKey", "group": "highlight", "name": "标记文字（按键模式下）", "mac": "KeyH", "win": "KeyH" },
+    { "id": "clearQuestion", "group": "highlight", "name": "清除本题划词标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
+    { "id": "collect", "group": "question", "name": "收藏 / 取消收藏", "mac": "KeyS", "win": "KeyS" },
     { "id": "note", "group": "question", "name": "写笔记（解析页）", "mac": "KeyN", "win": "KeyN" },
-    { "id": "draft", "group": "question", "name": "草稿", "mac": "KeyD", "win": "KeyD" },
-    { "id": "flag", "group": "question", "name": "粉笔的「标记」", "mac": "KeyM", "win": "KeyM" },
+    { "id": "draft", "group": "question", "name": "打开草稿", "mac": "KeyD", "win": "KeyD" },
+    { "id": "flag", "group": "question", "name": "标记本题（题号旁）", "mac": "KeyM", "win": "KeyM" },
     { "id": "solution", "group": "question", "name": "展开 / 折叠解析", "mac": "KeyE", "win": "KeyE" },
     { "id": "prev", "group": "question", "name": "上一题", "mac": "KeyK", "win": "KeyK" },
     { "id": "next", "group": "question", "name": "下一题", "mac": "KeyJ", "win": "KeyJ" },
-    { "id": "answerCard", "group": "question", "name": "答题卡", "mac": "KeyA", "win": "KeyA" },
-    { "id": "closeLayer", "group": "page", "name": "关闭弹层", "mac": "Escape", "win": "Escape" }
+    { "id": "answerCard", "group": "question", "name": "打开 / 收起答题卡", "mac": "KeyA", "win": "KeyA" },
+    { "id": "closeLayer", "group": "page", "name": "关闭草稿、大图与弹窗", "mac": "Escape", "win": "Escape" }
   ] /* 快捷键表 JSON 结束 */;
 
   /* 字母 KeyA–KeyZ、数字 Digit0–Digit9、F1–F12 之外能录的键。不收 Tab / 空格 / 回车：那是键盘操作页面的基本键。 */
@@ -57,10 +58,11 @@
     "Minus", "Equal", "Backquote", "Backslash"
   ] /* 可用的特殊键 JSON 结束 */;
 
-  /* 不能占的系统 / 编辑常用键：mac 上是 ⌘ + 这些字母，Windows / Linux 上是 Ctrl + 这些字母和 Alt+F4。 */
+  /* 不能占的系统 / 编辑常用键：mac 上是 ⌘ + 这些字母和重做 ⇧⌘Z，Windows / Linux 上是 Ctrl + 这些字母、
+   * 重做 Ctrl+Y / Ctrl+⇧+Z 和 Alt+F4。重做键漏了的话能绑成「刷新」，在笔记框里一按重做就丢字（WP-86 #3）。 */
   var SYSTEM_SHORTCUTS = /* 系统快捷键 JSON 开始 */ {
-    "mac": ["Meta+KeyA", "Meta+KeyC", "Meta+KeyH", "Meta+KeyM", "Meta+KeyN", "Meta+KeyQ", "Meta+KeyT", "Meta+KeyV", "Meta+KeyW", "Meta+KeyX", "Meta+KeyZ"],
-    "win": ["Ctrl+KeyA", "Ctrl+KeyC", "Ctrl+KeyH", "Ctrl+KeyM", "Ctrl+KeyN", "Ctrl+KeyQ", "Ctrl+KeyT", "Ctrl+KeyV", "Ctrl+KeyW", "Ctrl+KeyX", "Ctrl+KeyZ", "Alt+F4"]
+    "mac": ["Meta+KeyA", "Meta+KeyC", "Meta+KeyH", "Meta+KeyM", "Meta+KeyN", "Meta+KeyQ", "Meta+KeyT", "Meta+KeyV", "Meta+KeyW", "Meta+KeyX", "Meta+KeyZ", "Shift+Meta+KeyZ"],
+    "win": ["Ctrl+KeyA", "Ctrl+KeyC", "Ctrl+KeyH", "Ctrl+KeyM", "Ctrl+KeyN", "Ctrl+KeyQ", "Ctrl+KeyT", "Ctrl+KeyV", "Ctrl+KeyW", "Ctrl+KeyX", "Ctrl+KeyY", "Ctrl+KeyZ", "Ctrl+Shift+KeyZ", "Alt+F4"]
   } /* 系统快捷键 JSON 结束 */;
 
   var MODS = ["Ctrl", "Alt", "Shift", "Meta"];
@@ -127,8 +129,9 @@
     return !/(^|\+)(Ctrl|Alt|Meta)\+/.test(String(shortcut));
   }
 
-  /* 「Shift+Meta+KeyB」→ mac「⌘⇧B」/ Windows「Ctrl+⇧+B」。 */
+  /* 「Shift+Meta+KeyB」→ mac「⌘⇧B」/ Windows「Ctrl+⇧+B」；空串（未设置）→「未设置」。 */
   function label(shortcut, mac) {
+    if (!shortcut) return "未设置";
     var parts = String(shortcut).split("+");
     var code = parts.pop();
     var face = FACES[code] || (mac ? MAC_FACES : WIN_FACES)[code] || code.replace(/^Key|^Digit/, "");
@@ -147,7 +150,7 @@
     return null;
   }
 
-  /* 当前平台每个动作的键位：设置里存了就用存的（Rust 校验过），没存按表里的默认值。 */
+  /* 当前平台每个动作的键位：设置里存了就用存的（Rust 校验过；空串是「未设置」，照样用），没存按表里的默认值。 */
   function bindings(settings, mac) {
     var saved = (settings && settings.shortcuts && settings.shortcuts.keys) || {};
     var platform = mac ? "mac" : "win";
@@ -155,7 +158,7 @@
     for (var i = 0; i < SHORTCUTS.length; i++) {
       var item = SHORTCUTS[i];
       var mine = saved[item.id];
-      out[item.id] = (mine && mine[platform]) || item[platform];
+      out[item.id] = mine && typeof mine[platform] === "string" ? mine[platform] : item[platform];
     }
     return out;
   }
@@ -186,6 +189,16 @@
     return isEditable(e.target) || isEditable(document.activeElement);
   }
 
+  /* 多行输入：文本框、可编辑区域（笔记框这类，写了一大段还没保存）。 */
+  function isMultiline(el) {
+    return !!el && el.nodeType === 1 && (el.tagName === "TEXTAREA" || !!el.isContentEditable);
+  }
+
+  /* 正在多行输入里写东西：会离开当前文档的快捷键（刷新、返回…）这时不拦不执行，免得丢掉没保存的内容。 */
+  function multiline(e) {
+    return isMultiline(e.target) || isMultiline(document.activeElement);
+  }
+
   /* 站点弹层：role / aria-modal / <dialog>，或标签名、class 带这些词（实测有 login-web-modal、
    * fb-qrcode-login-modal、buy-member-app-popup；做题页脚本里有 app-modal-*、image-preview 的 role=dialog）。
    * 焦点或点击落在里面时划词和题目快捷键一律让路。 */
@@ -205,6 +218,7 @@
 
   window.__fenbiKeys = {
     typing: typing,
+    multiline: multiline,
     inLayer: inLayer,
     isMac: isMacPlatform,
     list: SHORTCUTS,

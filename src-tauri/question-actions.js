@@ -9,14 +9,14 @@
  *     进解析页、出现新题时每道题按状态最多点一次它的折叠箭头，用户自己点过的那道不再动；选「跟随粉笔」时完全不碰。
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
  *
- * 题目快捷键（键位在设置页面的「快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表，group 是 question）：
- *   作用在鼠标指着的那道题（<app-ti>）上：收藏、草稿、粉笔的「标记」、展开 / 折叠解析、写笔记（解析页的笔记框）。
+ * 题目快捷键（键位在设置页面的「题目快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表，group 是 question）：
+ *   作用在鼠标指着的那道题（<app-ti>）上：收藏、草稿、标记本题（题号旁）、展开 / 折叠解析、写笔记（解析页的笔记框）。
  *   上一题 / 下一题按阅读位置（视口顶上那道题）滚过去；答题卡点页面底部的答题卡。
  *   这道题上没有那个按钮（例如没开「标记」的练习、做题页没有笔记框）就什么都不做，按键照常交给页面。
  * Esc（closeLayer）：关掉开着的放大图、提问老师 / 会员 / 确认弹窗、草稿；焦点在笔记框里时让它失焦（不丢已写的字，
  *   站点的笔记框失焦时内容没改就退出编辑，改了就留着「保存 / 取消」）。站点自己已经处理了 Esc（preventDefault）的不重复处理。
  *
- * 一律不拦的情况：设置里关了对应开关；焦点在输入框里（Esc 在笔记框里除外）；站点弹层开着（Esc 除外）；
+ * 一律不拦的情况：不是用户真的按的键（页面脚本造的事件，isTrusted 为 false）；设置里关了对应开关；焦点在输入框里（Esc 在笔记框里除外）；站点弹层开着（Esc 除外）；
  * 输入法组字中；按住不放的自动重复；页面收到这个文档的第一次设置推送之前。只有真的点了按钮才 preventDefault。
  */
 (function () {
@@ -55,6 +55,10 @@
   /* 顶栏（app-nav-header）的高度留出来，上一题 / 下一题滚过去时题号不被挡住。 */
   var TOP_GAP = 72;
   var EXPAND_MS = 400;
+  /* 点了一个折叠箭头后，等它的状态（class）真的变过来再看下一道，最多等这么久（站点改状态可能晚一拍，
+   * 试卷类点一道连带改全部：状态没落地就看下一道，会以为下一道还没改、再点一次又翻回去）。 */
+  var SETTLE_MAX_MS = 1500;
+  var SETTLE_POLL_MS = 60;
 
   var pointer = null;
   var style = null;
@@ -177,10 +181,13 @@
     return click(openCloser());
   }
 
-  /* 题目快捷键在捕获阶段先看一眼（站点在做题页不处理这些字母）；Esc 在冒泡阶段最后看：站点的放大图等自己处理了 Esc
+  /* 两个按键入口都只认用户真的按的键（isTrusted）：页面脚本 dispatchEvent 造的键盘事件也会走到这里，
+   * 不拦的话站点（或混进页面的脚本）就能借包装层去点收藏、标记、关弹层，超出 ADR 0005「用户按键时才点」的授权（WP-86 #2、WP-87 #2）。
+   * 答案展开方式的自动点击是另一项授权（设置里选的），不经过按键。
+   * 题目快捷键在捕获阶段先看一眼（站点在做题页不处理这些字母）；Esc 在冒泡阶段最后看：站点的放大图等自己处理了 Esc
    * （preventDefault）就不重复关。 */
   function onKeyDown(e) {
-    if (e.defaultPrevented || e.isComposing || e.repeat || !source.ready()) return;
+    if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.repeat || !source.ready()) return;
     var current = settings();
     if (!current.shortcuts || !current.shortcuts.question) return;
     var keys = KEYS.bindings(current, MAC);
@@ -193,7 +200,7 @@
   }
 
   function onKeyDownLate(e) {
-    if (e.defaultPrevented || e.isComposing || e.repeat || !source.ready()) return;
+    if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.repeat || !source.ready()) return;
     var current = settings();
     if (!current.shortcuts || !current.shortcuts.escape) return;
     var keys = KEYS.bindings(current, MAC);
@@ -205,11 +212,13 @@
 
   /* ── 答案展开方式 ───────────────────────────────────────────
    * 每个折叠箭头最多点一次：状态已经是想要的、点过、或用户自己点过，就记进 handled，之后不再动。
-   * 一次只点一个、点完隔一会儿再看：试卷类的解析点一道会连带改全部（站点的 toggleAllQuestionCollapse），
-   * 连着点会把刚改好的又改回去。设置换了就重新来一遍。 */
+   * 一次只点一个，点完等这次点击对应的状态落地（settling，最多 SETTLE_MAX_MS）再看下一道：试卷类的解析点一道会
+   * 连带改全部（站点的 toggleAllQuestionCollapse），状态还没变过来就看下一道会把刚改好的又改回去（WP-86 建议 1）。
+   * 设置换了就重新来一遍。 */
   var handled = new WeakSet();
   var mode = null;
   var again = null;
+  var settling = null;
 
   function expandPass() {
     again = null;
@@ -218,8 +227,17 @@
     if (want !== mode) {
       mode = want;
       handled = new WeakSet();
+      settling = null;
     }
     if (want !== "expand" && want !== "collapse") return;
+    if (settling) {
+      var landed = hasClass(settling.button, COLLAPSED) === (want === "collapse");
+      if (!landed && settling.button.isConnected !== false && Date.now() < settling.until) {
+        again = setTimeout(expandPass, SETTLE_POLL_MS);
+        return;
+      }
+      settling = null;
+    }
     var buttons = document.querySelectorAll(BUTTONS.solution);
     for (var i = 0; i < buttons.length; i++) {
       var button = buttons[i];
@@ -227,7 +245,8 @@
       handled.add(button);
       if (hasClass(button, COLLAPSED) === (want === "collapse")) continue;
       button.click();
-      again = setTimeout(expandPass, 60);
+      settling = { button: button, until: Date.now() + SETTLE_MAX_MS };
+      again = setTimeout(expandPass, SETTLE_POLL_MS);
       return;
     }
   }

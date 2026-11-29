@@ -1,0 +1,21 @@
+{
+  "highlight": {
+    "enabled": true,
+    "mode": "key",
+    "markKey": "KeyP",
+    "toggleKey": "KeyS",
+    "colorKey": "KeyY",
+    "colors": [
+      "#ffd8a8",
+      "#c3f0c8",
+      "#ffc9de"
+    ],
+    "remember": true,
+    "retentionDays": 90
+  },
+  "split": {
+    "enabled": true,
+    "leftPercent": 55,
+    "minWidth": 1400
+  }
+}

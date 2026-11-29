@@ -527,6 +527,7 @@ export function createEnv(options = {}) {
 
   function setLocation(href) {
     const next = new URL(href);
+    location.protocol = next.protocol;
     location.hostname = next.hostname;
     location.pathname = next.pathname;
     location.search = next.search;
@@ -534,6 +535,7 @@ export function createEnv(options = {}) {
   }
 
   const location = {
+    protocol: parsed.protocol,
     hostname: parsed.hostname,
     pathname: parsed.pathname,
     search: parsed.search,

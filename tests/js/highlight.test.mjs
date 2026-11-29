@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootHighlight, DEFAULT_SETTINGS, marksBackend, practiceOfLocation, press } from "../support/boot.mjs";
+import { bootHighlight, DEFAULT_SETTINGS, fixture, marksBackend, practiceOfLocation, press } from "../support/boot.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const MARKS = ["fenbi-mark-1", "fenbi-mark-2", "fenbi-mark-3"];
@@ -233,9 +233,9 @@ test("Shift+右键点一处标记：这一处 3 种颜色循环，不弹菜单",
   }
 });
 
-/* ── 快捷键：换笔色、显示 / 隐藏 ─────────────────────────── */
+/* ── 快捷键：切换标记颜色、显示 / 隐藏 ─────────────────────────── */
 
-test("切换笔色键（默认 C）：之后新标的用下一种颜色，已有的不变；带修饰键不算", async () => {
+test("切换标记颜色键（默认 C）：之后新标的用下一种颜色，已有的不变；带修饰键不算", async () => {
   const { env, t1 } = await practicePage();
   env.drag(t1, 0, 3, at(10, 10));
   assert.equal(press(env, C).defaultPrevented, true);
@@ -285,7 +285,7 @@ test("快捷键在设置页面改了立即生效：新键管用、旧键不再�
   assert.deepEqual(counts(env), [1, 1, 0]);
 });
 
-test("焦点在输入框里：显示 / 隐藏、换笔色键都不拦（照常打字）", async () => {
+test("焦点在输入框里：显示 / 隐藏、切换标记颜色键都不拦（照常打字）", async () => {
   const { env } = await practicePage();
   const field = Object.assign(env.element("input"), { type: "text" });
   env.focus(field);
@@ -1670,7 +1670,7 @@ function solutionQuestions(env, count = 2) {
   return out;
 }
 
-test("WP-84 #3 查看答案和解析时显示做题时的标记：解析页读同一份练习的存档，按题号和题内偏移画到解析页的题干上", async () => {
+test("WP-84 #3 解析页显示标记：解析页读同一份练习的存档，按题号和题内偏移画到解析页的题干上", async () => {
   const first = await practicePage();
   first.env.drag(first.t1, 2, 7, at(10, 10));
   await first.env.tick();
@@ -1719,7 +1719,7 @@ test("WP-84 #3 解析页上只在选择题（app-solution-choice）里生效：�
   assert.deepEqual(store.get(PRACTICE), [[0, 0, 5, 1]]);
 });
 
-test("WP-84 #3「查看答案和解析时显示做题时的标记」关着：解析页不读不写、不画、不拦；中途打开就读档画上，关掉就撤", async () => {
+test("WP-84 #3「解析页显示标记」关着：解析页不读不写、不画、不拦；中途打开就读档画上，关掉就撤", async () => {
   const store = new Map([[PRACTICE, [[0, 0, 5, 0]]]]);
   const off = withHighlight({ review: false });
   const env = await bootHighlight({ url: SOLUTION_URL, store, settings: off });
@@ -1758,4 +1758,134 @@ test("WP-84 #3 交卷后站点 SPA 从练习页换到解析页（同一份练习
   env.advance(500);
   assert.deepEqual(counts(env), [1, 0, 0]);
   assert.equal([...env.highlights.get("fenbi-mark-1")][0].startContainer, a.stem);
+});
+
+/* WP-87 #1：同一份练习在练习页 ↔ 解析页之间切换，第一笔写已经到 Rust、回执还没回来时又改了标记。
+ * 不能重新读档（读回的是第一笔的旧快照），要把页面此刻的整份带到新视图，等第一笔结算后单飞写出。 */
+const SOLUTION_PATH = "/ti/exam/solution/1_3e_2k95rs8";
+
+/** 这一视图画出 2 道题：解析页是选择题组件（标在题干上），练习页是普通题目；返回每道题和它能标的文字节点。 */
+function viewQuestions(env, path) {
+  if (path === SOLUTION_PATH) return solutionQuestions(env).map(({ q, stem }) => ({ q, text: stem }));
+  const { questions, texts } = renderQuestions(env);
+  return questions.map((q, i) => ({ q, text: texts[i] }));
+}
+
+/** 站点 SPA 从练习页换到解析页（或反过来）：旧题目卸下，新视图的题目画出来。 */
+function switchView(env, path, old) {
+  env.history.pushState(null, "", path);
+  for (const q of old) if (q.parentNode) env.remove(q);
+  return viewQuestions(env, path);
+}
+
+async function settleAll(env, rust) {
+  for (let i = 0; i < 4; i++) {
+    env.advance(500);
+    await env.tick();
+    while (rust.held.length) await rust.deliver();
+  }
+}
+
+for (const [from, to] of [[A_PATH, SOLUTION_PATH], [SOLUTION_PATH, A_PATH]]) {
+  const label = from === A_PATH ? "练习页 → 解析页" : "解析页 → 练习页";
+  test(`WP-87 #1 ${label}：第一笔写已落盘、回执延迟时又新标一处、删一处，切换视图后新增和删除都落盘，删掉的不复活`, async () => {
+    const store = new Map([[A, [[0, 0, 5, 0]]]]);
+    const rust = holdWrites(store);
+    const env = await bootHighlight({ url: `https://spa.fenbi.com${from}`, store, invoke: rust.invoke });
+    const page = viewQuestions(env, from);
+    env.rectsFor(page[0].text, at(10, 10));
+    env.advance(500);
+    await env.tick();
+    assert.deepEqual(counts(env), [1, 0, 0], "前提：存着第 1 题的一处");
+
+    env.drag(page[1].text, 2, 7, at(10, 100)); // 第一笔：新标第 2 题
+    assert.deepEqual(rust.held.map((w) => w.args.marks), [[[0, 0, 5, 0], [1, 2, 7, 0]]]);
+    await rust.arrive(); // 第一笔已经到 Rust、落盘了，回执还扣着
+    assert.deepEqual(store.get(A), [[0, 0, 5, 0], [1, 2, 7, 0]]);
+
+    env.drag(page[1].text, 10, 14, at(10, 100)); // 回执前：再标一处
+    edit(env, "delete", page[0].text); // 回执前：删掉第 1 题那处
+    assert.equal(rust.held.length, 1, "单飞：第一笔回执前不发第二笔");
+
+    const next = switchView(env, to, page.map((p) => p.q));
+    env.advance(500);
+    await env.tick();
+    assert.equal(
+      env.calls.filter((c) => c.command === "read_practice_marks").length,
+      1,
+      "同一份练习换视图不重新读档（只有开页时那一次）"
+    );
+    await settleAll(env, rust);
+
+    assert.deepEqual(store.get(A), [[1, 2, 7, 0], [1, 10, 14, 0]], "新增落盘，删掉的不复活");
+    assert.deepEqual(counts(env), [2, 0, 0], "新视图画的 = 存档");
+    const painted = [...env.highlights.get("fenbi-mark-1")].map((r) => r.startContainer);
+    assert.ok(painted.every((node) => node === next[1].text), "两处都画在新视图的第 2 题上");
+    assert.deepEqual(writes(env).at(-1).args.practice, A);
+
+    const reopened = await bootHighlight({ url: `https://spa.fenbi.com${to}`, store });
+    assert.deepEqual(reopened.store.get(A), [[1, 2, 7, 0], [1, 10, 14, 0]], "重开后存档不变");
+  });
+}
+
+test("WP-87 #1 换视图带过来的快照在「清除全部」后作废：旧代次那笔被拒，之后不再把清掉的写回", async () => {
+  const store = new Map([[A, [[0, 0, 5, 0]]]]);
+  const rust = holdWrites(store);
+  const env = await bootHighlight({ store, invoke: rust.invoke });
+  const page = viewQuestions(env, A_PATH);
+  env.advance(500);
+  await env.tick();
+  env.drag(page[1].text, 2, 7, at(10, 100));
+  env.drag(page[1].text, 10, 14, at(10, 100)); // 第一笔在路上时的改动，等着带到新视图
+  switchView(env, SOLUTION_PATH, page.map((p) => p.q));
+  env.advance(500);
+  await env.tick();
+  env.clearAll(); // 设置页面清除全部：Rust 删文件、代次加一
+  await settleAll(env, rust);
+  assert.equal(store.get(A), undefined, "清除之前的快照一笔都没写回");
+  assert.deepEqual(counts(env), [0, 0, 0]);
+});
+
+test("WP-87 建议 混合题型的解析页：在选择题上新标时，非选择题那道做题时的记录原样随整份写回、仍不画（题型限制在页面侧 usable() 执行，Rust 只校验数字和容量）", async () => {
+  const store = new Map([[PRACTICE, [[0, 0, 5, 1]]]]);
+  const env = await bootHighlight({ url: SOLUTION_URL, store });
+  const blank = env.element("app-ti");
+  env.textNode(env.element("p", "", env.element("app-solution-blank", "", blank)));
+  const choice = env.element("app-ti");
+  const stem = env.textNode(env.element("p", "", env.element("app-solution-choice", "", choice)));
+  env.advance(500);
+  await env.tick();
+  assert.deepEqual(counts(env), [0, 0, 0], "非选择题不画");
+  env.drag(stem, 3, 8, at(10, 100));
+  await env.tick();
+  assert.deepEqual(store.get(PRACTICE), [[1, 3, 8, 0], [0, 0, 5, 1]], "原有记录原样带上，偏移、颜色不变");
+  assert.deepEqual(counts(env), [1, 0, 0], "只画选择题上新标的");
+});
+
+test("WP-86 #2 页面脚本造的键盘事件（isTrusted 为 false）：不隐藏、不清本题、不改存档", async () => {
+  const { env, t1 } = await practicePage();
+  env.drag(t1, 2, 7, at(10, 10));
+  await env.tick();
+  env.hover(20, 15, t1.parentNode);
+  const before = writes(env).length;
+  assert.equal(press(env, { ...V, isTrusted: false }).defaultPrevented, false);
+  assert.equal(press(env, { ...CLEAR, isTrusted: false }).defaultPrevented, false);
+  await env.tick();
+  assert.deepEqual(counts(env), [1, 0, 0], "还画着");
+  assert.equal(writes(env).length, before, "存档没动");
+  assert.equal(press(env, V).defaultPrevented, true, "真按的 V 照常隐藏");
+  assert.deepEqual(counts(env), [0, 0, 0]);
+});
+
+test("WP-86 #1 老用户升级（第二版显示 / 隐藏是 S、换色 Y、标记键 P）：Rust 迁移后的设置里按 S 照旧显示 / 隐藏", async () => {
+  const migrated = JSON.parse(fixture("v2-settings-migrated.json"));
+  const { env, t1 } = await practicePage({ settings: migrated });
+  env.select(t1, 2, 7);
+  assert.equal(press(env, { code: "KeyP", key: "p" }).defaultPrevented, true, "按键模式的旧标记键 P");
+  assert.deepEqual(counts(env), [1, 0, 0]);
+  assert.equal(press(env, { code: "KeyS", key: "s" }).defaultPrevented, true);
+  assert.deepEqual(counts(env), [0, 0, 0], "S 隐藏");
+  press(env, { code: "KeyS", key: "s" });
+  assert.deepEqual(counts(env), [1, 0, 0], "再按恢复");
+  assert.equal(press(env, V).defaultPrevented, false, "V 不再是显示 / 隐藏");
 });

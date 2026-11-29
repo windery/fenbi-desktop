@@ -3,6 +3,8 @@
 //! - 存在数据目录（store.rs，debug 构建在 `dev/` 下）的 `feature-settings.json`，先写临时文件再改名，写一半断电也不会留下半个文件。
 //! - 文件读不出、不是 JSON、任何一个字段非法（含快捷键重复或占了系统的键）：整份回落默认值（不逐字段拼凑）。
 //!   缺的字段按默认值补上，以后加设置项时老文件照样能读；快捷键缺的动作按 shortcuts.js 的快捷键表补默认。
+//!   第二版（WP-68）文件里自定义的划词三个键沿用，和它撞上的新动作置为「未设置」（见 [`Settings::adopt_v2_keys`]）。
+//! - 键位是空串表示「未设置」：不响应任何按键、不占键位，设置页面显示「未设置」，点开可以录。
 //! - 快捷键只有一处定义：`toolbar/shortcuts.js` 的快捷键表（这里 include_str! 解析），默认值、认得的动作、校验都从它来。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
 //! - 粉笔页面拿设置只有两条路，都是 Rust 主动推：启动时拼进 initialization_script
@@ -68,7 +70,7 @@ pub struct Shortcuts {
     pub question: bool,
     /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
     pub escape: bool,
-    /// 每个动作的键位，mac 和 Windows / Linux 各一份。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
+    /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
     pub keys: BTreeMap<String, Keys>,
 }
 
@@ -355,6 +357,9 @@ impl Settings {
                     return Err(format!("缺「{}」的快捷键", entry.name));
                 };
                 let key = if mac { &pair.mac } else { &pair.win };
+                if key.is_empty() {
+                    continue;
+                }
                 if !valid_shortcut(key) {
                     return Err(format!(
                         "「{}」的快捷键请用字母、数字、F1–F12 或常用符号键（可搭配修饰键）",
@@ -397,10 +402,61 @@ impl Settings {
         self
     }
 
-    /// 文件内容 → 设置。读不懂或有任何非法字段就整份用默认值。
+    /// 第二版文件里自定义过的划词键沿用（WP-86 #1，组长定「旧键优先」）：用户按了几个月的键，升级后不能悄悄换成别的，
+    /// 更不能让第三版新加的动作占了它——旧 `S` 一升级就变成收藏，指着题按习惯的 `S` 会收藏 / 取消收藏。
+    /// - 旧键写进对应动作的两个平台；第三版新加进系统常用键表的（例如 mac 上的 ⇧⌘Z）在那个平台用默认值。
+    /// - 别的动作（默认键或沿用不了旧键时的默认键）和沿用的旧键撞上：那个动作置为未设置（空串），设置页面显示「未设置」。
+    /// - 文件里已经有第三版 `shortcuts.keys` 的那个动作：以第三版为准（存过一次就不再有旧字段）。
+    /// - 旧键写法不对：`None`，整份回落默认（第二版读到它也是整份回落）。
+    fn adopt_v2_keys(mut self, file: &V2File) -> Option<Self> {
+        let (old, saved) = (&file.highlight, &file.shortcuts.keys);
+        let mut kept: Vec<(&str, bool, &str)> = Vec::new();
+        for (id, key) in old.pairs() {
+            let Some(key) = key else { continue };
+            if saved.contains_key(id) {
+                continue;
+            }
+            if !valid_shortcut(key) {
+                return None;
+            }
+            let Some(pair) = self.shortcuts.keys.get_mut(id) else {
+                continue;
+            };
+            for mac in [true, false] {
+                if TABLE.system(mac).iter().any(|k| k == key) {
+                    continue;
+                }
+                if mac {
+                    pair.mac = key.to_string();
+                } else {
+                    pair.win = key.to_string();
+                }
+                kept.push((id, mac, key));
+            }
+        }
+        for (id, pair) in self.shortcuts.keys.iter_mut() {
+            for mac in [true, false] {
+                if kept.iter().any(|(o, m, _)| o == id && *m == mac) {
+                    continue;
+                }
+                let slot = if mac { &mut pair.mac } else { &mut pair.win };
+                if kept.iter().any(|(_, m, k)| *m == mac && slot == k) {
+                    slot.clear();
+                }
+            }
+        }
+        Some(self)
+    }
+
+    /// 文件内容 → 设置。读不懂或有任何非法字段就整份用默认值。第二版的划词键见 [`Settings::adopt_v2_keys`]。
     pub fn parse(text: &str) -> Self {
-        match serde_json::from_str::<Settings>(text).map(Settings::normalized) {
-            Ok(settings) if settings.validate().is_ok() => settings,
+        let read = || {
+            let raw = serde_json::from_str::<Settings>(text).ok()?;
+            let file = serde_json::from_str::<V2File>(text).ok()?;
+            raw.normalized().adopt_v2_keys(&file)
+        };
+        match read() {
+            Some(settings) if settings.validate().is_ok() => settings,
             _ => Settings::default(),
         }
     }
@@ -414,6 +470,40 @@ impl Settings {
     /// 拼进 JS 的字面量。字段都过了校验（只有布尔、数字和受限字符），JSON 本身就是合法的 JS 表达式。
     pub fn to_js(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+/// 第二版（WP-68）设置文件里的划词三个键：存在 `highlight` 里，两个平台共用一份。第三版挪进 `shortcuts.keys`。
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct V2File {
+    highlight: V2Keys,
+    /// 文件里真写着的第三版键位（只看有哪些动作；`Settings` 那边缺了会补默认，看不出写没写）。
+    shortcuts: SavedKeys,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SavedKeys {
+    keys: BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct V2Keys {
+    toggle_key: Option<String>,
+    color_key: Option<String>,
+    mark_key: Option<String>,
+}
+
+impl V2Keys {
+    /// (第三版的动作, 第二版存的键)。
+    fn pairs(&self) -> [(&'static str, Option<&str>); 3] {
+        [
+            ("toggleMarks", self.toggle_key.as_deref()),
+            ("nextColor", self.color_key.as_deref()),
+            ("markKey", self.mark_key.as_deref()),
+        ]
     }
 }
 
@@ -562,7 +652,7 @@ mod tests {
         assert_eq!(d.split.left_percent, 64);
         assert_eq!(d.highlight.retention_days, 0, "0 = 永久保留");
         assert!(RETENTION_DAYS.contains(&0));
-        assert!(d.highlight.review, "复盘时显示标记默认开");
+        assert!(d.highlight.review, "解析页显示标记默认开");
         assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
         assert!(d.shortcuts.question && d.shortcuts.escape);
         // 已经存过设置的老用户不迁移：文件里写着的照用
@@ -572,6 +662,145 @@ mod tests {
         assert!(old.split.enabled);
         assert_eq!(old.split.left_percent, 50);
         assert_eq!(old.highlight.retention_days, 30);
+    }
+
+    /// WP-86 #1：第二版真实格式的文件（`to_vec_pretty` 写出来的，划词三个键在 highlight 里）。
+    const V2_CUSTOM: &str = include_str!("../../tests/fixtures/v2-settings-custom-keys.json");
+
+    #[test]
+    fn wp86_v2_custom_highlight_keys_survive_the_upgrade_and_the_clashing_new_action_is_unset() {
+        let settings = Settings::parse(V2_CUSTOM);
+        let keys = &settings.shortcuts.keys;
+        for (id, key) in [
+            ("toggleMarks", "KeyS"),
+            ("nextColor", "KeyY"),
+            ("markKey", "KeyP"),
+        ] {
+            assert_eq!(
+                (keys[id].mac.as_str(), keys[id].win.as_str()),
+                (key, key),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            (keys["collect"].mac.as_str(), keys["collect"].win.as_str()),
+            ("", ""),
+            "旧 S 优先：收藏置为未设置"
+        );
+        let d = Settings::default();
+        for id in ["back", "clearQuestion", "draft", "flag", "closeLayer"] {
+            assert_eq!(keys[id], d.shortcuts.keys[id], "{id}：没撞上的照默认");
+        }
+        // 其余设置一条不丢
+        assert_eq!(settings.highlight.mode, "key");
+        assert_eq!(settings.highlight.retention_days, 90);
+        assert!(settings.split.enabled);
+        assert_eq!(settings.split.left_percent, 55);
+        assert!(settings.validate().is_ok());
+        // JS 测试（question-actions / highlight）拿这份迁移结果当 Rust 推来的设置，断言按 S 不收藏、是显示 / 隐藏
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/v2-settings-migrated.json"
+        ))
+        .unwrap();
+        assert_eq!(serde_json::to_value(&settings).unwrap(), fixture);
+        // 存一次就是第三版格式，读回来一样，旧字段不再出现
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert!(!saved.contains("toggleKey"));
+        assert_eq!(Settings::parse(&saved), settings);
+    }
+
+    #[test]
+    fn wp86_v2_keys_edge_cases() {
+        // 旧键在第三版新列进系统常用键的平台上用默认；撞上它的别的动作照样置为未设置
+        let s = Settings::parse(
+            r#"{"highlight":{"toggleKey":"Ctrl+KeyY","colorKey":"KeyV","markKey":"KeyH"}}"#,
+        );
+        let keys = &s.shortcuts.keys;
+        assert_eq!(
+            keys["toggleMarks"].mac, "Ctrl+KeyY",
+            "mac 上 Ctrl+Y 不是系统键，沿用"
+        );
+        assert_eq!(
+            keys["toggleMarks"].win, "",
+            "Windows 上 Ctrl+Y 是重做：用默认 V，又和沿用的 colorKey=V 撞上，置为未设置"
+        );
+        assert_eq!(keys["nextColor"].win, "KeyV");
+        assert!(s.validate().is_ok());
+        // 第二版默认值（V / C / H）：和第三版默认一样，什么都不动
+        let plain = Settings::parse(
+            r#"{"highlight":{"toggleKey":"KeyV","colorKey":"KeyC","markKey":"KeyH"}}"#,
+        );
+        assert_eq!(plain.shortcuts, Settings::default().shortcuts);
+        // 文件里已经有第三版 keys 的那个动作：以第三版为准
+        let newer = Settings::parse(
+            r#"{"highlight":{"toggleKey":"KeyS"},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyZ","win":"KeyZ"}}}}"#,
+        );
+        assert_eq!(newer.shortcuts.keys["toggleMarks"].mac, "KeyZ");
+        assert_eq!(newer.shortcuts.keys["collect"].mac, "KeyS");
+        // 旧键写法不对：整份回落默认（第二版也是）
+        for bad in [
+            r#"{"split":{"leftPercent":40},"highlight":{"toggleKey":"S"}}"#,
+            r#"{"split":{"leftPercent":40},"highlight":{"toggleKey":3}}"#,
+        ] {
+            assert_eq!(Settings::parse(bad), Settings::default(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_unset_key_is_allowed_and_takes_no_slot() {
+        let mut s = Settings::default();
+        set_key(&mut s, "collect", "", "");
+        set_key(&mut s, "draft", "", "");
+        assert!(s.validate().is_ok(), "两个未设置不算重复");
+        set_key(&mut s, "toggleMarks", "KeyS", "KeyS");
+        assert!(s.validate().is_ok(), "收藏未设置后 S 可以给别的动作");
+    }
+
+    #[test]
+    fn wp86_redo_keys_are_reserved_on_both_platforms() {
+        for (mac, win) in [
+            ("Shift+Meta+KeyZ", "KeyR"),
+            ("KeyR", "Ctrl+KeyY"),
+            ("KeyR", "Ctrl+Shift+KeyZ"),
+        ] {
+            let mut s = Settings::default();
+            set_key(&mut s, "reload", mac, win);
+            let reason = s.validate().unwrap_err();
+            assert!(reason.contains("系统"), "{mac} / {win}：{reason}");
+        }
+    }
+
+    #[test]
+    fn wp87_shortcut_serialization_boundaries() {
+        // 引号、</script>、超长、带特殊字符的未知动作名：要么整份回落默认，要么剔掉，应用脚本只带规范化后的设置
+        let long = "Key".to_string() + &"A".repeat(5000);
+        for text in [
+            r#"{"shortcuts":{"keys":{"collect":{"mac":"Key\"S","win":"KeyS"}}}}"#.to_string(),
+            r#"{"shortcuts":{"keys":{"collect":{"mac":"';alert(1)//","win":"KeyS"}}}}"#.to_string(),
+            r#"{"shortcuts":{"keys":{"collect":{"mac":"Shift+</script><script>x","win":"KeyS"}}}}"#
+                .to_string(),
+            format!(r#"{{"shortcuts":{{"keys":{{"collect":{{"mac":"{long}","win":"KeyS"}}}}}}}}"#),
+        ] {
+            assert!(
+                serde_json::from_str::<serde_json::Value>(&text).is_ok(),
+                "用例本身得是合法 JSON，才测得到键位校验"
+            );
+            assert_eq!(
+                Settings::parse(&text),
+                Settings::default(),
+                "{}",
+                &text[..text.len().min(80)]
+            );
+        }
+        let odd_text = r#"{"shortcuts":{"keys":{"</script>\"'x":{"mac":"KeyZ","win":"KeyZ"},"a b":{"mac":"KeyZ","win":"KeyZ"}}}}"#;
+        assert!(serde_json::from_str::<serde_json::Value>(odd_text).is_ok());
+        let odd = Settings::parse(odd_text);
+        assert_eq!(odd, Settings::default(), "未知动作名在规范化时剔掉");
+        let script = apply_script(&odd);
+        for needle in ["</script>", "a b", "\"'x"] {
+            assert!(!script.contains(needle), "{needle}");
+        }
+        assert_eq!(script, apply_script(&Settings::default()));
     }
 
     #[test]
@@ -710,8 +939,8 @@ mod tests {
             assert!(ids.contains(&id), "{id}");
         }
         assert_eq!(ids.len(), 18, "{ids:?}");
-        assert_eq!(table.system.0.len(), 11);
-        assert_eq!(table.system.1.len(), 12);
+        assert_eq!(table.system.0.len(), 12);
+        assert_eq!(table.system.1.len(), 14);
         assert!(table.named.iter().any(|n| n == "Escape"));
         let back = &table.entries[0];
         assert_eq!(
