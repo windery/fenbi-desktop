@@ -387,6 +387,48 @@ test("WP-86 建议 1 点了之后状态一直不变（站点没响应）：最�
   assert.equal(collapsed(next.buttons.toggle), false);
 });
 
+/* WP-90 建议 1：试卷类共享一个折叠状态，站点点哪道都改全组。用户先点了一道（鼠标或快捷键 E），
+ * 自动扫描随后才到：跟着变了的整组都算用户点过的，不再翻回去。站点改 class 立刻或晚 500ms（晚于下一次扫描）两种。 */
+for (const delay of [0, 500]) {
+  for (const by of ["鼠标", "快捷键 E"]) {
+    test(`WP-90 建议 1 试卷类「用户先点、自动扫描随后到」（${by}，站点${delay ? `晚 ${delay}ms` : "立刻"}改状态）：整组按用户点的留着，自动一次都不点`, async () => {
+      const env = await bootPage({ url: SOLUTION, settings: withExpand("collapse") });
+      // 首轮扫描前，三道题都展开着（自动要把它们折起来）；用户抢先点第二题把全组折起来……
+      // 立刻改状态时换个方向：全组折着，用户点第二题把全组展开（自动这时会把第一题点回折叠）。
+      const start = delay ? "expanded" : "collapsed";
+      const qs = [0, 1, 2].map(() => question(env, { solution: start }));
+      let folded = start === "collapsed"; // 站点替身：一个共享状态，点哪道都翻转它，再统一画出来
+      const render = () => {
+        for (const q of qs) q.buttons.toggle.className = folded ? "toggle-btn toggle-btn-active" : "toggle-btn";
+      };
+      for (const q of qs) {
+        q.buttons.toggle.onClick = () => {
+          folded = !folded;
+          if (delay) env.clock.setTimeout(render, delay);
+          else render();
+        };
+      }
+      const target = qs[1].buttons.toggle;
+      if (by === "鼠标") {
+        env.window.dispatch("click", { target, isTrusted: true }); // 捕获阶段先到包装层
+        target.click(); // 再到站点
+      } else {
+        env.hover(300, 300, qs[1].text);
+        assert.equal(press(env, E).defaultPrevented, true);
+      }
+      const wanted = !(start === "collapsed");
+      env.advance(3000);
+      assert.equal(qs.reduce((sum, q) => sum + q.buttons.toggle.clicks, 0), 1, "只有用户那一下，自动一次都没点");
+      assert.deepEqual(qs.map((q) => collapsed(q.buttons.toggle)), [wanted, wanted, wanted], "整组停在用户点出来的状态");
+
+      // 之后站点画出不在这一组里的新题：照常按设置处理
+      const fresh = question(env, { solution: "expanded" });
+      env.advance(400);
+      assert.equal(collapsed(fresh.buttons.toggle), true, "新题照常折叠");
+    });
+  }
+}
+
 test("设置里换了展开方式：按新的重来一遍；换回「跟随粉笔」就不再动", async () => {
   const env = await bootPage({ url: SOLUTION });
   const q = question(env, { solution: "collapsed" });

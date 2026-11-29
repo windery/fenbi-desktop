@@ -6,7 +6,7 @@
  *   - 只点站点自己画出来的按钮（收藏、草稿、标记、解析的折叠箭头、答题卡、弹层的关闭 / 退出），不往页面插元素、
  *     不改站点节点；唯一加进页面的是一条 scroll-margin 样式（上一题 / 下一题滚过去时不被顶栏挡住）。
  *   - 只在用户按了快捷键时点；唯一的例外是「答案展开方式」：用户在设置里选了全部展开 / 全部折叠，
- *     进解析页、出现新题时每道题按状态最多点一次它的折叠箭头，用户自己点过的那道不再动；选「跟随粉笔」时完全不碰。
+ *     进解析页、出现新题时每道题按状态最多点一次它的折叠箭头，用户自己点过的那道（试卷类连同跟着变的整组）不再动；选「跟随粉笔」时完全不碰。
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
  *
  * 题目快捷键（键位在设置页面的「题目快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表，group 是 question）：
@@ -150,7 +150,7 @@
       if (box.focus) box.focus();
     };
     if (toggle && hasClass(toggle, COLLAPSED)) {
-      handled.add(toggle);
+      userToggled(toggle);
       toggle.click();
       setTimeout(open, 200);
     } else {
@@ -167,7 +167,7 @@
     if (!question) return false;
     if (action === "note") return editNote(question);
     var button = question.querySelector(BUTTONS[action]);
-    if (action === "solution" && button) handled.add(button);
+    if (action === "solution" && button) userToggled(button);
     return click(button);
   }
 
@@ -214,11 +214,42 @@
    * 每个折叠箭头最多点一次：状态已经是想要的、点过、或用户自己点过，就记进 handled，之后不再动。
    * 一次只点一个，点完等这次点击对应的状态落地（settling，最多 SETTLE_MAX_MS）再看下一道：试卷类的解析点一道会
    * 连带改全部（站点的 toggleAllQuestionCollapse），状态还没变过来就看下一道会把刚改好的又改回去（WP-86 建议 1）。
+   * 用户自己点的（鼠标或快捷键）按整组记：点之前记下每个折叠箭头的状态，等用户点的那个状态落地（同样最多 SETTLE_MAX_MS），
+   * 跟着变了的都算用户这一下改的，一起记进 handled。否则试卷类里用户点开第二题、全组跟着展开，
+   * 自动扫描随后看到第一题「还没处理」又点一下，把全组翻回去（WP-90 建议 1）。等落地期间不自动点任何一个。
    * 设置换了就重新来一遍。 */
   var handled = new WeakSet();
   var mode = null;
   var again = null;
   var settling = null;
+  /* 用户刚点的那一下：{ button, before: [[折叠箭头, 点之前是否折叠], …], until }。 */
+  var manual = null;
+
+  function userToggled(button) {
+    handled.add(button);
+    var before = [];
+    var buttons = document.querySelectorAll(BUTTONS.solution);
+    for (var i = 0; i < buttons.length; i++) before.push([buttons[i], hasClass(buttons[i], COLLAPSED)]);
+    manual = { button: button, before: before, until: Date.now() + SETTLE_MAX_MS };
+    if (again) clearTimeout(again);
+    again = setTimeout(expandPass, SETTLE_POLL_MS);
+  }
+
+  /* 用户点的那个落地了没有；落地（或等不到了）就把跟着变了的都记进 handled。还在等返回 true。 */
+  function waitManual() {
+    if (!manual) return false;
+    var mine = manual.button;
+    var was = null;
+    for (var i = 0; i < manual.before.length; i++) if (manual.before[i][0] === mine) was = manual.before[i][1];
+    var landed = was === null || hasClass(mine, COLLAPSED) !== was;
+    if (!landed && mine.isConnected !== false && Date.now() < manual.until) return true;
+    for (var j = 0; j < manual.before.length; j++) {
+      var entry = manual.before[j];
+      if (hasClass(entry[0], COLLAPSED) !== entry[1]) handled.add(entry[0]);
+    }
+    manual = null;
+    return false;
+  }
 
   function expandPass() {
     again = null;
@@ -228,8 +259,13 @@
       mode = want;
       handled = new WeakSet();
       settling = null;
+      manual = null;
     }
     if (want !== "expand" && want !== "collapse") return;
+    if (waitManual()) {
+      again = setTimeout(expandPass, SETTLE_POLL_MS);
+      return;
+    }
     if (settling) {
       var landed = hasClass(settling.button, COLLAPSED) === (want === "collapse");
       if (!landed && settling.button.isConnected !== false && Date.now() < settling.until) {
@@ -251,11 +287,12 @@
     }
   }
 
-  /* 用户自己点了某道题的折叠箭头：这道题以后不再按设置改。 */
+  /* 用户自己点了某道题的折叠箭头：这道题（试卷类连同跟着变的整组）以后不再按设置改。
+   * 捕获阶段先于站点的处理，记下的是点之前的状态。 */
   function onClick(e) {
     if (!e.isTrusted) return;
     var target = e.target && e.target.closest ? e.target.closest(BUTTONS.solution) : null;
-    if (target) handled.add(target);
+    if (target) userToggled(target);
   }
 
   function onPointer(e) {

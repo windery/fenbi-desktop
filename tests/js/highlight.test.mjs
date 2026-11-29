@@ -1889,3 +1889,76 @@ test("WP-86 #1 老用户升级（第二版显示 / 隐藏是 S、换色 Y、标�
   assert.deepEqual(counts(env), [1, 0, 0], "再按恢复");
   assert.equal(press(env, V).defaultPrevented, false, "V 不再是显示 / 隐藏");
 });
+
+/* WP-91：连续切页。A 的另一视图在过渡中挂上了题目、页面还没来得及检查，地址又先切到了 B（B 的题目后挂上），
+ * A 那笔写的回执还扣着。A 残留的题目要算「上一页的」：不画 B 的标记，在上面清本题、拖选都不改 B 的存档；
+ * B 的题目挂上后正常读写。三种组合：A 解析页残留 → B 练习页（深审复现的顺序）、A 练习页残留 → B 练习页、
+ * A 解析页残留 → B 解析页。 */
+const B_SOLUTION_PATH = "/ti/exam/solution/another";
+
+for (const [residue, target] of [
+  [SOLUTION_PATH, B_PATH],
+  [A_PATH, B_PATH],
+  [SOLUTION_PATH, B_SOLUTION_PATH],
+]) {
+  const label = `A ${residue === A_PATH ? "练习页" : "解析页"}残留 → B ${target === B_PATH ? "练习页" : "解析页"}`;
+  test(`WP-91 连续切页（${label}）：A 残留题目上不画 B 的标记，清本题、拖选都不改 B 的存档；B 题目挂上后正常读写`, async () => {
+    const B_MARKS = [[0, 2, 7, 1], [1, 0, 4, 2]];
+    const store = new Map([[A, [[0, 0, 5, 0]]], [B, structuredClone(B_MARKS)]]);
+    const rust = holdWrites(store);
+    // A 先停在另一个视图上，从那里切到 residue：residue 的题目在过渡中挂上
+    const start = residue === A_PATH ? SOLUTION_PATH : A_PATH;
+    const env = await bootHighlight({ url: `https://spa.fenbi.com${start}`, store, invoke: rust.invoke });
+    const first = viewQuestions(env, start);
+    env.advance(500);
+    await env.tick();
+    env.drag(first[1].text, 2, 7, at(10, 100)); // A 的第一笔
+    await rust.arrive(); // 已落盘，回执扣着
+    env.drag(first[1].text, 10, 14, at(10, 100)); // 回执前又改一处（还没发出）
+
+    env.history.pushState(null, "", residue);
+    env.advance(500); // 页面看到 A 换视图：过渡中（first 的题目还挂着）
+    for (const { q } of first) env.remove(q);
+    const left = viewQuestions(env, residue); // A 的 residue 题目挂上了，下一次检查之前……
+    env.history.pushState(null, "", target); // ……地址先切到 B
+    env.advance(500);
+    await env.tick();
+    env.advance(500);
+    for (const { text } of left) env.rectsFor(text, at(10, 10)); // 要是把 B 的画到 A 残留上，就落在这里
+    assert.deepEqual(counts(env), [0, 0, 0], "A 残留题目上不画 B 的标记");
+
+    env.hover(20, 15, left[0].text.parentNode);
+    assert.equal(press(env, CLEAR).defaultPrevented, false, "在 A 残留题目上清本题：放行");
+    assert.equal(env.drag(left[0].text, 0, 5, at(10, 10)).click.defaultPrevented, false, "在 A 残留题目上拖选：不标、不吞 click");
+    await rust.deliver(); // A 第一笔的回执这时才到
+    await settleAll(env, rust);
+    assert.deepEqual(store.get(B), B_MARKS, "B 的存档没被改");
+    assert.deepEqual(counts(env), [0, 0, 0]);
+
+    // B 的题目后挂上（A 残留的还没卸下）：按 B 的题目恢复，A 残留的不算题号
+    const b = target === B_PATH ? viewQuestions(env, B_PATH) : solutionQuestions(env).map(({ q, stem }) => ({ q, text: stem }));
+    await settleAll(env, rust);
+    assert.deepEqual(counts(env), [0, 1, 1], "B 就绪后恢复 B 的存档");
+    const painted = [...env.highlights.get("fenbi-mark-2")][0];
+    assert.equal(painted.startContainer, b[0].text, "画在 B 的第 1 题上");
+
+    // B 就绪后在 A 残留上清本题、拖选照旧不算
+    env.hover(20, 15, left[1].text.parentNode);
+    assert.equal(press(env, CLEAR).defaultPrevented, false);
+    env.drag(left[1].text, 0, 5, at(10, 100));
+    await settleAll(env, rust);
+    assert.deepEqual(store.get(B), B_MARKS, "B 就绪后，A 残留上的操作照旧不改 B");
+
+    // B 上正常读写
+    for (const { q } of left) env.remove(q);
+    env.drag(b[1].text, 10, 14, at(10, 100));
+    await settleAll(env, rust);
+    assert.deepEqual(store.get(B), [...B_MARKS, [1, 10, 14, 0]], "B 上新标落盘");
+    env.rectsFor(b[0].text, at(10, 10));
+    env.hover(20, 15, b[0].text.parentNode);
+    assert.equal(press(env, CLEAR).defaultPrevented, true, "B 上清本题照常");
+    await settleAll(env, rust);
+    assert.deepEqual(store.get(B), [[1, 0, 4, 2], [1, 10, 14, 0]], "只清掉 B 第 1 题的");
+    assert.deepEqual(store.get(A), [[0, 0, 5, 0], [1, 2, 7, 0]], "A 的存档停在第一笔落盘时（回执前那处改动按 ADR 0004 作废）");
+  });
+}

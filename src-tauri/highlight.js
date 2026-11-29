@@ -115,10 +115,12 @@
   /* Rust 那边的存储代次：读回来时拿到，写入时带上；「清除全部」后 Rust 推来新代次。 */
   var generation = 0;
   var lastPath = null;
-  /* known：地址还没变时最后一次看到的题目容器（每次题目有增删、而地址还是上次那个时更新）。
+  /* known：地址还没变时最后一次看到的题目容器（每次题目有增删、而地址还是上次那个时更新，过渡中也照样更新）。
    * 换练习时其中还挂在页面上的就是上一页的（stale）。它们全部卸下、或出现了不在这里面的新题目之前，
    * 算「过渡中」（waiting）：不恢复、不标、不删改、不写。新题目出现后旧的还没卸下时，旧的不算题目。
-   * 站点在改地址的同一刻就换好了题目（换练习前没来得及看一眼）时，换上的不在 known 里，不会被当成旧的。 */
+   * 站点在改地址的同一刻就换好了题目（换练习前没来得及看一眼）时，换上的不在 known 里，不会被当成旧的。
+   * 过渡中也要记：A 换视图的过渡里 A 新视图的题目挂上了、页面还没检查，地址又先切到 B 时，
+   * 这些题目是上一页的；不记下来就会被当成 B 的，B 的存档画到它们上面，在上面清本题会删掉 B 的存档（WP-91）。 */
   var known = [];
   var stale = null;
   var waiting = false;
@@ -568,7 +570,7 @@
       }
       if (!relevant) return;
       domChanged = true;
-      if (location.pathname === lastPath && !waiting) rememberQuestions();
+      if (location.pathname === lastPath) rememberQuestions();
     });
     observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   }

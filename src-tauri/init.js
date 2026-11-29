@@ -321,7 +321,8 @@
    * ------------------------------------------------------------------ */
 
   var LEAVES_PAGE = { back: true, forward: true, reload: true, catalog: true };
-  /* 和 settings.rs 的 push_allowed 同一条：https 的粉笔域名；debug 构建另外放行回环地址上的 http 假站点。 */
+  /* 和 settings.rs 的 push_allowed 同一条：https 的粉笔域名；诊断开关开着时另外放行回环地址上的 http 假站点
+   * （Rust 只在 debug 构建推回环地址；release 开 FENBI_DEBUG=1 时这里会一直等，已知现象见 CONTRIBUTING「排查」）。 */
   var pushed =
     location.protocol === "https:" ? isFenbi : DEBUG && location.protocol === "http:" && isLocalTest;
 
