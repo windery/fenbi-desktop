@@ -16,6 +16,8 @@ const V = { code: "KeyV", key: "v" };
 const C = { code: "KeyC", key: "c" };
 const SHIFT_DELETE = { code: "Delete", key: "Delete", shiftKey: true };
 const SHIFT_BACKSPACE = { code: "Backspace", key: "Backspace", shiftKey: true };
+/* 清除本题标记的默认键：mac Shift+⌫（harness 默认是 mac），Windows / Linux Shift+Delete（shortcuts.js 的快捷键表）。 */
+const CLEAR = SHIFT_BACKSPACE;
 
 /** 默认设置上改几项划词设置。 */
 function withHighlight(changes) {
@@ -23,14 +25,23 @@ function withHighlight(changes) {
 }
 const KEY_MODE = withHighlight({ mode: "key" });
 
+/** 默认设置上改几个快捷键（两个平台一样）。 */
+function withKeys(changes, base = DEFAULT_SETTINGS) {
+  const keys = { ...base.shortcuts.keys };
+  for (const [id, key] of Object.entries(changes)) keys[id] = { mac: key, win: key };
+  return { ...base, shortcuts: { ...base.shortcuts, keys } };
+}
+
 /** 两道题、每道题一段 20 个字的文字；返回各自的题目容器、段落和文字节点。
  * 测试里第 1 题画在 y < 90、第 2 题画在下面：右键没指定命中元素时，按 y 取那道题的段落（真浏览器里就是点中的元素）。 */
 async function practicePage(overrides) {
   const env = await bootHighlight(overrides);
   const q1 = env.element("app-ti", "question-multiple");
   const q2 = env.element("app-ti", "question-multiple");
-  const p1 = env.element("p", "", q1);
-  const p2 = env.element("p", "", q2);
+  // 解析页上题目是选择题组件（app-solution-choice）画的，划词只在它里面生效
+  const review = /\/ti\/exam\/solution\//.test(env.location.pathname);
+  const p1 = env.element("p", "", review ? env.element("app-solution-choice", "", q1) : q1);
+  const p2 = env.element("p", "", review ? env.element("app-solution-choice", "", q2) : q2);
   const contextMenu = env.contextMenu;
   env.contextMenu = (x, y, partial = {}) => contextMenu(x, y, { target: y < 90 ? p1 : p2, ...partial });
   return { env, q1, q2, p1, p2, t1: env.textNode(p1), t2: env.textNode(p2) };
@@ -53,7 +64,10 @@ function renderQuestions(env, old = [], count = 2) {
 
 const at = (left, top) => [{ left, top, right: left + 50, bottom: top + 20 }];
 
+/** 屏幕上看得见的标记：每种颜色几处。样式清空时（隐藏、关掉划词）一处都看不见，登记表里的照旧在。 */
 function counts(env) {
+  const style = markStyle(env);
+  if (style && style.textContent === "") return MARKS.map(() => 0);
   return MARKS.map((name) => env.markCount(name));
 }
 
@@ -158,7 +172,7 @@ test("同一道题里跨几段文字拖选：照样能标", async () => {
 test("不是做题页：拖选不标、不加样式、click 照常", async () => {
   for (const url of [
     "https://www.fenbi.com/spa/tiku/guide/catalog",
-    "https://spa.fenbi.com/ti/exam/solution/1_3e_2k963k2",
+    "https://spa.fenbi.com/ti/exam/report/1_3e_2k963k2",
     // 只认 spa.fenbi.com：别的粉笔子域上同样的路径不算
     "https://www.fenbi.com/ti/exam/exercise/1_3e_2k95rs8",
     "https://fenbi.com/ti/memorize/1_3e_2k96k2k",
@@ -246,7 +260,7 @@ test("显示 / 隐藏键（默认 V）：一键藏起全部标记、数据留着
   env.drag(t2, 0, 5, at(10, 100));
 
   assert.equal(press(env, V).defaultPrevented, true);
-  assert.deepEqual(counts(env), [0, 0, 0], "隐藏 = 从登记表里拿掉");
+  assert.deepEqual(counts(env), [0, 0, 0], "隐藏 = 清掉 ::highlight() 样式");
   const { click } = env.drag(t2, 6, 9, at(80, 100));
   assert.equal(click.defaultPrevented, false, "藏着时拖选不标、不吞 click");
   assert.equal(env.contextMenu(20, 15).defaultPrevented, false, "藏着时右键照常弹菜单");
@@ -259,7 +273,7 @@ test("显示 / 隐藏键（默认 V）：一键藏起全部标记、数据留着
 test("快捷键在设置页面改了立即生效：新键管用、旧键不再拦", async () => {
   const { env, t1 } = await practicePage();
   env.drag(t1, 0, 5, at(10, 10));
-  env.applySettings(withHighlight({ toggleKey: "Alt+Shift+KeyM", colorKey: "F2" }));
+  env.applySettings(withKeys({ toggleMarks: "Alt+Shift+KeyM", nextColor: "F2" }));
 
   assert.equal(press(env, V).defaultPrevented, false);
   assert.equal(press(env, C).defaultPrevented, false);
@@ -359,27 +373,43 @@ test("悬停时这一处单独登记到 hover 高亮，移开就撤掉", async (
   assert.equal(env.markCount("fenbi-mark-hover"), 0);
 });
 
-test("Shift+Delete / Shift+Backspace：清掉鼠标所在那道题的全部标记，别的题不动", async () => {
-  for (const key of [SHIFT_DELETE, SHIFT_BACKSPACE]) {
-    const { env, q1, t1, t2 } = await practicePage();
+test("清除本题标记键（mac 默认 Shift+⌫、Windows 默认 Shift+Delete）：清掉鼠标所在那道题的全部标记，别的题不动", async () => {
+  for (const [platform, key, other] of [["MacIntel", SHIFT_BACKSPACE, SHIFT_DELETE], ["Win32", SHIFT_DELETE, SHIFT_BACKSPACE]]) {
+    const { env, q1, t1, t2 } = await practicePage({ platform });
     env.drag(t1, 0, 5, at(10, 10));
     env.drag(t1, 6, 9, at(80, 10));
     env.drag(t2, 0, 5, at(10, 100));
 
     env.hover(300, 40, q1);
+    assert.equal(press(env, other).defaultPrevented, false, `${platform} 上 ${other.code} 不是默认键`);
+    assert.deepEqual(counts(env), [3, 0, 0]);
     const event = press(env, key);
 
     assert.deepEqual(counts(env), [1, 0, 0], key.code);
+    assert.equal(event.defaultPrevented, true);
+  }
+  // 设置里改了键位：按新的
+  for (const key of [SHIFT_BACKSPACE]) {
+    const { env, q1, t1, t2 } = await practicePage({ settings: withKeys({ clearQuestion: "Alt+KeyX" }) });
+    env.drag(t1, 0, 5, at(10, 10));
+    env.drag(t1, 6, 9, at(80, 10));
+    env.drag(t2, 0, 5, at(10, 100));
+
+    env.hover(300, 40, q1);
+    assert.equal(press(env, key).defaultPrevented, false, "改了键位后旧键不拦");
+    const event = press(env, { code: "KeyX", key: "x", altKey: true });
+
+    assert.deepEqual(counts(env), [1, 0, 0]);
     assert.equal(event.defaultPrevented, true);
   }
 });
 
 test("Shift+Delete：鼠标不在任何一道题上就不动；没有任何标记时不拦", async () => {
   const { env, t1 } = await practicePage();
-  assert.equal(press(env, SHIFT_DELETE).defaultPrevented, false);
+  assert.equal(press(env, CLEAR).defaultPrevented, false);
   env.drag(t1, 0, 5, at(10, 10));
   env.hover(300, 40, env.document.body);
-  assert.equal(press(env, SHIFT_DELETE).defaultPrevented, false);
+  assert.equal(press(env, CLEAR).defaultPrevented, false);
   assert.deepEqual(counts(env), [1, 0, 0]);
 });
 
@@ -391,7 +421,7 @@ test("站点改版、页面上找不到题目容器：照样能标，Shift+Delet
   env.drag(text, 6, 9, at(80, 10));
   assert.deepEqual(counts(env), [2, 0, 0]);
   env.hover(300, 40, block);
-  assert.equal(press(env, SHIFT_DELETE).defaultPrevented, true);
+  assert.equal(press(env, CLEAR).defaultPrevented, true);
   assert.deepEqual(counts(env), [0, 0, 0]);
 });
 
@@ -661,7 +691,7 @@ test("不联网、不写站点的存储、不读选中的文字，只调按练�
   env.drag(t2, 0, 5, at(10, 100));
   env.contextMenu(20, 105);
   env.hover(300, 40, q1);
-  press(env, SHIFT_DELETE);
+  press(env, CLEAR);
 
   assert.deepEqual(env.network, []);
   assert.deepEqual(env.beacons, []);
@@ -788,7 +818,7 @@ test("焦点在站点弹层里（对话框、弹窗）：V / C / 标记键 / Shi
   for (const layer of [env.element("div", "login-web-modal"), env.element("fb-qrcode-login-modal"), env.element("dialog"), dialog]) {
     const button = env.element("button", "", layer);
     env.focus(button);
-    for (const key of [V, C, H, SHIFT_DELETE]) {
+    for (const key of [V, C, H, CLEAR]) {
       assert.equal(press(env, { ...key, target: button }).defaultPrevented, false, `${layer.tagName}.${layer.className} ${key.code}`);
     }
   }
@@ -1077,7 +1107,7 @@ test("#2 SPA 换练习的过渡期：B 的存档不画到 A 的旧题目上，�
   assert.equal(env.contextMenu(20, 15, { target: t1.parentNode }).defaultPrevented, false, "右键照常弹菜单");
   assert.equal(env.contextMenu(20, 15, { target: t1.parentNode, shiftKey: true }).defaultPrevented, false);
   assert.equal(env.drag(t2, 0, 5, at(10, 100)).click.defaultPrevented, false, "拖选不标、不吞 click");
-  assert.equal(press(env, SHIFT_DELETE).defaultPrevented, false, "Shift+Delete 放行");
+  assert.equal(press(env, CLEAR).defaultPrevented, false, "Shift+Delete 放行");
   assert.equal(writes(env).length, before, "过渡期间一次都不写");
   assert.deepEqual(store.get(B), [[0, 2, 7, 1], [1, 0, 4, 2]], "B 的存档原样");
 
@@ -1129,7 +1159,7 @@ test("#3 题目一个都还没挂上时按 Shift+Delete：放行、一次都不�
   const env = await bootHighlight({ store });
   await env.tick();
   env.hover(300, 40, env.document.body); // 指针在内容区，但下面没有题目
-  const event = press(env, SHIFT_DELETE);
+  const event = press(env, CLEAR);
   assert.equal(event.defaultPrevented, false, "没有可清的（画着的一处都没有）：按键放行");
   assert.deepEqual(writes(env), [], "不能写空把两道题的存档一起抹掉");
   assert.deepEqual(store.get(A), [[0, 0, 5, 0], [1, 2, 7, 1]]);
@@ -1149,7 +1179,7 @@ test("#3 站点改版、页面上没有题目容器时画着的标记：Shift+De
   env.drag(text, 0, 5, at(10, 10));
   const sentBefore = writes(env).length;
   env.hover(300, 40, block);
-  assert.equal(press(env, SHIFT_DELETE).defaultPrevented, true);
+  assert.equal(press(env, CLEAR).defaultPrevented, true);
   assert.deepEqual(counts(env), [0, 0, 0]);
   assert.equal(writes(env).length, sentBefore, "不写盘");
   assert.deepEqual(store.get(A), [[0, 0, 5, 0]], "存档里看不见的那条还在");
@@ -1596,4 +1626,136 @@ test("右键 / Shift+右键处理了一处标记：取消选区（macOS WebKit �
   env.select(t2, 0, 2);
   assert.equal(env.contextMenu(20, 105, { target: p2 }).defaultPrevented, false, "不在标记上：菜单照常");
   assert.equal(env.selection.rangeCount, 1, "选区不动");
+});
+
+/* ── WP-84：V 键根因、解析页复盘 ─────────────────────────── */
+
+test("WP-84 #6 V 键根因：显示 / 隐藏只清空 ::highlight() 样式，不从 CSS.highlights 登记表里拿掉（WKWebView 拿掉登记后不重画，标记一直留在屏幕上）", async () => {
+  const { env, t1 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  const registered = () => [...MARKS, "fenbi-mark-hover"].filter((name) => env.highlights.has(name));
+  assert.deepEqual(registered(), [...MARKS, "fenbi-mark-hover"]);
+  const rules = markStyle(env).textContent;
+  assert.match(rules, /::highlight\(fenbi-mark-1\)/);
+
+  assert.equal(press(env, V).defaultPrevented, true);
+  assert.deepEqual(registered(), [...MARKS, "fenbi-mark-hover"], "藏起时登记表原样不动（旧版在这里 CSS.highlights.delete，WKWebView 不重画）");
+  assert.equal(env.markCount("fenbi-mark-1"), 1, "Range 还在组里");
+  assert.equal(markStyle(env).textContent, "", "藏起 = 没有样式，浏览器改写样式会立刻重画");
+
+  press(env, V);
+  assert.deepEqual(registered(), [...MARKS, "fenbi-mark-hover"]);
+  assert.equal(markStyle(env).textContent, rules, "再按恢复同一份样式");
+
+  // 关掉划词总开关同理：只清样式
+  env.applySettings(withHighlight({ enabled: false }));
+  assert.deepEqual(registered(), [...MARKS, "fenbi-mark-hover"]);
+  assert.equal(markStyle(env).textContent, "");
+  env.applySettings(DEFAULT_SETTINGS);
+  assert.equal(markStyle(env).textContent, rules);
+});
+
+const SOLUTION_URL = "https://spa.fenbi.com/ti/exam/solution/1_3e_2k95rs8?routecs=syzc";
+
+/** 解析页：每道题是 app-ti > app-solution-choice > 题干段落 + 解析段落；返回题干和解析的文字节点。 */
+function solutionQuestions(env, count = 2) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const q = env.element("app-ti", "question-multiple");
+    const choice = env.element("app-solution-choice", "", q);
+    const stem = env.textNode(env.element("p", "", env.element("app-question-choice", "", choice)));
+    const explain = env.textNode(env.element("p", "", env.element("app-result-common", "", choice)));
+    out.push({ q, stem, explain });
+  }
+  return out;
+}
+
+test("WP-84 #3 查看答案和解析时显示做题时的标记：解析页读同一份练习的存档，按题号和题内偏移画到解析页的题干上", async () => {
+  const first = await practicePage();
+  first.env.drag(first.t1, 2, 7, at(10, 10));
+  await first.env.tick();
+  first.env.drag(first.t2, 0, 5, at(10, 100));
+  await first.env.tick();
+  assert.deepEqual(first.env.store.get(PRACTICE), [[0, 2, 7, 0], [1, 0, 5, 0]]);
+
+  const env = await bootHighlight({ url: SOLUTION_URL, store: first.env.store });
+  assert.deepEqual(env.calls.map((c) => c.command), ["read_practice_marks"]);
+  assert.deepEqual(env.calls[0].args, { practice: PRACTICE }, "解析页和练习页同一个练习键");
+  const [a, b] = solutionQuestions(env);
+  env.advance(500);
+  assert.deepEqual(counts(env), [2, 0, 0]);
+  const restored = [...env.highlights.get("fenbi-mark-1")];
+  assert.deepEqual(restored.map((r) => [r.startContainer, r.startOffset, r.endOffset]), [[a.stem, 2, 7], [b.stem, 0, 5]]);
+});
+
+test("WP-84 #3 解析页上接着标、删：存回同一份练习，回到练习页照样看得到；解析文字上的标记排在题干后面", async () => {
+  const store = new Map();
+  const env = await bootHighlight({ url: SOLUTION_URL, store });
+  const [a] = solutionQuestions(env);
+  env.advance(500);
+  env.drag(a.stem, 1, 4, at(10, 10));
+  await env.tick();
+  env.drag(a.explain, 0, 3, at(10, 40));
+  await env.tick();
+  // 题干 20 个字在前，解析的第 0 个字在题内偏移 20
+  assert.deepEqual(store.get(PRACTICE), [[0, 1, 4, 0], [0, 20, 23, 0]]);
+
+  const back = await practicePage({ store });
+  back.env.advance(500);
+  assert.deepEqual(counts(back.env), [1, 0, 0], "练习页只有题干，解析上的那条留在存档里不画");
+  assert.deepEqual(store.get(PRACTICE), [[0, 1, 4, 0], [0, 20, 23, 0]], "画不出来的不当成删掉");
+});
+
+test("WP-84 #3 解析页上只在选择题（app-solution-choice）里生效：别的题型不画、不标、不拦", async () => {
+  const store = new Map([[PRACTICE, [[0, 0, 5, 1]]]]);
+  const env = await bootHighlight({ url: SOLUTION_URL, store });
+  const q = env.element("app-ti");
+  const text = env.textNode(env.element("p", "", env.element("app-solution-blank", "", q)));
+  env.advance(500);
+  assert.deepEqual(counts(env), [0, 0, 0], "偏移未必对得上，不画");
+  const { click } = env.drag(text, 0, 5, at(10, 10));
+  assert.equal(click.defaultPrevented, false);
+  assert.deepEqual(counts(env), [0, 0, 0]);
+  assert.deepEqual(store.get(PRACTICE), [[0, 0, 5, 1]]);
+});
+
+test("WP-84 #3「查看答案和解析时显示做题时的标记」关着：解析页不读不写、不画、不拦；中途打开就读档画上，关掉就撤", async () => {
+  const store = new Map([[PRACTICE, [[0, 0, 5, 0]]]]);
+  const off = withHighlight({ review: false });
+  const env = await bootHighlight({ url: SOLUTION_URL, store, settings: off });
+  const [a] = solutionQuestions(env, 1);
+  env.advance(500);
+  assert.deepEqual(env.calls, [], "一条命令都不发");
+  assert.deepEqual(counts(env), [0, 0, 0]);
+  assert.equal(env.drag(a.stem, 6, 9, at(10, 10)).click.defaultPrevented, false);
+  assert.equal(press(env, V).defaultPrevented, false);
+
+  env.applySettings(DEFAULT_SETTINGS);
+  await env.tick();
+  env.advance(500);
+  assert.deepEqual(counts(env), [1, 0, 0]);
+  env.applySettings(off);
+  assert.deepEqual(counts(env), [0, 0, 0]);
+
+  // 练习页不受这个开关影响
+  const exercise = await practicePage({ store, settings: off });
+  exercise.env.advance(500);
+  assert.deepEqual(counts(exercise.env), [1, 0, 0]);
+});
+
+test("WP-84 #3 交卷后站点 SPA 从练习页换到解析页（同一份练习）：旧题目卸下、解析页题目画出来后重新读档画上，不画到旧题目上", async () => {
+  const { env, q1, q2, t1 } = await practicePage();
+  env.drag(t1, 2, 7, at(10, 10));
+  env.history.pushState(null, "", "/ti/exam/solution/1_3e_2k95rs8");
+  env.hover(500, 500);
+  assert.deepEqual(counts(env), [0, 0, 0], "换页先清掉");
+  env.remove(q1);
+  env.remove(q2);
+  const [a] = solutionQuestions(env);
+  await env.tick();
+  env.advance(500);
+  await env.tick();
+  env.advance(500);
+  assert.deepEqual(counts(env), [1, 0, 0]);
+  assert.equal([...env.highlights.get("fenbi-mark-1")][0].startContainer, a.stem);
 });

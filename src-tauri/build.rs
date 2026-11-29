@@ -20,6 +20,7 @@ fn main() {
         "init.js",
         "init-debug.js",
         "highlight.js",
+        "question-actions.js",
         "page-settings.js",
         "toolbar/shortcuts.js",
     ] {

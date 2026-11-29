@@ -229,6 +229,20 @@ class Element {
     return false;
   }
 
+  matches(selector) {
+    return matches(this, selector);
+  }
+
+  focus() {
+    this.focused = (this.focused ?? 0) + 1;
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
+  }
+
+  blur() {
+    this.blurred = (this.blurred ?? 0) + 1;
+    if (this.ownerDocument && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+  }
+
   closest(selector) {
     for (let at = this; at && at.nodeType === 1; at = at.parentNode) {
       if (matches(at, selector)) return at;
@@ -420,13 +434,28 @@ function parseSimpleSelector(part) {
   return { tag: tag ? tag[1].toUpperCase() : null, classes, id: id ? id[1] : null };
 }
 
+function matchesCompound(element, part) {
+  const { tag, classes, id } = parseSimpleSelector(part);
+  if (tag && element.tagName !== tag) return false;
+  if (id && element.id !== id) return false;
+  const own = element.className.split(/\s+/).filter(Boolean);
+  return classes.every((cls) => own.includes(cls));
+}
+
+/* 只认标签名、class、id，加上空格分隔的后代选择器（`a .b c.d`：最后一段是自己，前面几段依次是祖先）。 */
 function matches(element, selectorList) {
-  return selectorList.split(",").some((part) => {
-    const { tag, classes, id } = parseSimpleSelector(part);
-    if (tag && element.tagName !== tag) return false;
-    if (id && element.id !== id) return false;
-    const own = element.className.split(/\s+/).filter(Boolean);
-    return classes.every((cls) => own.includes(cls));
+  return selectorList.split(",").some((selector) => {
+    const parts = selector.trim().split(/\s+/);
+    if (!matchesCompound(element, parts.pop())) return false;
+    let at = element.parentNode;
+    while (parts.length) {
+      const want = parts[parts.length - 1];
+      while (at && at.nodeType === 1 && !matchesCompound(at, want)) at = at.parentNode;
+      if (!at || at.nodeType !== 1) return false;
+      parts.pop();
+      at = at.parentNode;
+    }
+    return true;
   });
 }
 
@@ -548,7 +577,7 @@ export function createEnv(options = {}) {
       return pointTarget;
     },
     createElement(tag) {
-      return new Element(tag);
+      return Object.assign(new Element(tag), { ownerDocument: document });
     },
     createElementNS(_namespace, tag) {
       return new Element(tag);
@@ -766,10 +795,16 @@ export function createEnv(options = {}) {
   const names = Object.keys(sandbox);
   // 用 new Function 把 init.js 的源码直接跑起来：测的是真实实现，不是副本。
   // 粉笔页面的两种脚本都和生产一样，前面先跑 page-settings.js（带 options.settings）。
+  // 粉笔页面上 shortcuts.js（快捷键表）排在 init.js / highlight.js / question-actions.js 前面，和 lib.rs 拼的顺序一样。
+  const shortcuts = readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar/shortcuts.js"), "utf8");
   const source = options.toolbar
     ? ["shortcuts.js", "feature-settings.js", "toolbar.js"].map((name) => readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar", name), "utf8")).join("\n")
     : pageSettingsSource(options.settings) + "\n" +
-      (options.highlight ? readFileSync(path.join(REPO_ROOT, "src-tauri/highlight.js"), "utf8") : initSource());
+      (options.highlight
+        ? shortcuts + "\n" + readFileSync(path.join(REPO_ROOT, "src-tauri/highlight.js"), "utf8")
+        : options.questionActions
+          ? shortcuts + "\n" + readFileSync(path.join(REPO_ROOT, "src-tauri/question-actions.js"), "utf8")
+          : initSource());
   // options.preload：在注入脚本之前先在同一个页面里跑的代码（模拟 Rust 的 eval 早于 initialization_script 到达）。
   new Function(...names, (options.preload ?? "") + "\n" + source)(...Object.values(sandbox));
 
@@ -933,7 +968,7 @@ export function createEnv(options = {}) {
 
     /** 建一个元素挂到 parent（默认 body）下面。 */
     element(tag, className = "", parent = body) {
-      return parent.appendChild(new Element(tag, className));
+      return parent.appendChild(Object.assign(new Element(tag, className), { ownerDocument: document }));
     },
 
     /** 在 parent 下面建一个文字节点（默认 20 个字符）。 */

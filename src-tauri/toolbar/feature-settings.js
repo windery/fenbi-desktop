@@ -1,15 +1,16 @@
-/* 设置页面里的「划词标记」「解析页左右分栏」两组（样子照 DESIGN.md）。分两层：
+/* 设置页面里「版本与更新」下面的几组：划词标记、解析页左右分栏、查看答案、快捷键、题目快捷键（样子照 DESIGN.md）。分两层：
  *
  * window.__fenbiFeatureStore(call)：设置的数据和保存队列。toolbar.js 在工具栏 WebView 启动时建一个，
  *   跟着这个 WebView 活着——设置页面关掉再打开，用的还是同一份队列和同一份「最新的本地意图」，
  *   关掉之前还没确认的保存照常一个接一个发完，重新打开时界面画的就是队列里最新的意图。
  *   call(command, args) 调 Rust（只用 feature_settings / save_feature_settings）。
+ *   工具栏启动时就读一次：横栏按钮上的快捷键提示、工具栏里的快捷键匹配要按用户改过的键位（confirmed()，每次存下后 listen 的回调重画）。
  *
  * window.__fenbiFeatureSettings(deps)：设置页面开着时的那块界面，每次打开新建、关掉丢弃。
  *   deps.store   上面那份数据
  *   deps.call    调 Rust（只用 clear_practice_marks）
- *   deps.keys    shortcuts.js 的键位表，录快捷键时查和工具栏冲突没有
- * 返回 { element, load, handleKey, detach }：element 是两组的容器；load() 拿到设置后画出来（数据层还没读过才读一次）；
+ *   deps.keys    shortcuts.js 的快捷键表（window.__fenbiKeys）：每一行快捷键的名称、默认值、录入校验和显示都从它来
+ * 返回 { element, load, handleKey, detach }：element 是这几组的容器；load() 拿到设置后画出来（数据层还没读过才读一次）；
  * handleKey(event) 在录快捷键时吃掉按键（返回 true），工具栏自己的快捷键和 Esc 关设置页面就不会响应；
  * detach() 在设置页面关掉时调，之后保存的回执不再画到这块界面上。
  *
@@ -21,14 +22,9 @@
 (function () {
   "use strict";
 
-  var MODS = ["Ctrl", "Alt", "Shift", "Meta"];
-  var MAC_FACES = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Meta: "⌘" };
-  var WIN_FACES = { Ctrl: "Ctrl", Alt: "Alt", Shift: "⇧", Meta: "Win" };
-  var CODE = /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/;
   var MODIFIER_CODES = /^(Shift|Control|Alt|Meta|OS|CapsLock|Fn)/;
-  var TOOLBAR_NAMES = { back: "返回上一页", forward: "前进", reload: "刷新", catalog: "回题库", toggle: "收起工具栏" };
-  var KEY_NAMES = { markKey: "标记键", toggleKey: "显示 / 隐藏标记", colorKey: "切换笔色" };
   var RETENTION = [[7, "7 天"], [30, "30 天"], [90, "90 天"], [0, "永久保留"]];
+  var EXPAND = [["site", "跟随粉笔"], ["expand", "全部展开"], ["collapse", "全部折叠"]];
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -41,18 +37,6 @@
     return JSON.parse(JSON.stringify(value));
   }
 
-  /* 「Alt+Shift+KeyM」→ mac「⌥⇧M」/ Windows「Alt+⇧+M」。 */
-  function keyLabel(shortcut, mac) {
-    var parts = String(shortcut).split("+");
-    var code = parts.pop();
-    var face = code.replace(/^Key|^Digit/, "");
-    var faces = mac ? MAC_FACES : WIN_FACES;
-    var mods = parts.map(function (part) {
-      return faces[part];
-    });
-    return mac ? mods.join("") + face : mods.concat(face).join("+");
-  }
-
   window.__fenbiFeatureStore = function (call) {
     /* confirmed：Rust 最后确认存下的那份；queue：还没确认的改动（按操作顺序）；
      * sending：在路上的那次保存带了 queue 的前几条；view：开着的设置页面（关着时为 null）。 */
@@ -61,6 +45,13 @@
     var queue = [];
     var sending = 0;
     var view = null;
+    var listeners = [];
+
+    function told() {
+      listeners.forEach(function (fn) {
+        fn(confirmed);
+      });
+    }
 
     function intent() {
       var next = copy(confirmed);
@@ -72,19 +63,32 @@
 
     /* 拿到设置后调 done。读过了就直接用手里的（还没确认的改动也在里面），不再问 Rust——
      * 设置只有这个工具栏会改，问回来的反而可能比队列旧。读失败下次打开再读。 */
+    /* 读的过程中又要读（工具栏启动时读了一次、回执还没到就打开了设置页面）：不再发一次，等同一次的回执。 */
+    var waiting = null;
     function load(done) {
       if (confirmed) {
         done();
         return;
       }
+      if (waiting) {
+        waiting.push(done);
+        return;
+      }
+      waiting = [done];
       call("feature_settings").then(function (pair) {
+        var callbacks = waiting;
+        waiting = null;
         if (!pair || !pair[0] || !pair[0].highlight) return;
         if (!confirmed) {
           confirmed = pair[0];
           defaults = pair[1];
+          told();
         }
-        done();
+        callbacks.forEach(function (fn) {
+          fn();
+        });
       }, function (error) {
+        waiting = null;
         console.error("功能设置读取失败", error);
       });
     }
@@ -100,6 +104,7 @@
         queue.splice(0, sending);
         sending = 0;
         confirmed = saved;
+        told();
         if (view) view.saved(groups);
         pump();
       }, function (error) {
@@ -113,6 +118,14 @@
 
     return {
       load: load,
+      /* Rust 最后确认存下的那份（还没读到时为 null）：工具栏的快捷键提示和匹配按它。 */
+      confirmed: function () {
+        return confirmed;
+      },
+      /* 读到、每次存下之后调 fn(confirmed)。 */
+      listen: function (fn) {
+        listeners.push(fn);
+      },
       /* 界面按它画：Rust 确认过的那份套上还没确认的改动。 */
       settings: function () {
         return confirmed ? intent() : null;
@@ -138,11 +151,13 @@
     var call = deps.call;
     var keys = deps.keys;
     var mac = keys.isMac();
+    var platform = mac ? "mac" : "win";
     var root = el("div", "fenbi-features");
     /* settings：界面按它画（数据层的最新意图）；defaults 给「恢复默认」。 */
     var settings = null;
     var defaults = null;
     var ui = {};
+    /* 正在录的那一行：{ id, group }（group 是结果行所在的那一组）。 */
     var recording = null;
     var ids = 0;
     var self = {
@@ -187,6 +202,11 @@
       paint();
     }
 
+    /* 当前平台每个动作的键位（设置里存的，没存的按快捷键表的默认）。 */
+    function bound(from) {
+      return keys.bindings(from, mac);
+    }
+
     /* ── 行和控件 ─────────────────────────────────────── */
 
     function row(card, name, sub) {
@@ -205,7 +225,7 @@
       return control;
     }
 
-    /* main：这一组的总开关（第一行，按主行排）；别的开关是附加行。 */
+    /* main：这一组的第一行（主行）；别的是附加行。 */
     function toggle(card, name, sub, read, write, group, main) {
       var r = row(card, name, sub);
       if (main) r.line.className += " fenbi-setting-main";
@@ -222,8 +242,9 @@
       return { line: r.line, input: input, read: read };
     }
 
-    function select(card, name, options, read, write, group) {
-      var r = row(card, name);
+    function select(card, name, options, read, write, group, sub, main) {
+      var r = row(card, name, sub);
+      if (main) r.line.className += " fenbi-setting-main";
       var input = labelled(el("select", "fenbi-select"), r.label);
       options.forEach(function (option) {
         var item = input.appendChild(el("option", "", option[1]));
@@ -239,25 +260,46 @@
       return { line: r.line, input: input, read: read };
     }
 
-    /* 快捷键录入框：点一下进入录入，按下组合键就保存；Esc 或点别处取消。 */
-    function recorder(card, field, group) {
-      var r = row(card, KEY_NAMES[field]);
+    /* 一行快捷键：名称、录入框（点一下进入录入，按下组合键就保存；Esc 或点别处取消）、这一项的「恢复默认」。 */
+    function recorder(card, item, group) {
+      var r = row(card, item.name);
       var button = labelled(el("button", "fenbi-btn fenbi-key"), r.label);
       button.setAttribute("type", "button");
-      button.setAttribute("data-fenbi-key", field);
+      button.setAttribute("data-fenbi-key", item.id);
       button.addEventListener("click", function () {
-        if (recording && recording.field === field) stopRecording();
-        else startRecording(field, group);
+        if (recording && recording.id === item.id) stopRecording();
+        else startRecording(item.id, group);
       });
       button.addEventListener("blur", function () {
-        if (recording && recording.field === field) stopRecording();
+        if (recording && recording.id === item.id) stopRecording();
       });
-      r.line.appendChild(button);
-      return { line: r.line, button: button, field: field };
+      var reset = el("button", "fenbi-btn fenbi-key-reset", "恢复默认");
+      reset.setAttribute("type", "button");
+      reset.setAttribute("data-fenbi-key-reset", item.id);
+      reset.setAttribute("aria-label", "「" + item.name + "」恢复默认");
+      reset.addEventListener("click", function () {
+        setKey(group, item.id, defaultKey(item.id));
+      });
+      var controls = r.line.appendChild(el("div", "fenbi-key-controls"));
+      controls.appendChild(button);
+      controls.appendChild(reset);
+      ui.keys[item.id] = { line: r.line, button: button, reset: reset, id: item.id };
     }
 
-    function startRecording(field, group) {
-      recording = { field: field, group: group };
+    function defaultKey(id) {
+      return bound(defaults)[id];
+    }
+
+    function setKey(group, id, shortcut) {
+      change(group, function (next) {
+        var pair = copy(next.shortcuts.keys[id] || {});
+        pair[platform] = shortcut;
+        next.shortcuts.keys[id] = pair;
+      });
+    }
+
+    function startRecording(id, group) {
+      recording = { id: id, group: group };
       showStatus(group, "hint", "请按下新的快捷键，按 Esc 取消");
       paint();
     }
@@ -269,28 +311,19 @@
       paint();
     }
 
-    function shortcutOf(event) {
-      var parts = [];
-      var flags = { Ctrl: event.ctrlKey, Alt: event.altKey, Shift: event.shiftKey, Meta: event.metaKey };
-      for (var i = 0; i < MODS.length; i++) if (flags[MODS[i]]) parts.push(MODS[i]);
-      parts.push(event.code);
-      return parts.join("+");
-    }
-
-    /* 这个组合键为什么不能用；能用就返回空串。系统键用 shortcuts.js 的同一张表（settings.rs 落盘也查它）。 */
-    function rejectReason(event, shortcut, field) {
-      var action = keys.action(event, mac);
-      if (action) return keys.hint(action, mac) + " 已用于工具栏「" + TOOLBAR_NAMES[action] + "」，请换一个（Esc 取消）";
-      if (!CODE.test(event.code || "")) {
+    /* 这个组合键为什么不能用；能用就返回空串。可用的键、系统常用键都查 shortcuts.js 的同一份表（settings.rs 落盘也查它）。 */
+    function rejectReason(event, shortcut, id) {
+      if (!keys.validCode(keys.codeOf(event))) {
         return mac
-          ? "请用字母、数字或 F1–F12（可搭配 ⌘ ⌥ ⌃ ⇧），Esc 取消"
-          : "请用字母、数字或 F1–F12（可搭配 Ctrl、Alt、Shift），Esc 取消";
+          ? "请用字母、数字、F1–F12 或符号键（可搭配 ⌘ ⌥ ⌃ ⇧），Esc 取消"
+          : "请用字母、数字、F1–F12 或符号键（可搭配 Ctrl、Alt、Shift），Esc 取消";
       }
-      if (keys.isSystem(shortcut, mac)) return keyLabel(shortcut, mac) + " 是系统常用快捷键，请换一个（Esc 取消）";
-      var others = Object.keys(KEY_NAMES);
-      for (var i = 0; i < others.length; i++) {
-        if (others[i] !== field && settings.highlight[others[i]] === shortcut) {
-          return keyLabel(shortcut, mac) + " 已用于「" + KEY_NAMES[others[i]] + "」，请换一个（Esc 取消）";
+      if (keys.isSystem(shortcut, mac)) return keys.label(shortcut, mac) + " 是系统常用快捷键，请换一个（Esc 取消）";
+      var current = bound(settings);
+      for (var i = 0; i < keys.list.length; i++) {
+        var other = keys.list[i];
+        if (other.id !== id && current[other.id] === shortcut) {
+          return keys.label(shortcut, mac) + " 已用于「" + other.name + "」，请换一个（Esc 取消）";
         }
       }
       return "";
@@ -306,19 +339,16 @@
         return true;
       }
       if (MODIFIER_CODES.test(event.code || "") || event.repeat) return true;
-      var field = recording.field;
+      var id = recording.id;
       var group = recording.group;
-      var shortcut = shortcutOf(event);
-      var reason = rejectReason(event, shortcut, field);
+      var shortcut = keys.shortcutOf(event);
+      var reason = rejectReason(event, shortcut, id);
       if (reason) {
         showStatus(group, "error", reason);
         return true;
       }
       recording = null;
-      change(group, function (next) {
-        next.highlight[field] = shortcut;
-      });
-      paint();
+      setKey(group, id, shortcut);
       return true;
     }
 
@@ -341,7 +371,7 @@
       (actions || []).forEach(function (button) {
         line.appendChild(button);
       });
-      /* 「划词标记」一组很长，结果行在卡片最底下，窗口不高时会在视口外：出现时滚到能看见。 */
+      /* 有的组很长，结果行在卡片最底下，窗口不高时会在视口外：出现时滚到能看见。 */
       if (line.scrollIntoView) line.scrollIntoView({ block: "nearest" });
     }
 
@@ -368,7 +398,7 @@
       go.focus && go.focus();
     }
 
-    /* ── 两组 ─────────────────────────────────────────── */
+    /* ── 几组 ─────────────────────────────────────────── */
 
     function group(title) {
       var section = root.appendChild(el("section", "fenbi-settings-section"));
@@ -376,8 +406,15 @@
       return section.appendChild(el("div", "fenbi-card"));
     }
 
+    function entries(groups) {
+      return keys.list.filter(function (item) {
+        return groups.indexOf(item.group) >= 0;
+      });
+    }
+
     function build() {
       root.textContent = "";
+      ui = { keys: {} };
       var mark = group("划词标记");
       ui.markOn = toggle(mark, "划词标记", "练习和背题页给题目、选项文字标底色", function (s) {
         return s.highlight.enabled;
@@ -390,9 +427,6 @@
       }, function (s, value) {
         s.highlight.mode = value;
       }, "highlight");
-      ui.markKey = recorder(mark, "markKey", "highlight");
-      ui.toggleKey = recorder(mark, "toggleKey", "highlight");
-      ui.colorKey = recorder(mark, "colorKey", "highlight");
 
       var colors = row(mark, "颜色");
       ui.colorsLine = colors.line;
@@ -415,6 +449,11 @@
         });
       }));
 
+      ui.review = toggle(mark, "查看答案和解析时显示做题时的标记", "复盘时照样能接着标、删", function (s) {
+        return s.highlight.review;
+      }, function (s, on) {
+        s.highlight.review = on;
+      }, "highlight");
       ui.remember = toggle(mark, "记住标记", "按练习保存在本机，退出重开仍在", function (s) {
         return s.highlight.remember;
       }, function (s, on) {
@@ -442,7 +481,7 @@
       ui.ratio.setAttribute("type", "range");
       ui.ratio.setAttribute("min", "30");
       ui.ratio.setAttribute("max", "70");
-      ui.ratio.setAttribute("step", "5");
+      ui.ratio.setAttribute("step", "1");
       ui.ratioValue = ratio.line.appendChild(el("span", "fenbi-setting-value"));
       ui.ratio.addEventListener("input", function () {
         ui.ratioValue.textContent = ui.ratio.value + "%";
@@ -473,6 +512,46 @@
         });
       });
       ui.splitStatus = status(split);
+
+      var answers = group("查看答案");
+      ui.expand = select(answers, "答案展开方式", EXPAND, function (s) {
+        return s.solution.expand;
+      }, function (s, value) {
+        s.solution.expand = value;
+      }, "solution", "解析页里每道题的解析默认展开还是折叠", true);
+      ui.solutionStatus = status(answers);
+
+      var shortcuts = group("快捷键");
+      var head = row(shortcuts, "快捷键", "点键位后按下新的组合键，Esc 取消");
+      head.line.className += " fenbi-setting-main";
+      ui.resetKeys = head.line.appendChild(button("全部恢复默认", "fenbi-keys-reset", function () {
+        change("keys", function (next) {
+          next.shortcuts.keys = copy(defaults.shortcuts.keys);
+        });
+      }));
+      entries(["toolbar", "highlight"]).forEach(function (item) {
+        recorder(shortcuts, item, "keys");
+      });
+      ui.keysStatus = status(shortcuts);
+
+      var question = group("题目快捷键");
+      ui.questionOn = toggle(question, "题目快捷键", "鼠标指着哪道题，按键就点这道题上粉笔自带的按钮", function (s) {
+        return s.shortcuts.question;
+      }, function (s, on) {
+        s.shortcuts.question = on;
+      }, "question", true);
+      entries(["question"]).forEach(function (item) {
+        recorder(question, item, "question");
+      });
+      ui.escapeOn = toggle(question, "Esc 关闭弹层", "关掉草稿、放大的图片、弹窗；在笔记框里时退出输入", function (s) {
+        return s.shortcuts.escape;
+      }, function (s, on) {
+        s.shortcuts.escape = on;
+      }, "question");
+      entries(["page"]).forEach(function (item) {
+        recorder(question, item, "question");
+      });
+      ui.questionStatus = status(question);
     }
 
     function setDisabled(line, controls, disabled) {
@@ -484,10 +563,23 @@
       });
     }
 
-    /* 一行说清鼠标操作和清本题；显示 / 隐藏、切换笔色在下面各有一行，不重复写。 */
-    function helpText(h) {
-      var mark = h.mode === "key" ? "选中按 " + keyLabel(h.markKey, mac) + " 标记" : "拖选松手即标";
-      return mark + "；标记上右键删除、Shift+右键换色；停在题上按 " + (mac ? "Shift+删除键" : "Shift+Delete") + " 清本题。";
+    function setEnabled(control, enabled) {
+      if (enabled) control.removeAttribute("disabled");
+      else control.setAttribute("disabled", "");
+    }
+
+    /* 一行说清鼠标操作和清本题；显示 / 隐藏、切换笔色在「快捷键」一组里，不重复写。 */
+    function helpText(h, current) {
+      var mark = h.mode === "key" ? "选中按 " + keys.label(current.markKey, mac) + " 标记" : "拖选松手即标";
+      return mark + "；标记上右键删除、Shift+右键换色；停在题上按 " + keys.label(current.clearQuestion, mac) + " 清本题。";
+    }
+
+    /* 这一行快捷键眼下用不上（整行变灰）：划词关着、「松手即标记」时的标记键、题目快捷键或 Esc 关着。 */
+    function keyIdle(item, s) {
+      if (item.group === "highlight") return !s.highlight.enabled || (item.id === "markKey" && s.highlight.mode !== "key");
+      if (item.group === "question") return !s.shortcuts.question;
+      if (item.group === "page") return !s.shortcuts.escape;
+      return false;
     }
 
     /* 按当前设置刷新每个控件的值和可用状态，不重建节点（键盘焦点不丢）。 */
@@ -495,31 +587,25 @@
       if (!settings || !ui.markOn) return;
       var h = settings.highlight;
       var s = settings.split;
-      [ui.markOn, ui.remember, ui.splitOn].forEach(function (item) {
+      var current = bound(settings);
+      var fallback = bound(defaults);
+      [ui.markOn, ui.review, ui.remember, ui.splitOn, ui.questionOn, ui.escapeOn].forEach(function (item) {
         item.input.checked = item.read(settings);
       });
-      [ui.mode, ui.retention].forEach(function (item) {
+      [ui.mode, ui.retention, ui.expand].forEach(function (item) {
         item.input.value = item.read(settings);
-      });
-      [ui.markKey, ui.toggleKey, ui.colorKey].forEach(function (item) {
-        var active = recording && recording.field === item.field;
-        item.button.textContent = active ? "请按快捷键…" : keyLabel(h[item.field], mac);
-        item.button.setAttribute("aria-pressed", active ? "true" : "false");
       });
       ui.colors.forEach(function (input, i) {
         input.value = h.colors[i];
       });
-      ui.help.textContent = helpText(h);
+      ui.help.textContent = helpText(h, current);
 
       var off = !h.enabled;
       setDisabled(ui.mode.line, [ui.mode.input], off);
-      setDisabled(ui.markKey.line, [ui.markKey.button], off || h.mode !== "key");
-      setDisabled(ui.toggleKey.line, [ui.toggleKey.button], off);
-      setDisabled(ui.colorKey.line, [ui.colorKey.button], off);
       setDisabled(ui.colorsLine, ui.colors, off);
       /* 已经是默认颜色时「恢复默认」置灰。 */
-      if (off || h.colors.join(",") === defaults.highlight.colors.join(",")) ui.resetColors.setAttribute("disabled", "");
-      else ui.resetColors.removeAttribute("disabled");
+      setEnabled(ui.resetColors, !off && h.colors.join(",") !== defaults.highlight.colors.join(","));
+      setDisabled(ui.review.line, [ui.review.input], off);
       setDisabled(ui.remember.line, [ui.remember.input], off);
       setDisabled(ui.retention.line, [ui.retention.input], off || !h.remember);
       setDisabled(ui.help, [], off);
@@ -529,8 +615,21 @@
       ui.width.value = String(s.minWidth);
       setDisabled(ui.ratioLine, [ui.ratio], !s.enabled);
       setDisabled(ui.widthLine, [ui.width], !s.enabled);
+
+      var changed = false;
+      keys.list.forEach(function (item) {
+        var line = ui.keys[item.id];
+        var active = recording && recording.id === item.id;
+        var idle = keyIdle(item, settings);
+        line.button.textContent = active ? "请按快捷键…" : keys.label(current[item.id], mac);
+        line.button.setAttribute("aria-pressed", active ? "true" : "false");
+        setDisabled(line.line, [line.button], idle);
+        setEnabled(line.reset, !idle && current[item.id] !== fallback[item.id]);
+        if (current[item.id] !== fallback[item.id]) changed = true;
+      });
+      setEnabled(ui.resetKeys, changed);
     }
 
-    return { element: root, load: load, handleKey: handleKey, detach: detach, keyLabel: keyLabel };
+    return { element: root, load: load, handleKey: handleKey, detach: detach };
   };
 })();

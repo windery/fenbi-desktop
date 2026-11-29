@@ -48,7 +48,8 @@ export function press(env, partial) {
 /** 和 marks.rs 的 practice_of 同一条规则（tests/fixtures/practice-urls.json 锁住三份一致）。 */
 export function practiceOfLocation(location) {
   if (location.hostname !== "spa.fenbi.com" || (location.protocol && location.protocol !== "https:") || location.port) return null;
-  const match = /^\/ti\/(exam\/exercise|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/.exec(location.pathname);
+  // 解析页 /ti/exam/solution/<id> 和练习页同一个 id、同一份标记（Rust 那边另外看「复盘时显示标记」开没开）
+  const match = /^\/ti\/(exam\/exercise|exam\/solution|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/.exec(location.pathname);
   return match ? `${match[1] === "memorize" ? "memorize" : "exercise"}:${match[2]}` : null;
 }
 

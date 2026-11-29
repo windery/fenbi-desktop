@@ -1,7 +1,7 @@
 /* 网站侧快捷键与导航：保留历史，且不越过工具栏权限边界。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boot, CATALOG_PATH, LONG_ENOUGH_MS, press, TARGET_URL } from "../support/boot.mjs";
+import { boot, CATALOG_PATH, DEFAULT_SETTINGS, LONG_ENOUGH_MS, press, TARGET_URL } from "../support/boot.mjs";
 
 /* ── 导航：防重载循环 ───────────────────────────────────────── */
 
@@ -119,4 +119,39 @@ test("不带修饰键的裸键不触发任何动作", async () => {
   assert.deepEqual(env.navigations, []);
   assert.deepEqual(env.reloads, []);
   assert.equal(env.location.pathname, "/spa/tiku/guide/question/search");
+});
+
+/* ── WP-84：工具栏快捷键可在设置里改 ───────────────────────── */
+
+function withKeys(changes) {
+  const keys = { ...DEFAULT_SETTINGS.shortcuts.keys };
+  for (const [id, pair] of Object.entries(changes)) keys[id] = pair;
+  return { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, keys } };
+}
+
+test("设置里改了工具栏快捷键：粉笔页面上新键管用、旧键不再拦；推来新设置立即生效", async () => {
+  const env = await boot({ platform: "MacIntel", settings: withKeys({ back: { mac: "Alt+ArrowLeft", win: "Alt+ArrowLeft" } }) });
+  env.history.pushState({}, "", "/spa/tiku/guide/question/search?q=x");
+  assert.equal(press(env, { code: "BracketLeft", key: "[", metaKey: true }).defaultPrevented, false, "旧的 ⌘[ 不再拦");
+  assert.equal(env.location.pathname, "/spa/tiku/guide/question/search");
+  assert.equal(press(env, { code: "ArrowLeft", key: "ArrowLeft", altKey: true }).defaultPrevented, true);
+  assert.equal(env.location.pathname, CATALOG_PATH);
+
+  env.applySettings(withKeys({ reload: { mac: "F5", win: "F5" } }));
+  assert.equal(press(env, { code: "KeyR", key: "r", metaKey: true }).defaultPrevented, false);
+  press(env, { code: "F5", key: "F5" });
+  assert.equal(env.reloads.length, 1);
+});
+
+test("工具栏动作被改成不带 ⌘ / Ctrl / Alt 的键：焦点在输入框里时不拦（照常打字）", async () => {
+  const env = await boot({ platform: "Win32", settings: withKeys({ reload: { mac: "F5", win: "KeyQ" } }) });
+  const field = env.document.createElement("input");
+  field.type = "text";
+  env.document.body.appendChild(field);
+  env.focus(field);
+  assert.equal(press(env, { code: "KeyQ", key: "q", target: field }).defaultPrevented, false);
+  assert.equal(env.reloads.length, 0);
+  env.focus(env.document.body);
+  assert.equal(press(env, { code: "KeyQ", key: "q" }).defaultPrevented, true);
+  assert.equal(env.reloads.length, 1);
 });

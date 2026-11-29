@@ -1,5 +1,22 @@
+/* 快捷键：**唯一的**键位定义和匹配、显示规则。
+ *
+ * 工具栏 WebView（toolbar/index.html）和粉笔页面（lib.rs 拼进 initialization_script，排在 init.js 前面）都加载这一份。
+ * settings.rs 用 include_str! 读这个文件，把下面夹在注释中间的三段纯 JSON 切出来解析：
+ *   - 快捷键表：每个动作的 id、分组、名称和 mac / Windows·Linux 的默认键位。Rust 拿它生成默认设置、
+ *     认得哪些动作、校验存盘的键位；设置页面拿它画「快捷键」一组的每一行；匹配和按钮提示都按它找。
+ *   - 可用的特殊键：字母、数字、F1–F12 之外还能录哪些键（KeyboardEvent.code 写法）。
+ *   - 系统快捷键：不能占的系统 / 编辑常用键。
+ * 改格式前先看 settings.rs 的 parse_table。
+ *
+ * 键位写成「Ctrl+Alt+Shift+Meta+<KeyboardEvent.code>」的子集，修饰键按这个顺序、不重复；匹配时修饰键全等
+ * （没写的必须没按）。用户改过的键位存在设置的 shortcuts.keys 里（每个动作 mac / win 各一份），
+ * 没改过的按这张表的默认值；当前平台用哪份由 bindings() 决定。
+ *
+ * 曾经这里是两份实现：按钮提示手写一份，匹配逻辑另写一份，于是「收起 ⌃」写着一个根本没有绑定的键。
+ * 现在提示文字（label）、匹配（hits / match）、录入校验（validCode）、Rust 落盘校验都从这里来。 */
 (function () {
-"use strict";
+  "use strict";
+
   function isMacPlatform() {
     var probe = "";
     try {
@@ -8,122 +25,198 @@
     return /Mac|iPhone|iPad|iPod/i.test(probe);
   }
 
-  /* 键位表：**唯一的**键位定义。
-   *
-   * 同一张表既生成匹配逻辑（shortcutAction），也生成按钮上的提示文字
-   * （bindingLabel）——一处定义，提示不可能和真实绑定走偏。
-   *
-   * 曾经这里是两份实现：shortcutHints() 手写显示文字，shortcutAction() 另写
-   * 一套 if 分支。于是「收起 ⌃」写着一个根本没有绑定的键，按下去毫无反应。
-   *
-   * 修饰键按"全等"匹配：没写的修饰键视为必须为假。
-   * toggle 之所以要 shift，是为了不吞掉裸 ⌘B（mac 上那是加粗/站点的常用键）。 */
-  var KEY_BINDINGS = /* 键位表 JSON 开始 */ {
-    "back": { "mac": { "meta": 1, "key": "[" }, "win": { "alt": 1, "key": "left" } },
-    "forward": { "mac": { "meta": 1, "key": "]" }, "win": { "alt": 1, "key": "right" } },
-    "reload": { "mac": { "meta": 1, "key": "r" }, "win": { "ctrl": 1, "key": "r" } },
-    "catalog": { "mac": { "meta": 1, "shift": 1, "key": "[" }, "win": { "ctrl": 1, "shift": 1, "key": "[" } },
-    "toggle": { "mac": { "meta": 1, "shift": 1, "key": "b" }, "win": { "ctrl": 1, "shift": 1, "key": "b" } }
-  } /* 键位表 JSON 结束 */;
+  /* group：toolbar 工具栏（返回、前进…，全站都能用）；highlight 划词标记（做题页、解析页）；
+   * question 题目快捷键（作用在鼠标指着的那道题上，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）；
+   * page 页面上的弹层（Esc 关闭草稿、放大的图片等）。
+   * 默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发）。 */
+  var SHORTCUTS = /* 快捷键表 JSON 开始 */ [
+    { "id": "back", "group": "toolbar", "name": "返回上一页", "mac": "Meta+BracketLeft", "win": "Alt+ArrowLeft" },
+    { "id": "forward", "group": "toolbar", "name": "前进", "mac": "Meta+BracketRight", "win": "Alt+ArrowRight" },
+    { "id": "reload", "group": "toolbar", "name": "刷新", "mac": "Meta+KeyR", "win": "Ctrl+KeyR" },
+    { "id": "catalog", "group": "toolbar", "name": "回题库", "mac": "Shift+Meta+BracketLeft", "win": "Ctrl+Shift+BracketLeft" },
+    { "id": "toggle", "group": "toolbar", "name": "收起 / 展开工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
+    { "id": "toggleMarks", "group": "highlight", "name": "显示 / 隐藏标记", "mac": "KeyV", "win": "KeyV" },
+    { "id": "nextColor", "group": "highlight", "name": "切换笔色", "mac": "KeyC", "win": "KeyC" },
+    { "id": "markKey", "group": "highlight", "name": "标记键（选中后按键标记时）", "mac": "KeyH", "win": "KeyH" },
+    { "id": "clearQuestion", "group": "highlight", "name": "清除本题标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
+    { "id": "collect", "group": "question", "name": "收藏", "mac": "KeyS", "win": "KeyS" },
+    { "id": "note", "group": "question", "name": "写笔记（解析页）", "mac": "KeyN", "win": "KeyN" },
+    { "id": "draft", "group": "question", "name": "草稿", "mac": "KeyD", "win": "KeyD" },
+    { "id": "flag", "group": "question", "name": "粉笔的「标记」", "mac": "KeyM", "win": "KeyM" },
+    { "id": "solution", "group": "question", "name": "展开 / 折叠解析", "mac": "KeyE", "win": "KeyE" },
+    { "id": "prev", "group": "question", "name": "上一题", "mac": "KeyK", "win": "KeyK" },
+    { "id": "next", "group": "question", "name": "下一题", "mac": "KeyJ", "win": "KeyJ" },
+    { "id": "answerCard", "group": "question", "name": "答题卡", "mac": "KeyA", "win": "KeyA" },
+    { "id": "closeLayer", "group": "page", "name": "关闭弹层", "mac": "Escape", "win": "Escape" }
+  ] /* 快捷键表 JSON 结束 */;
 
-  /* 划词快捷键不能占的系统 / 编辑常用键（KeyboardEvent.code 写法，修饰键按 Ctrl、Alt、Shift、Meta 排）。
-   * mac 上是 ⌘ + 这些字母，Windows / Linux 上是 Ctrl + 这些字母和 Alt+F4。
-   *
-   * 上面的键位表和这张表都写成纯 JSON 夹在两行注释中间：settings.rs 用 include_str! 读这个文件、
-   * 按注释切出来解析，拿同一份定义校验存盘的设置（录入框和落盘校验不会走偏）。改格式前先看 settings.rs 的 reserved_shortcuts。 */
+  /* 字母 KeyA–KeyZ、数字 Digit0–Digit9、F1–F12 之外能录的键。不收 Tab / 空格 / 回车：那是键盘操作页面的基本键。 */
+  var NAMED_KEYS = /* 可用的特殊键 JSON 开始 */ [
+    "BracketLeft", "BracketRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
+    "Escape", "Delete", "Backspace", "Comma", "Period", "Slash", "Semicolon", "Quote",
+    "Minus", "Equal", "Backquote", "Backslash"
+  ] /* 可用的特殊键 JSON 结束 */;
+
+  /* 不能占的系统 / 编辑常用键：mac 上是 ⌘ + 这些字母，Windows / Linux 上是 Ctrl + 这些字母和 Alt+F4。 */
   var SYSTEM_SHORTCUTS = /* 系统快捷键 JSON 开始 */ {
     "mac": ["Meta+KeyA", "Meta+KeyC", "Meta+KeyH", "Meta+KeyM", "Meta+KeyN", "Meta+KeyQ", "Meta+KeyT", "Meta+KeyV", "Meta+KeyW", "Meta+KeyX", "Meta+KeyZ"],
     "win": ["Ctrl+KeyA", "Ctrl+KeyC", "Ctrl+KeyH", "Ctrl+KeyM", "Ctrl+KeyN", "Ctrl+KeyQ", "Ctrl+KeyT", "Ctrl+KeyV", "Ctrl+KeyW", "Ctrl+KeyX", "Ctrl+KeyZ", "Alt+F4"]
   } /* 系统快捷键 JSON 结束 */;
 
-  /* 内部分键名 -> 按钮上给用户看的字形 */
-  var KEY_FACES = {
-    "[": "[",
-    "]": "]",
-    r: "R",
-    b: "B",
-    left: "←",
-    right: "→",
+  var MODS = ["Ctrl", "Alt", "Shift", "Meta"];
+
+  /* 按键上给用户看的字形（字母、数字、F 键直接写）。 */
+  var FACES = {
+    BracketLeft: "[", BracketRight: "]", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓",
+    Escape: "Esc", Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", Minus: "-", Equal: "=",
+    Backquote: "`", Backslash: "\\",
   };
+  var MAC_FACES = { Delete: "⌦", Backspace: "⌫" };
+  var WIN_FACES = { Delete: "Delete", Backspace: "Backspace" };
 
-  var MAC_MODS = [
-    ["meta", "⌘"],
-    ["ctrl", "⌃"],
-    ["alt", "⌥"],
-    ["shift", "⇧"],
-  ];
-  var WIN_MODS = [
-    ["ctrl", "Ctrl"],
-    ["alt", "Alt"],
-    ["shift", "⇧"],
-  ];
+  /* 提示文字里修饰键的写法和顺序：mac 用符号直接串接（⌘[ / ⌘⇧B），Windows / Linux 用 + 串接（Alt+← / Ctrl+⇧+[）。 */
+  var MAC_MODS = [["Meta", "⌘"], ["Ctrl", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"]];
+  var WIN_MODS = [["Ctrl", "Ctrl"], ["Alt", "Alt"], ["Shift", "⇧"], ["Meta", "Win"]];
 
-  /* 由键位表生成提示文字：mac 的修饰键换成符号、直接串接（⌘[ / ⌘⇧B）；
-   * Windows/Linux 用 Ctrl/Alt/⇧ 并以 + 串接（Alt+← / Ctrl+⇧+[ / Ctrl+⇧+B）。
-   * 这串字既是按钮上的提示，也是测试用来"照着按"的依据，所以格式必须稳定。
-   * 顺带修掉旧版手写字符串的不一致：mac 与 Win 的「回题库」写法对不上。 */
-  function bindingLabel(binding, mac) {
-    var mods = mac ? MAC_MODS : WIN_MODS;
+  function validCode(code) {
+    return /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/.test(code) || NAMED_KEYS.indexOf(code) >= 0;
+  }
+
+  /* 事件的物理键（KeyboardEvent.code）；拿不到 code 时按 key 推回去。 */
+  var KEY_TO_CODE = {
+    "[": "BracketLeft", "{": "BracketLeft", "]": "BracketRight", "}": "BracketRight",
+    arrowleft: "ArrowLeft", arrowright: "ArrowRight", arrowup: "ArrowUp", arrowdown: "ArrowDown",
+    escape: "Escape", esc: "Escape", delete: "Delete", backspace: "Backspace",
+  };
+  function codeOf(e) {
+    if (e.code) return e.code;
+    var key = typeof e.key === "string" ? e.key : "";
+    if (/^[a-z]$/i.test(key)) return "Key" + key.toUpperCase();
+    if (/^[0-9]$/.test(key)) return "Digit" + key;
+    if (/^F([1-9]|1[0-2])$/.test(key)) return key;
+    return KEY_TO_CODE[key.toLowerCase()] || key;
+  }
+
+  /* 按下的组合键写成「Ctrl+Alt+Shift+Meta+<code>」。 */
+  function shortcutOf(e) {
+    var flags = { Ctrl: e.ctrlKey, Alt: e.altKey, Shift: e.shiftKey, Meta: e.metaKey };
     var parts = [];
-    for (var i = 0; i < mods.length; i++) {
-      if (binding[mods[i][0]]) parts.push(mods[i][1]);
-    }
-    var face = KEY_FACES[binding.key];
-    return mac ? parts.join("") + face : parts.concat(face).join("+");
+    for (var i = 0; i < MODS.length; i++) if (flags[MODS[i]]) parts.push(MODS[i]);
+    parts.push(codeOf(e));
+    return parts.join("+");
   }
 
-  /* 取某个动作在当前平台上的绑定：匹配与提示都走这里。 */
-  function bindingFor(action, mac) {
-    return KEY_BINDINGS[action][mac ? "mac" : "win"];
-  }
-
-  function shortcutHint(action, mac) {
-    return bindingLabel(bindingFor(action, mac), mac);
-  }
-
-  function keyName(e) {
-    if (e.code === "BracketLeft") return "[";
-    if (e.code === "BracketRight") return "]";
-    if (e.code === "KeyR") return "r";
-    if (e.code === "KeyB") return "b";
-    if (e.code === "ArrowLeft") return "left";
-    if (e.code === "ArrowRight") return "right";
-    var key = typeof e.key === "string" ? e.key.toLowerCase() : "";
-    if (key === "[" || key === "{") return "[";
-    if (key === "]" || key === "}") return "]";
-    if (key === "r") return "r";
-    if (key === "b") return "b";
-    if (key === "arrowleft") return "left";
-    if (key === "arrowright") return "right";
-    return "";
-  }
-
-  /* 事件是否恰好命中这条绑定：四个修饰键全等，键面相等。 */
-  function bindingMatches(e, binding) {
+  /* 事件是否恰好是这个键位：键相同，四个修饰键全等。 */
+  function hits(e, shortcut) {
+    if (!shortcut) return false;
+    var parts = String(shortcut).split("+");
+    var code = parts.pop();
+    var mods = { Ctrl: false, Alt: false, Shift: false, Meta: false };
+    for (var i = 0; i < parts.length; i++) mods[parts[i]] = true;
     return (
-      !!e.metaKey === !!binding.meta &&
-      !!e.ctrlKey === !!binding.ctrl &&
-      !!e.altKey === !!binding.alt &&
-      !!e.shiftKey === !!binding.shift &&
-      keyName(e) === binding.key
+      codeOf(e) === code &&
+      !!e.ctrlKey === mods.Ctrl &&
+      !!e.altKey === mods.Alt &&
+      !!e.shiftKey === mods.Shift &&
+      !!e.metaKey === mods.Meta
     );
   }
 
-  /* 键位 → 动作（空串表示不处理）。 */
-  function shortcutAction(e, mac) {
-    var actions = Object.keys(KEY_BINDINGS);
-    for (var i = 0; i < actions.length; i++) {
-      var binding = bindingFor(actions[i], mac);
-      if (binding && bindingMatches(e, binding)) return actions[i];
+  /* 有没有 ⌘ / Ctrl / Alt：没有的（单键、只带 Shift）打字时不能拦。 */
+  function plain(shortcut) {
+    return !/(^|\+)(Ctrl|Alt|Meta)\+/.test(String(shortcut));
+  }
+
+  /* 「Shift+Meta+KeyB」→ mac「⌘⇧B」/ Windows「Ctrl+⇧+B」。 */
+  function label(shortcut, mac) {
+    var parts = String(shortcut).split("+");
+    var code = parts.pop();
+    var face = FACES[code] || (mac ? MAC_FACES : WIN_FACES)[code] || code.replace(/^Key|^Digit/, "");
+    var mods = mac ? MAC_MODS : WIN_MODS;
+    var out = [];
+    for (var i = 0; i < mods.length; i++) if (parts.indexOf(mods[i][0]) >= 0) out.push(mods[i][1]);
+    return mac ? out.join("") + face : out.concat(face).join("+");
+  }
+
+  function isSystem(shortcut, mac) {
+    return SYSTEM_SHORTCUTS[mac ? "mac" : "win"].indexOf(shortcut) >= 0;
+  }
+
+  function find(id) {
+    for (var i = 0; i < SHORTCUTS.length; i++) if (SHORTCUTS[i].id === id) return SHORTCUTS[i];
+    return null;
+  }
+
+  /* 当前平台每个动作的键位：设置里存了就用存的（Rust 校验过），没存按表里的默认值。 */
+  function bindings(settings, mac) {
+    var saved = (settings && settings.shortcuts && settings.shortcuts.keys) || {};
+    var platform = mac ? "mac" : "win";
+    var out = {};
+    for (var i = 0; i < SHORTCUTS.length; i++) {
+      var item = SHORTCUTS[i];
+      var mine = saved[item.id];
+      out[item.id] = (mine && mine[platform]) || item[platform];
+    }
+    return out;
+  }
+
+  /* 这次按键是 group 这一组里的哪个动作（空串表示不是）。 */
+  function match(e, keys, group) {
+    for (var i = 0; i < SHORTCUTS.length; i++) {
+      var item = SHORTCUTS[i];
+      if (item.group === group && hits(e, keys[item.id])) return item.id;
     }
     return "";
   }
 
+  var TEXT_INPUT_TYPES = /^(text|search|email|url|tel|password|number|date|datetime-local|month|time|week)$/i;
 
-  /* 「Ctrl+Alt+Shift+Meta+<code>」写法的组合键是不是系统常用键。 */
-  function isSystemShortcut(shortcut, mac) {
-    return SYSTEM_SHORTCUTS[mac ? "mac" : "win"].indexOf(shortcut) >= 0;
+  /* 正在打字的地方：文本框、文字类输入框、可编辑区域。单选框/复选框不算——
+   * 选了答案之后焦点停在选项的 radio 上，划词和题目快捷键照样要能用。 */
+  function isEditable(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.isContentEditable) return true;
+    var tag = el.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") return TEXT_INPUT_TYPES.test(el.type || "text");
+    return false;
   }
 
-window.__fenbiKeys = { isMac: isMacPlatform, action: shortcutAction, hint: shortcutHint, isSystem: isSystemShortcut };
+  function typing(e) {
+    return isEditable(e.target) || isEditable(document.activeElement);
+  }
+
+  /* 站点弹层：role / aria-modal / <dialog>，或标签名、class 带这些词（实测有 login-web-modal、
+   * fb-qrcode-login-modal、buy-member-app-popup；做题页脚本里有 app-modal-*、image-preview 的 role=dialog）。
+   * 焦点或点击落在里面时划词和题目快捷键一律让路。 */
+  var LAYER_WORD = /modal|dialog|popup|overlay/i;
+
+  /* node 在不在站点的弹层里（对话框、弹窗）。 */
+  function inLayer(node) {
+    for (var el = node && node.nodeType === 1 ? node : node && node.parentElement; el && el.nodeType === 1; el = el.parentElement) {
+      if (el.tagName === "DIALOG" || LAYER_WORD.test(el.tagName)) return true;
+      var role = el.getAttribute ? el.getAttribute("role") : null;
+      if (role === "dialog" || role === "alertdialog") return true;
+      if (el.getAttribute && el.getAttribute("aria-modal") === "true") return true;
+      if (typeof el.className === "string" && LAYER_WORD.test(el.className)) return true;
+    }
+    return false;
+  }
+
+  window.__fenbiKeys = {
+    typing: typing,
+    inLayer: inLayer,
+    isMac: isMacPlatform,
+    list: SHORTCUTS,
+    find: find,
+    validCode: validCode,
+    codeOf: codeOf,
+    shortcutOf: shortcutOf,
+    hits: hits,
+    plain: plain,
+    label: label,
+    isSystem: isSystem,
+    bindings: bindings,
+    match: match,
+  };
 })();

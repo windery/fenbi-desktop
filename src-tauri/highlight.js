@@ -1,7 +1,8 @@
 /* 粉笔刷题 wrapper —— 做题页的划词标记
  *
  * 由 src-tauri/src/lib.rs 和 init.js 一起拼进 initialization_script，每个粉笔页面都带，
- * 但只在 spa.fenbi.com 的做题页生效：每次操作时按当前地址判断（站点是 SPA，换页不重载）。
+ * 但只在 spa.fenbi.com 的做题页（和设置里开着「复盘时显示标记」时它的解析页）生效：每次操作时按当前地址判断
+ * （站点是 SPA，换页不重载）。
  *
  * 边界（AGENTS.md「包装层的边界」、docs/adr/0004）：
  *   - 只用 CSS Custom Highlight API（CSS.highlights / Highlight / Range）叠底色，
@@ -24,7 +25,7 @@
  *   - 焦点在输入框、文本框、可编辑区域里，或在站点的弹层（对话框、弹窗）里时一律不拦键、不标记；
  *     只在真的生效时 preventDefault。右键只在点中的就是那处标记所在的题目时才处理。
  *
- * 操作（键位和颜色都在设置页面里改，见 settings.rs 的 highlight）：
+ * 操作（键位在设置页面的「快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表；颜色在「划词标记」一组）：
  *   拖选题目文字松手          按当前笔色标记，并取消选区让底色露出来；这次拖选不再触发站点的点击（不会误选选项）。
  *                           设置成「选中后按键标记」时改成选中后按标记键（默认 H）；
  *                           那时没有选区、鼠标停在一处标记上按标记键，给这处换下一种颜色
@@ -32,9 +33,12 @@
  *   Shift+右键点一处标记      这一处换下一种颜色（3 色循环）
  *   切换笔色键（默认 C）       之后新标的用下一种颜色
  *   显示 / 隐藏键（默认 V）    隐藏全部标记（数据留着），再按恢复；隐藏时别的操作都不生效
- *   Shift+Delete / Shift+Backspace
+ *   清除本题标记键（默认 mac Shift+⌫、Windows / Linux Shift+Delete）
  *                           清掉鼠标所在那道题的全部标记；页面上找不到题目容器
  *                           （站点改版）时只清掉本页画着的，不动存档
+ * 解析页（/ti/exam/solution/<id>，和练习页同一个 id、同一份标记）：做题时的标记照样画出来，也能接着标、删、换色，
+ * 存回同一份练习。只在用选择题组件（app-solution-choice）画的题目里生效：选择题在两边的题号、标题和题干选项一模一样
+ * （题内偏移对得上），解析、统计都排在题干后面；别的题型两边的组件不同，偏移未必对得上，不画、不标。
  * 鼠标离开这个 WebView（移到工具栏、窗口外）或窗口失焦后，悬停类按键都不再生效。
  */
 (function () {
@@ -46,14 +50,22 @@
   var source = window.__fenbiSettings;
   if (!source) return;
   var invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+  /* 快捷键表（toolbar/shortcuts.js，lib.rs 拼在这个脚本前面）。 */
+  var KEYS = window.__fenbiKeys;
+  if (!KEYS) return;
+  var MAC = KEYS.isMac();
 
-  /* 做题页：2026-11-28 在真实页面上核实过的两种地址（spa.fenbi.com）。
+  /* 做题页：2026-11-28 在真实页面上核实过的两种地址（spa.fenbi.com），加上练习的解析页。
    *   /ti/exam/exercise/<id>   练习（从「练习历史 → 继续做题」进入）
+   *   /ti/exam/solution/<id>   这份练习的解析页：交卷后站点 navigate(["exam/solution", key])，key 和练习页同一个
+   *                            （2026-11-29 读站点脚本核实），所以算同一份练习「exercise:<id>」
    *   /ti/memorize/<id>        背题
    * 路径必须正好是一个 id（字母、数字、_、-，最长 64；允许结尾的 /，查询串不看）。/tiku 下的旧做题页没有核实，不写。
    * 这是 marks.rs 的 practice_of 同一条规则的页面侧副本（Rust 那边才是权威，按调用方地址认定练习），
    * tests/fixtures/practice-urls.json 锁住两边一致。存标记时「exercise:<id>」「memorize:<id>」分开。 */
-  var PRACTICE_PATH = /^\/ti\/(exam\/exercise|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/;
+  var PRACTICE_PATH = /^\/ti\/(exam\/exercise|exam\/solution|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/;
+  /* 解析页上划词只在选择题里生效（见文件头）。 */
+  var REVIEW_SCOPE = "app-solution-choice";
 
   /* 一道题的容器：做题页上每道题一个 <app-ti>，整页是长列表（实测 15 题 15 个）。 */
   var QUESTION_SELECTOR = "app-ti";
@@ -67,11 +79,9 @@
   var SHOW_TEXT = 4;
   /* 隔多久看一次：地址变了没有（站点用 pushState 换页不发事件），还有没恢复上的标记要不要再找。 */
   var WATCH_MS = 500;
-  /* 站点弹层：role / aria-modal / <dialog>，或标签名、class 带这些词（实测有 login-web-modal、
-   * fb-qrcode-login-modal、buy-member-app-popup）。焦点或点击落在里面时划词一律让路。 */
-  var LAYER_WORD = /modal|dialog|popup|overlay/i;
-
   var settings = source.get().highlight;
+  /* 当前这一页：{ practice, review }（review = 解析页），不在做题页为 null。练习相同、换了页（练习页交卷到解析页）也算换页。 */
+  var view = null;
   /* 当前页面的全部标记：{ range, origin, color, spot }。range 是活的 Range（浏览器画它、取它的矩形），
    * origin 是标记时的四个边界，用来认出站点改过节点；color 是颜色下标；
    * spot 是 { q: 第几道题, start, end: 题内文字偏移 }，存盘和站点重绘后恢复用（算不出来时为 null）。 */
@@ -119,14 +129,31 @@
   var press = null;
   var suppressClick = false;
 
-  function practiceOf(path) {
+  /* 地址 → { practice, review }；解析页在设置里关了「复盘时显示标记」时不算。 */
+  function pageOf(path) {
     var match = PRACTICE_PATH.exec(path);
     if (!match) return null;
-    return (match[1] === "memorize" ? "memorize:" : "exercise:") + match[2];
+    var review = match[1] === "exam/solution";
+    if (review && !settings.review) return null;
+    return { practice: (match[1] === "memorize" ? "memorize:" : "exercise:") + match[2], review: review };
+  }
+
+  function practiceOf(path) {
+    var page = pageOf(path);
+    return page ? page.practice : null;
   }
 
   function onPracticePage() {
-    return PRACTICE_PATH.test(location.pathname);
+    return !!pageOf(location.pathname);
+  }
+
+  function samePage(a, b) {
+    return a === b || (!!a && !!b && a.practice === b.practice && a.review === b.review);
+  }
+
+  /* 这道题能不能画、能不能标：解析页上只认选择题。 */
+  function usable(question) {
+    return !view || !view.review || !!(question && question.querySelector && question.querySelector(REVIEW_SCOPE));
   }
 
   /* 换练习后还在过渡中时也不算生效：页面上的题目还是上一份练习的。 */
@@ -148,8 +175,16 @@
 
   /* ── 画 ─────────────────────────────────────────────── */
 
+  /* 隐藏（或关掉划词）时整条样式清空：几组高亮照旧登记着，只是没有样式就不画。
+   * 不能用 CSS.highlights.delete 拿掉登记：WKWebView 拿掉登记后不重画这些文字，标记一直留在屏幕上，
+   * 按 V 看起来就是「不生效」（WP-84 第 6 点的根因，2026-11-29 在应用内核里实测：登记表从 4 组变成 0 组，底色不消失；
+   * 改写这条样式立刻重画）。 */
   function paintStyle() {
     if (!style) return;
+    if (!settings.enabled || hidden) {
+      style.textContent = "";
+      return;
+    }
     var css = "";
     for (var i = 0; i < NAMES.length; i++) {
       css +=
@@ -160,16 +195,10 @@
     style.textContent = css;
   }
 
-  /* 隐藏 = 把几组高亮从登记表里拿掉（Range 还留在组里），显示时再登记回去。 */
+  /* 显示 / 隐藏只改样式（见 paintStyle）；几组高亮第一次标记时登记一次，之后一直登记着。 */
   function applyVisibility() {
     if (!groups) return;
-    var shown = settings.enabled && !hidden;
-    for (var i = 0; i < NAMES.length; i++) {
-      if (shown) CSSApi.highlights.set(NAMES[i], groups[i]);
-      else CSSApi.highlights.delete(NAMES[i]);
-    }
-    if (shown) CSSApi.highlights.set(HOVER_NAME, hoverGroup);
-    else CSSApi.highlights.delete(HOVER_NAME);
+    paintStyle();
   }
 
   function ensureRegistered() {
@@ -178,13 +207,14 @@
     for (var i = 0; i < NAMES.length; i++) groups.push(new Highlight());
     hoverGroup = new Highlight();
     hoverGroup.priority = 1;
+    for (var j = 0; j < NAMES.length; j++) CSSApi.highlights.set(NAMES[j], groups[j]);
+    CSSApi.highlights.set(HOVER_NAME, hoverGroup);
     try {
       style = document.createElement("style");
       style.setAttribute("data-fenbi-wrapper", "highlight");
       (document.head || document.documentElement).appendChild(style);
     } catch (e) {}
     paintStyle();
-    applyVisibility();
   }
 
   function setHovered(mark) {
@@ -417,18 +447,23 @@
 
   /* 换了练习（或离开做题页）：清掉页面上的标记，读新练习存的。
    * 地址变之前看到的题目还挂在页面上，那些是上一页的：先进入过渡，等它们卸下或新题目出现。 */
-  function switchPractice(next) {
+  /* samePath：地址没变，只是设置换了（开关「复盘时显示标记」）：页面上的题目就是这一页的，不进过渡。 */
+  function switchPractice(nextView, samePath) {
+    var next = nextView ? nextView.practice : null;
     clearLive();
     pending = [];
+    view = nextView;
     practice = next;
     dirty = false;
     loadRun++;
     loadFailed = false;
     stale = null;
     waiting = false;
-    var old = known.filter(function (el) {
-      return el.isConnected;
-    });
+    var old = samePath
+      ? []
+      : known.filter(function (el) {
+          return el.isConnected;
+        });
     if (next && old.length) {
       stale = old;
       waiting = true;
@@ -471,6 +506,7 @@
       var duplicate = false;
       for (var j = 0; j < marks.length && !duplicate; j++) duplicate = sameSpot(marks[j].spot, record);
       if (duplicate) continue;
+      if (root && !usable(root)) root = null;
       if (root && !index[record[0]]) index[record[0]] = textNodes(root);
       var range = root ? rangeAt(index[record[0]], record[1], record[2]) : null;
       if (range) addMark(range, record[3], { q: record[0], start: record[1], end: record[2] });
@@ -533,8 +569,8 @@
     watchDom();
     var samePath = location.pathname === lastPath;
     lastPath = location.pathname;
-    var next = practiceOf(location.pathname);
-    if (next !== practice) switchPractice(next);
+    var next = pageOf(location.pathname);
+    if (!samePage(next, view)) switchPractice(next, samePath);
     if (!observer) domChanged = true;
     if (domChanged) settle();
     if (!waiting && (!observer || !samePath)) rememberQuestions();
@@ -577,9 +613,9 @@
    * （站点改版）时不做这道检查（这时的标记算不出题号，不存盘）。
    * 换练习后新题目已经出来、旧题目还没卸下时，旧题目不算题目（和恢复用的 questions() 同一套）：在上面拖选放行、不标、不写。 */
   function withinOneQuestion(range) {
-    if (!document.querySelector(QUESTION_SELECTOR)) return true;
+    if (!document.querySelector(QUESTION_SELECTOR)) return !(view && view.review);
     var question = closestQuestion(range.startContainer);
-    if (!question || question !== closestQuestion(range.endContainer)) return false;
+    if (!question || question !== closestQuestion(range.endContainer) || !usable(question)) return false;
     return !stale || stale.indexOf(question) < 0;
   }
 
@@ -621,7 +657,7 @@
     }
     var target = document.elementFromPoint ? document.elementFromPoint(pointer.x, pointer.y) : null;
     var question = closestQuestion(target);
-    if (!question) return false;
+    if (!question || !usable(question)) return false;
     var q = Array.prototype.indexOf.call(questions(), question);
     var removed = false;
     for (var i = marks.length - 1; i >= 0; i--) {
@@ -639,34 +675,9 @@
     return removed;
   }
 
-  var TEXT_INPUT_TYPES = /^(text|search|email|url|tel|password|number|date|datetime-local|month|time|week)$/i;
-
-  /* 正在打字的地方：文本框、文字类输入框、可编辑区域。单选框/复选框不算——
-   * 选了答案之后焦点停在选项的 radio 上，划词照样要能用。 */
-  function isEditable(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.isContentEditable) return true;
-    var tag = el.tagName;
-    if (tag === "TEXTAREA" || tag === "SELECT") return true;
-    if (tag === "INPUT") return TEXT_INPUT_TYPES.test(el.type || "text");
-    return false;
-  }
-
-  function typing(e) {
-    return isEditable(e.target) || isEditable(document.activeElement);
-  }
-
-  /* node 在不在站点的弹层里（对话框、弹窗）。 */
-  function inLayer(node) {
-    for (var el = node && node.nodeType === 1 ? node : node && node.parentElement; el && el.nodeType === 1; el = el.parentElement) {
-      if (el.tagName === "DIALOG" || LAYER_WORD.test(el.tagName)) return true;
-      var role = el.getAttribute ? el.getAttribute("role") : null;
-      if (role === "dialog" || role === "alertdialog") return true;
-      if (el.getAttribute && el.getAttribute("aria-modal") === "true") return true;
-      if (typeof el.className === "string" && LAYER_WORD.test(el.className)) return true;
-    }
-    return false;
-  }
+  /* 正在打字（文本框、可编辑区域）、在站点弹层里：判断和题目快捷键共用 shortcuts.js 的同一份。 */
+  var typing = KEYS.typing;
+  var inLayer = KEYS.inLayer;
 
   /* 右键真的点在这处标记所在的题目文字上：命中的元素在同一个 <app-ti> 里，且不在弹层里。
    * 只按坐标找标记的话，盖在标记上面的弹层按钮被右键时会删掉背后的标记。 */
@@ -678,56 +689,26 @@
     return !question || question.contains(target);
   }
 
-  /* 快捷键是「Ctrl+Alt+Shift+Meta+<KeyboardEvent.code>」的子集（settings.rs 的 valid_shortcut），修饰键全等匹配。 */
-  function codeOf(e) {
-    if (e.code) return e.code;
-    var key = typeof e.key === "string" ? e.key : "";
-    if (/^[a-z]$/i.test(key)) return "Key" + key.toUpperCase();
-    if (/^[0-9]$/.test(key)) return "Digit" + key;
-    return key;
-  }
-
-  function hits(e, shortcut) {
-    var parts = String(shortcut).split("+");
-    var code = parts.pop();
-    var mods = { Ctrl: false, Alt: false, Shift: false, Meta: false };
-    for (var i = 0; i < parts.length; i++) mods[parts[i]] = true;
-    return (
-      codeOf(e) === code &&
-      !!e.ctrlKey === mods.Ctrl &&
-      !!e.altKey === mods.Alt &&
-      !!e.shiftKey === mods.Shift &&
-      !!e.metaKey === mods.Meta
-    );
-  }
-
-  function isShiftDelete(e) {
-    var code = codeOf(e);
-    return (
-      (code === "Delete" || code === "Backspace") &&
-      e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey
-    );
-  }
-
   function onKeyDown(e) {
     if (e.defaultPrevented || e.isComposing || e.repeat) return;
     sync();
     if (!active() || typing(e) || inLayer(e.target) || inLayer(document.activeElement)) return;
 
+    var keys = KEYS.bindings(source.get(), MAC);
     var done = false;
-    if (hits(e, settings.toggleKey)) {
+    if (KEYS.hits(e, keys.toggleMarks)) {
       hidden = !hidden;
       if (hidden) setHovered(null);
       applyVisibility();
       done = true;
     } else if (hidden) {
       return;
-    } else if (hits(e, settings.colorKey)) {
+    } else if (KEYS.hits(e, keys.nextColor)) {
       pen = (pen + 1) % NAMES.length;
       done = true;
-    } else if (settings.mode === "key" && hits(e, settings.markKey)) {
+    } else if (settings.mode === "key" && KEYS.hits(e, keys.markKey)) {
       done = markByKey();
-    } else if (isShiftDelete(e)) {
+    } else if (KEYS.hits(e, keys.clearQuestion)) {
       done = clearQuestion();
     }
     if (done) {

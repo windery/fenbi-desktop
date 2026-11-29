@@ -1,0 +1,359 @@
+/* 题目快捷键、Esc 关弹层、答案展开方式（question-actions.js）：执行真实脚本，断言点了哪个站点按钮、按键拦没拦。
+   页面结构照站点当日脚本里的组件模板（app-ti 的 .title-right 一排 li.tool、app-result-common 的 .toggle-btn、
+   app-solution-note 的笔记框、app-image-preview / app-draft 的关闭按钮）；真实页面上的样子需要登录后核对。 */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { boot, DEFAULT_SETTINGS, press } from "../support/boot.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const EXERCISE = "https://spa.fenbi.com/ti/exam/exercise/1_3e_2k95rs8";
+const SOLUTION = "https://spa.fenbi.com/ti/exam/solution/1_3e_2k95rs8";
+
+const S = { code: "KeyS", key: "s" };
+const D = { code: "KeyD", key: "d" };
+const M = { code: "KeyM", key: "m" };
+const N = { code: "KeyN", key: "n" };
+const E = { code: "KeyE", key: "e" };
+const J = { code: "KeyJ", key: "j" };
+const K = { code: "KeyK", key: "k" };
+const A = { code: "KeyA", key: "a" };
+const ESC = { code: "Escape", key: "Escape" };
+
+function withShortcuts(changes, keys = {}) {
+  const all = structuredClone(DEFAULT_SETTINGS.shortcuts.keys);
+  for (const [id, key] of Object.entries(keys)) all[id] = { mac: key, win: key };
+  return { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, ...changes, keys: all } };
+}
+const withExpand = (expand) => ({ ...DEFAULT_SETTINGS, solution: { expand } });
+
+/** 跑 question-actions.js 的页面；默认已经收到 Rust 推来的设置。 */
+async function bootPage({ url = EXERCISE, settings = DEFAULT_SETTINGS, pushed = true, platform } = {}) {
+  const env = await boot({ url, html: "", questionActions: true, settings, platform, invoke: () => Promise.resolve(null) });
+  if (pushed) env.applySettings(settings);
+  return env;
+}
+
+/** 一道题：标题右边一排工具（默认 标记 / 草稿 / 收藏），解析页再带解析（折叠箭头、笔记框）。 */
+function question(env, { tools = ["mark", "draft", "collect"], solution = null, note = false } = {}) {
+  const ti = env.element("app-ti");
+  const container = env.element("div", "ti-container", ti);
+  const right = env.element("ul", "title-right", env.element("div", "title", container));
+  const buttons = {};
+  for (const tool of tools) buttons[tool] = env.element("li", `${tool} tool`, right);
+  const content = env.element("div", "ti-content", container);
+  const text = env.element("p", "", content);
+  if (solution) {
+    const box = env.element("div", "result-common-container", env.element("app-result-common", "", content));
+    buttons.toggle = env.element("div", solution === "collapsed" ? "toggle-btn toggle-btn-active" : "toggle-btn", box);
+    // 站点的替身：点一下在折叠 / 展开之间切换
+    buttons.toggle.onClick = (el) => {
+      el.className = /toggle-btn-active/.test(el.className) ? "toggle-btn" : "toggle-btn toggle-btn-active";
+    };
+    if (note) buttons.note = env.element("textarea", "solution-note-editor", env.element("app-solution-note", "", box));
+  }
+  return { ti, text, buttons };
+}
+
+const collapsed = (button) => /toggle-btn-active/.test(button.className);
+
+/* ── 题目快捷键 ─────────────────────────────────────────── */
+
+test("收藏 S / 草稿 D / 粉笔的标记 M：点鼠标指着的那道题自己的按钮，别的题不动；点了才拦", async () => {
+  const env = await bootPage();
+  const first = question(env);
+  const second = question(env);
+  env.hover(300, 300, second.text);
+  for (const [key, tool] of [[S, "collect"], [D, "draft"], [M, "mark"]]) {
+    const event = press(env, key);
+    assert.equal(event.defaultPrevented, true, tool);
+    assert.equal(second.buttons[tool].clicks, 1, tool);
+    assert.equal(first.buttons[tool].clicks, 0, `${tool}：别的题不动`);
+  }
+  env.hover(300, 40, first.buttons.collect);
+  press(env, S);
+  assert.equal(first.buttons.collect.clicks, 1, "指着题号那一行（工具栏、吸顶的标题）也算这道题");
+  assert.deepEqual(env.invocations, [], "不调任何命令");
+  assert.deepEqual(env.network, [], "不联网");
+});
+
+test("鼠标不在任何一道题上、这道题上没有那个按钮、鼠标已经离开内容区：不点、不拦", async () => {
+  const env = await bootPage();
+  const q = question(env, { tools: ["draft", "collect"] });
+  assert.equal(press(env, S).defaultPrevented, false, "还没动过鼠标");
+  env.hover(10, 10, env.document.body);
+  assert.equal(press(env, S).defaultPrevented, false);
+  env.hover(300, 300, q.text);
+  assert.equal(press(env, M).defaultPrevented, false, "没开「标记」的练习没有这个按钮");
+  assert.equal(press(env, N).defaultPrevented, false, "做题页没有笔记框");
+  for (const leave of ["mouseout", "blur"]) {
+    env.hover(300, 300, q.text);
+    if (leave === "mouseout") env.leave();
+    else env.blur();
+    assert.equal(press(env, S).defaultPrevented, false, leave);
+  }
+  assert.equal(q.buttons.collect.clicks, 0);
+});
+
+test("打字时、焦点在站点弹层里、有弹层开着、输入法组字、按住自动重复、带修饰键：题目快捷键一律不触发", async () => {
+  const env = await bootPage();
+  const q = question(env);
+  env.hover(300, 300, q.text);
+  const field = env.element("input");
+  field.type = "text";
+  env.focus(field);
+  assert.equal(press(env, { ...S, target: field }).defaultPrevented, false, "输入框里打字");
+  const note = env.element("textarea", "solution-note-editor");
+  env.focus(note);
+  assert.equal(press(env, { ...S, target: note }).defaultPrevented, false, "笔记框里打字");
+  const dialog = env.element("div", "ask-teacher-modal");
+  const inside = env.element("button", "", dialog);
+  env.focus(inside);
+  assert.equal(press(env, { ...S, target: inside }).defaultPrevented, false, "焦点在弹层里");
+  env.focus(env.document.body);
+  const preview = env.element("app-image-preview");
+  env.element("div", "close", env.element("div", "image-preview-operations", preview));
+  assert.equal(press(env, S).defaultPrevented, false, "放大图开着时不去点背后的题");
+  env.remove(preview);
+  for (const extra of [{ isComposing: true }, { repeat: true }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
+    assert.equal(press(env, { ...S, ...extra }).defaultPrevented, false, JSON.stringify(extra));
+  }
+  assert.equal(q.buttons.collect.clicks, 0);
+  assert.equal(press(env, S).defaultPrevented, true, "都撤掉之后照常");
+});
+
+test("题目快捷键总开关关着：都不拦；设置里改了键位：新键管用、旧键不拦；推来新设置立即生效", async () => {
+  const env = await bootPage({ settings: withShortcuts({ question: false }) });
+  const q = question(env);
+  env.hover(300, 300, q.text);
+  assert.equal(press(env, S).defaultPrevented, false);
+  env.applySettings(withShortcuts({}, { collect: "Shift+KeyF" }));
+  assert.equal(press(env, S).defaultPrevented, false);
+  assert.equal(press(env, { code: "KeyF", key: "F", shiftKey: true }).defaultPrevented, true);
+  assert.equal(q.buttons.collect.clicks, 1);
+});
+
+test("收到这个文档的第一次设置推送之前不处理（整页重载后不按旧设置点按钮）", async () => {
+  const env = await bootPage({ pushed: false });
+  const q = question(env);
+  env.hover(300, 300, q.text);
+  assert.equal(press(env, S).defaultPrevented, false);
+  env.applySettings(DEFAULT_SETTINGS);
+  assert.equal(press(env, S).defaultPrevented, true);
+});
+
+test("只在 spa.fenbi.com 上：别的粉笔页面、站外页面一个键都不拦", async () => {
+  for (const url of ["https://www.fenbi.com/spa/tiku/guide/catalog", "https://example.com/ti/exam/exercise/1"]) {
+    const env = await bootPage({ url });
+    const q = question(env);
+    env.hover(300, 300, q.text);
+    assert.equal(press(env, S).defaultPrevented, false, url);
+    assert.equal(q.buttons.collect.clicks, 0, url);
+  }
+});
+
+test("写笔记 N（解析页）：点这道题的笔记框进入编辑、把焦点放进去；解析折叠着先展开再点", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const open = question(env, { solution: "expanded", note: true });
+  const folded = question(env, { solution: "collapsed", note: true });
+  env.hover(300, 300, open.text);
+  assert.equal(press(env, N).defaultPrevented, true);
+  assert.equal(open.buttons.note.clicks, 1);
+  assert.equal(env.document.activeElement, open.buttons.note);
+
+  assert.equal(press(env, { ...N, target: open.buttons.note }).defaultPrevented, false, "焦点在笔记框里时 N 是在打字");
+  env.focus(env.document.body);
+  env.hover(300, 600, folded.text);
+  press(env, N);
+  assert.equal(collapsed(folded.buttons.toggle), false, "先展开");
+  assert.equal(folded.buttons.note.clicks, 0, "等展开动画");
+  env.advance(200);
+  assert.equal(folded.buttons.note.clicks, 1);
+  assert.equal(env.document.activeElement, folded.buttons.note);
+});
+
+test("展开 / 折叠解析 E：点这道题的折叠箭头", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const q = question(env, { solution: "collapsed" });
+  env.hover(300, 300, q.text);
+  assert.equal(press(env, E).defaultPrevented, true);
+  assert.equal(collapsed(q.buttons.toggle), false);
+  press(env, E);
+  assert.equal(collapsed(q.buttons.toggle), true);
+});
+
+test("上一题 K / 下一题 J：以视口顶上那道题为准滚过去（不看鼠标），到头了不动、不拦；顶上那道的开头滚过去了，上一题先回到它开头", async () => {
+  const env = await bootPage();
+  const qs = [question(env), question(env), question(env)];
+  // 顶栏 72 高：第 1 题已经滚过去，第 2 题在视口顶上
+  qs[0].ti.rect = { top: -500, bottom: 40 };
+  qs[1].ti.rect = { top: 80, bottom: 600 };
+  qs[2].ti.rect = { top: 620, bottom: 1200 };
+  env.hover(300, 700, qs[2].text);
+  assert.equal(press(env, J).defaultPrevented, true);
+  assert.deepEqual(qs[2].ti.scrolledIntoView, { block: "start", behavior: "smooth" });
+  assert.equal(press(env, K).defaultPrevented, true);
+  assert.equal(qs[0].ti.scrolledIntoView.block, "start");
+  const gap = env.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "question-actions");
+  assert.match(gap.textContent, /app-ti \{ scroll-margin-top: 72px; \}/, "滚过去后题号不被顶栏挡住");
+
+  // 在第 2 题中间（开头已滚过顶栏）：上一题先回到第 2 题开头
+  qs[1].ti.rect = { top: -100, bottom: 500 };
+  qs[1].ti.scrolledIntoView = undefined;
+  press(env, K);
+  assert.equal(qs[1].ti.scrolledIntoView.block, "start");
+
+  // 到最后一题了：下一题不动、不拦
+  qs[0].ti.rect = { top: -1500, bottom: -900 };
+  qs[1].ti.rect = { top: -900, bottom: -300 };
+  qs[2].ti.rect = { top: 80, bottom: 600 };
+  qs[2].ti.scrolledIntoView = undefined;
+  assert.equal(press(env, J).defaultPrevented, false);
+  assert.equal(qs[2].ti.scrolledIntoView, undefined);
+});
+
+test("答题卡 A：点页面底部答题卡的标签（不用指着题）", async () => {
+  const env = await bootPage();
+  const tag = env.element("div", "answer-card-tag", env.element("div", "answer-card-content", env.element("app-answer-card")));
+  assert.equal(press(env, A).defaultPrevented, true);
+  assert.equal(tag.clicks, 1);
+});
+
+/* ── Esc 关弹层 ─────────────────────────────────────────── */
+
+test("Esc：点开着的放大图、提问老师弹窗、草稿自己的关闭 / 退出按钮；什么都没开着不拦", async () => {
+  const env = await bootPage();
+  assert.equal(press(env, ESC).defaultPrevented, false, "没有弹层");
+
+  const preview = env.element("app-image-preview");
+  const close = env.element("div", "close", env.element("div", "image-preview-operations", preview));
+  const q = question(env);
+  const exit = env.element("div", "tool-item exit", env.element("div", "tools-container", env.element("app-draft", "", q.ti)));
+  assert.equal(press(env, ESC).defaultPrevented, true);
+  assert.equal(close.clicks, 1, "放大图在最上面，先关它");
+  assert.equal(exit.clicks, 0);
+  env.remove(preview);
+  press(env, ESC);
+  assert.equal(exit.clicks, 1, "再按关草稿");
+
+  const teacher = env.element("button", "close-button", env.element("div", "ask-teacher-modal", env.element("app-modal-ask-teacher")));
+  exit.visible = false; // 草稿退场后节点还在、看不见
+  press(env, ESC);
+  assert.equal(teacher.clicks, 1);
+  teacher.parentNode.parentNode.visible = false;
+  teacher.visible = false;
+  assert.equal(press(env, ESC).defaultPrevented, false, "看不见的弹层不算开着");
+});
+
+test("Esc：站点自己已经处理了（放大图的 Esc，preventDefault）不重复关；开关关着不拦；改成别的键按新的", async () => {
+  const env = await bootPage();
+  const close = env.element("div", "close", env.element("div", "image-preview-operations", env.element("app-image-preview")));
+  press(env, { ...ESC, defaultPrevented: true });
+  assert.equal(close.clicks, 0);
+
+  env.applySettings(withShortcuts({ escape: false }));
+  assert.equal(press(env, ESC).defaultPrevented, false);
+  assert.equal(close.clicks, 0);
+
+  env.applySettings(withShortcuts({}, { closeLayer: "KeyQ" }));
+  assert.equal(press(env, ESC).defaultPrevented, false);
+  press(env, { code: "KeyQ", key: "q" });
+  assert.equal(close.clicks, 1);
+});
+
+test("Esc 在笔记框里：让它失焦（站点失焦时内容没改就退出编辑、改了就留着保存 / 取消，不丢字）；在别的输入框里不管", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const q = question(env, { solution: "expanded", note: true });
+  env.focus(q.buttons.note);
+  assert.equal(press(env, { ...ESC, target: q.buttons.note }).defaultPrevented, true);
+  assert.equal(q.buttons.note.blurred, 1);
+  const field = env.element("input");
+  field.type = "text";
+  env.focus(field);
+  env.element("div", "close", env.element("div", "image-preview-operations", env.element("app-image-preview")));
+  assert.equal(press(env, { ...ESC, target: field }).defaultPrevented, false);
+});
+
+/* ── 答案展开方式 ───────────────────────────────────────── */
+
+test("答案展开方式「跟随粉笔」（默认）：一个折叠箭头都不点", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const a = question(env, { solution: "collapsed" });
+  const b = question(env, { solution: "expanded" });
+  env.advance(2000);
+  assert.equal(a.buttons.toggle.clicks + b.buttons.toggle.clicks, 0);
+});
+
+test("「全部展开」：进页面、出现新题时每道折叠着的点一次（一次只点一个）；用户自己点过、或已经处理过的不再改", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: withExpand("expand") });
+  const a = question(env, { solution: "collapsed" });
+  const b = question(env, { solution: "expanded" });
+  const c = question(env, { solution: "collapsed" });
+  env.advance(400);
+  assert.equal(a.buttons.toggle.clicks, 1);
+  assert.equal(c.buttons.toggle.clicks, 0, "一次只点一个");
+  env.advance(60);
+  assert.equal(c.buttons.toggle.clicks, 1);
+  assert.equal(b.buttons.toggle.clicks, 0, "本来就展开的不点");
+  assert.deepEqual([a, b, c].map((q) => collapsed(q.buttons.toggle)), [false, false, false]);
+
+  // 用户自己把第 1 题折起来：之后不再改它
+  a.buttons.toggle.click();
+  env.window.dispatch("click", { target: a.buttons.toggle, isTrusted: true });
+  env.advance(2000);
+  assert.equal(collapsed(a.buttons.toggle), true);
+  assert.equal(a.buttons.toggle.clicks, 2);
+
+  // 站点画出新的一道（滚到后面、懒加载）：照样展开
+  const d = question(env, { solution: "collapsed" });
+  env.advance(400);
+  assert.equal(collapsed(d.buttons.toggle), false);
+});
+
+test("「全部折叠」；试卷类解析点一道会连带改全部：点一次后别的已经是想要的状态，不再点（不来回翻）", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: withExpand("collapse") });
+  const qs = [question(env, { solution: "expanded" }), question(env, { solution: "expanded" }), question(env, { solution: "expanded" })];
+  // 站点替身：点任何一道，全部跟着变（toggleAllQuestionCollapse）
+  for (const q of qs) {
+    q.buttons.toggle.onClick = () => {
+      const next = !collapsed(q.buttons.toggle);
+      for (const other of qs) other.buttons.toggle.className = next ? "toggle-btn toggle-btn-active" : "toggle-btn";
+    };
+  }
+  env.advance(2000);
+  assert.deepEqual(qs.map((q) => collapsed(q.buttons.toggle)), [true, true, true]);
+  assert.equal(qs.reduce((sum, q) => sum + q.buttons.toggle.clicks, 0), 1, "只点了一次");
+});
+
+test("设置里换了展开方式：按新的重来一遍；换回「跟随粉笔」就不再动", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const q = question(env, { solution: "collapsed" });
+  env.applySettings(withExpand("expand"));
+  env.advance(400);
+  assert.equal(collapsed(q.buttons.toggle), false);
+  env.applySettings(withExpand("collapse"));
+  env.advance(400);
+  assert.equal(collapsed(q.buttons.toggle), true);
+  env.applySettings(withExpand("site"));
+  q.buttons.toggle.click();
+  env.advance(2000);
+  assert.equal(collapsed(q.buttons.toggle), false);
+  assert.equal(q.buttons.toggle.clicks, 3);
+});
+
+test("question-actions.js 的每个挂接点都在：注入、热加载拷贝、语法检查；它不调任何 IPC 命令、不碰存储", () => {
+  const read = (file) => readFileSync(path.join(REPO_ROOT, file), "utf8");
+  assert.match(read("src-tauri/src/lib.rs"), /load_script\(\s*"question-actions\.js",\s*include_str!\("\.\.\/question-actions\.js"\)\s*\)/);
+  assert.match(read("src-tauri/build.rs"), /"question-actions\.js"/);
+  assert.match(read("package.json"), /node --check src-tauri\/question-actions\.js/);
+  const source = read("src-tauri/question-actions.js");
+  for (const forbidden of ["__TAURI_INTERNALS__", "invoke(", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "innerHTML", "textContent ="]) {
+    if (forbidden === "textContent =") {
+      assert.equal((source.match(/textContent =/g) || []).length, 1, "唯一写进页面的是那条 scroll-margin 样式");
+      continue;
+    }
+    assert.ok(!source.includes(forbidden), `question-actions.js 不该用 ${forbidden}`);
+  }
+});

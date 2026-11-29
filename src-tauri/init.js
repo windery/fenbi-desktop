@@ -281,7 +281,6 @@
 
   var pageSettings = window.__fenbiSettings || null;
   var keys = window.__fenbiKeys;
-  var isMacPlatform = keys.isMac, shortcutAction = keys.action;
 
   var host = location.hostname;
   var isFenbi = /(^|\.)fenbi\.com$/i.test(host);
@@ -307,16 +306,13 @@
   /* ------------------------------------------------------------------ *
    * 键盘快捷键
    *
-   * WebView 没有浏览器 chrome，所以自己实现。五个动作与顶部横栏一一对应：
-   *   macOS            Windows / Linux
-   *   Cmd+[            返回上一页
-   *   Cmd+]            前进
-   *   Cmd+⇧+[          回题库目录页
-   *   Cmd+R            刷新
-   *   Cmd+⇧+B          展开 / 收起工具横栏
-   * 键位本身写在 toolbar/shortcuts.js 的 KEY_BINDINGS 里（按钮上的提示由同一张表生成，不会走偏）。
+   * WebView 没有浏览器 chrome，所以自己实现。五个动作与顶部横栏一一对应：返回上一页、前进、回题库目录页、
+   * 刷新、展开 / 收起工具横栏。默认键位（mac ⌘[ / ⌘] / ⌘⇧[ / ⌘R / ⌘⇧B，Windows / Linux Alt+← / Alt+→ /
+   * Ctrl+⇧+[ / Ctrl+R / Ctrl+⇧+B）写在 toolbar/shortcuts.js 的快捷键表里，用户可在设置页面的「快捷键」一组里改，
+   * 改过的随设置推过来（__fenbiSettings）；按钮上的提示由同一张表和同一份设置生成，不会走偏。
    * 用捕获阶段监听，在站点自己的按键处理之前拿到事件，并 preventDefault，
    * 不让按键漏给站点（站点自己没有任何全局 keydown 处理，实测）。
+   * 用户把某个动作改成不带 ⌘ / Ctrl / Alt 的键时，焦点在输入框里不拦（不然打不了字）。
    * ------------------------------------------------------------------ */
 
   function runShortcut(action) {
@@ -335,12 +331,13 @@
   }
 
   function installShortcuts() {
-    var mac = isMacPlatform();
+    var mac = keys.isMac();
     window.addEventListener(
       "keydown",
       function (e) {
-        var action = shortcutAction(e, mac);
-        if (!action) return;
+        var bound = keys.bindings(pageSettings ? pageSettings.get() : null, mac);
+        var action = keys.match(e, bound, "toolbar");
+        if (!action || (keys.plain(bound[action]) && keys.typing(e))) return;
         e.preventDefault();
         e.stopPropagation();
         log("shortcut: " + action);

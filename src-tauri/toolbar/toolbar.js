@@ -16,10 +16,11 @@
   var hasUpdate = false;
   var settingsOpen = false;
   var settingsPage = null;
-  /* 设置页面里「划词标记」「解析页左右分栏」两组（feature-settings.js）：界面只在设置页面开着时有，
-   * 数据和保存队列（featureStore）跟着这个工具栏 WebView 活着，关掉设置页面再打开不会丢、不会被旧队列盖掉。 */
+  /* 设置页面里「版本与更新」下面的几组（feature-settings.js）：界面只在设置页面开着时有，
+   * 数据和保存队列（featureStore）跟着这个工具栏 WebView 活着，关掉设置页面再打开不会丢、不会被旧队列盖掉。
+   * 工具栏一启动就读一次：按钮上的快捷键提示和这里的快捷键匹配要按用户改过的键位，每次存下后重画提示。 */
   var features = null;
-  var featureStore = null;
+  var featureStore = window.__fenbiFeatureStore(call);
   /* 「版本与更新」卡片的状态。check 只管手动检查：idle / checking / ok / error；
      已知的新版记在 newerVersion，启动时查到的和手动查到的都算。 */
   var currentVersion = "";
@@ -162,8 +163,13 @@
     button.addEventListener("blur", clearHint);
   }
 
+  /* 当前平台每个动作的键位：Rust 确认存下的设置里的，还没读到时按快捷键表的默认。 */
+  function bound(mac) {
+    return keys.bindings(featureStore.confirmed(), mac);
+  }
+
   function actionButton(item, mac) {
-    var label = item.text + " (" + keys.hint(item.action, mac) + ")";
+    var label = item.text + " (" + keys.label(bound(mac)[item.action], mac) + ")";
     var button = document.createElement("button");
     button.className = "fenbi-toolbar-btn";
     button.setAttribute("type", "button");
@@ -214,7 +220,6 @@
     head.appendChild(title);
     column.appendChild(head);
     column.appendChild(buildUpdateGroup());
-    if (!featureStore) featureStore = window.__fenbiFeatureStore(call);
     features = window.__fenbiFeatureSettings({ store: featureStore, call: call, keys: keys });
     column.appendChild(features.element);
     features.load();
@@ -323,7 +328,7 @@
   function toggleButton(state, mac) {
     var expanded = state === "expanded";
     var text = expanded ? "收起" : "展开";
-    var label = text + "工具栏 (" + keys.hint("toggle", mac) + ")";
+    var label = text + "工具栏 (" + keys.label(bound(mac).toggle, mac) + ")";
     var button = document.createElement("button");
     button.className = "fenbi-toolbar-toggle";
     button.setAttribute("type", "button");
@@ -420,7 +425,10 @@
   window.addEventListener("keydown", function (event) {
     if (features && features.handleKey(event)) return;
     var closing = settingsOpen && isPlainEscape(event);
-    var action = keys.action(event, keys.isMac());
+    var mine = bound(keys.isMac());
+    var action = keys.match(event, mine, "toolbar");
+    /* 用户把工具栏动作改成不带 ⌘ / Ctrl / Alt 的键时，在设置页面的输入框里不拦（不然打不了字）。 */
+    if (action && keys.plain(mine[action]) && keys.typing(event)) action = "";
     if (!closing && !action) return;
     event.preventDefault();
     event.stopPropagation();
@@ -428,6 +436,12 @@
     else runShortcut(action);
   }, true);
 
+  /* 设置读到、每次存下之后：横栏按钮上的快捷键提示按新键位重画（设置页面开着时不重建它，见 render）。 */
+  featureStore.listen(function () {
+    if (currentState === "expanded" || currentState === "collapsed") render(currentState);
+  });
+
   render("loading");
   refresh();
+  featureStore.load(function () {});
 })();

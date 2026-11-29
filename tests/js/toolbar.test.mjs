@@ -4,15 +4,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boot, bootToolbar, press } from "../support/boot.mjs";
+import { boot, bootToolbar, DEFAULT_SETTINGS, press } from "../support/boot.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("本地工具栏默认展开，启动仅读取状态、不导航", async () => {
+test("本地工具栏默认展开，启动只读取状态和功能设置（按钮上的快捷键提示要按用户改过的键位）、不导航", async () => {
   const env = await bootToolbar();
   assert.equal(env.toolbarState(), "expanded");
   assert.ok(env.toolbarButton("back"));
-  assert.deepEqual(env.invocations, ["toolbar_state"]);
+  assert.deepEqual(env.invocations, ["toolbar_state", "feature_settings"]);
 });
 
 test("独立工具栏恢复收起状态，同一控件可以展开", async () => {
@@ -425,4 +425,23 @@ test("Rust 让工具栏提示一句（标记没保存上）：展开时在状态
   // Rust 那边写盘失败时就是调这个入口（marks.rs 的 notify_toolbar）
   const rust = readFileSync(path.join(REPO_ROOT, "src-tauri/src/marks.rs"), "utf8");
   assert.match(rust, /window\.__fenbiShowError && window\.__fenbiShowError\(/);
+});
+
+test("设置里改了工具栏快捷键：按钮上的提示和工具栏里按键都按新键位；存下新设置后提示立即跟着变", async () => {
+  const custom = structuredClone(DEFAULT_SETTINGS);
+  custom.shortcuts.keys.back = { mac: "Alt+ArrowLeft", win: "Ctrl+ArrowLeft" };
+  let current = custom;
+  const env = await bootToolbar({
+    invoke(command, args) {
+      if (command === "toolbar_state") return Promise.resolve([1, false, false, false]);
+      if (command === "feature_settings") return Promise.resolve([structuredClone(current), structuredClone(DEFAULT_SETTINGS)]);
+      return Promise.resolve(null);
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(env.hintText(env.toolbarButton("back")), "⌥←");
+  assert.equal(press(env, { code: "BracketLeft", key: "[", metaKey: true }).defaultPrevented, false, "旧键不再拦");
+  const event = press(env, { code: "ArrowLeft", key: "ArrowLeft", altKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.deepEqual(env.calls.at(-1), { command: "toolbar_action", args: { action: "back" } });
 });

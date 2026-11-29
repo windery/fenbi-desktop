@@ -116,8 +116,16 @@ function withSplit(changes) {
   return { ...DEFAULT_SETTINGS, split: { ...DEFAULT_SETTINGS.split, ...changes } };
 }
 
-test("解析页左右分栏（默认设置）：窗口 1400px 以上、三块都在才分栏，两栏各占一半", async () => {
-  const css = splitCss(await boot({}));
+const SPLIT_ON = withSplit({ enabled: true });
+
+test("解析页左右分栏默认关着（WP-84）：新装和没改过设置的用户不分栏，分栏样式为空", async () => {
+  assert.equal(DEFAULT_SETTINGS.split.enabled, false);
+  assert.equal(DEFAULT_SETTINGS.split.leftPercent, 64);
+  assert.equal(splitCss(await boot({})), "");
+});
+
+test("解析页左右分栏（打开、其余默认）：窗口 1400px 以上、三块都在才分栏，左栏默认占 64%", async () => {
+  const css = splitCss(await boot({ settings: SPLIT_ON }));
   const split = styleRules(css).filter((rule) => rule.selectors.includes(SPLIT_CONTAINER));
 
   assert.ok(split.length, `分栏样式里必须有 ${SPLIT_CONTAINER}`);
@@ -126,7 +134,7 @@ test("解析页左右分栏（默认设置）：窗口 1400px 以上、三块都
   }
   const container = ruleFor(css, `${SPLIT_CONTAINER} {`);
   assert.match(container, /display:\s*grid/);
-  assert.match(container, /grid-template-columns:\s*minmax\(0, 50fr\) minmax\(0, 50fr\)/, "两栏等宽，且都能缩到 0 宽，不把卡片撑出去");
+  assert.match(container, /grid-template-columns:\s*minmax\(0, 64fr\) minmax\(0, 36fr\)/, "64:36，且两栏都能缩到 0 宽，不把卡片撑出去");
 
   const place = (child) => ruleFor(css, `${SPLIT_CONTAINER} > ${child} {`);
   assert.match(place("app-question-choice"), /grid-column:\s*1/, "题目选项在左栏");
@@ -136,22 +144,22 @@ test("解析页左右分栏（默认设置）：窗口 1400px 以上、三块都
 });
 
 test("解析页左右分栏：启动时带的左栏占比、触发宽度生效", async () => {
-  const css = splitCss(await boot({ settings: withSplit({ leftPercent: 35, minWidth: 1200 }) }));
+  const css = splitCss(await boot({ settings: withSplit({ enabled: true, leftPercent: 35, minWidth: 1200 }) }));
   assert.match(css, /^@media \(min-width: 1200px\)/);
   assert.match(ruleFor(css, `${SPLIT_CONTAINER} {`), /grid-template-columns:\s*minmax\(0, 35fr\) minmax\(0, 65fr\)/);
 });
 
 test("解析页左右分栏：设置页面改了比例、宽度、开关，同一条样式立即重写", async () => {
   const env = await boot({});
-  env.applySettings(withSplit({ leftPercent: 60, minWidth: 1600 }));
+  env.applySettings(withSplit({ enabled: true, leftPercent: 60, minWidth: 1600 }));
   let css = splitCss(env);
   assert.match(css, /^@media \(min-width: 1600px\)/);
   assert.match(ruleFor(css, `${SPLIT_CONTAINER} {`), /minmax\(0, 60fr\) minmax\(0, 40fr\)/);
 
   env.applySettings(withSplit({ enabled: false }));
   assert.equal(splitCss(env), "", "关掉就退回站点原来的上下排");
-  env.applySettings(DEFAULT_SETTINGS);
-  assert.match(splitCss(env), /minmax\(0, 50fr\)/);
+  env.applySettings(SPLIT_ON);
+  assert.match(splitCss(env), /minmax\(0, 64fr\)/);
   const styles = env.document.head.children.filter((el) => el.getAttribute("data-fenbi-wrapper") === "split");
   assert.equal(styles.length, 1, "改设置不能越加越多条样式");
 });
@@ -164,7 +172,7 @@ test("分栏关着启动：没有分栏规则，其他裁剪照旧", async () =>
 });
 
 test("解析页左右分栏不用 Angular 作用域哈希做选择器", async () => {
-  const css = splitCss(await boot({}));
+  const css = splitCss(await boot({ settings: SPLIT_ON }));
   for (const rule of styleRules(css)) {
     assert.doesNotMatch(rule.selectors, /ng-tns-|_ngcontent-|ng-star-inserted/, `${rule.selectors} 带了站点构建时会变的哈希`);
   }

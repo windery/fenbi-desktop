@@ -515,6 +515,13 @@ html, body {
   gap: 8px;
 }
 
+/* 快捷键一行右边：录入框 + 这一项的「恢复默认」。 */
+.fenbi-key-controls {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .fenbi-color {
   -webkit-appearance: none;
   appearance: none;
