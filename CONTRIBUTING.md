@@ -332,7 +332,7 @@ iframe 的导航也交给同一个回调，按 host 一刀切会误伤站内的�
 ### 工具横栏与快捷键
 
 一个原生窗口包含两个 child WebView：`toolbar` 加载本地工具栏，`main` 加载粉笔网站。
-Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁剪 CSS。按钮与快捷键对应：
+Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁剪 CSS。按钮与快捷键对应（下表是默认键位，设置页面「快捷键」一组里可改）：
 
 | 动作 | macOS | Windows / Linux | 实现 |
 | --- | --- | --- | --- |
@@ -342,8 +342,12 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
 | 刷新 | `Cmd+R` | `Ctrl+R` | `location.reload()` |
 | 展开 / 收起横栏 | `Cmd+⇧+B` | `Ctrl+⇧+B` | 切换应用的 `toolbar-state` 偏好 |
 
-**键位只有一处定义**：`src-tauri/toolbar/shortcuts.js` 的 `KEY_BINDINGS`。同一张表既生成匹配逻辑
-（`shortcutAction` / `bindingMatches`），也生成悬停或键盘聚焦时在横栏空白处显示的提示文字（`bindingLabel`）。
+**键位只有一处定义**：`src-tauri/toolbar/shortcuts.js` 的快捷键表（夹在注释中间的纯 JSON：每个动作的 id、分组、名称、
+mac 和 Windows / Linux 的默认键位）。工具栏、划词、题目快捷键、Esc 关弹层都在这张表里。用户改过的键位存在设置的
+`shortcuts.keys` 里（每个动作 mac / win 各一份），`bindings()` 按当前平台取「存的，没存就默认」；匹配（`hits` / `match`）、
+按钮上的提示文字（`label`）、设置页面录入框的校验（`validCode` / `isSystem`）都从这一份来，`settings.rs` 用 `include_str!`
+解析同一张表生成默认设置、校验存盘的键位。工具栏 WebView 启动时就读一次设置（`__fenbiFeatureStore`），每次存下后重画按钮提示；
+粉笔页面上 `init.js` 按 Rust 推来的设置匹配（`__fenbiSettings`）。用户把工具栏动作改成不带 ⌘ / Ctrl / Alt 的键时，焦点在输入框里不拦。
 **不要再手写键位提示字符串**——曾经这里是两份实现，于是「收起 ⌃」写着一个根本没有绑定的键
 （`⌃` 在 mac 上是 Control，而什么都没绑），按下去毫无反应。
 
@@ -380,46 +384,56 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
 
 ### 功能设置（设置页面里的开关和参数）
 
-划词标记、解析页分栏这类功能的开关和参数都在设置页面里改（长期规则见 `AGENTS.md`「新功能默认可配置」）。
+划词标记、解析页分栏、答案展开方式、快捷键这类功能的开关和参数都在设置页面里改（长期规则见 `AGENTS.md`「新功能默认可配置」）。
 
 - **存法**：`src-tauri/src/settings.rs`。数据目录（`store.rs`：正式版是 `app_data_dir`，debug 构建是它下面的 `dev/`，
   两版可以同时开着，各写各的、互不覆盖）里的 `feature-settings.json`；先在同目录独占创建一个唯一名字的临时文件，写完再改名。
-  读不出、不是 JSON、任何一个字段非法（范围外、格式不对、快捷键重复或占了工具栏 / 系统的键）就**整份**回落默认值；缺的字段按默认补，
-  以后加设置项老文件照样能读。默认值同时写在 `tests/fixtures/default-settings.json`，Rust 测试锁住两边一致，JS 测试拿它当「Rust 注入的设置」。
+  读不出、不是 JSON、任何一个字段非法（范围外、格式不对、快捷键重复或占了系统的键）就**整份**回落默认值；缺的字段按默认补，
+  以后加设置项老文件照样能读；快捷键缺的动作按快捷键表补默认，表里没有的动作丢掉。改默认值只影响新装和没存过设置的用户，**不迁移**已存的设置。默认值同时写在 `tests/fixtures/default-settings.json`，Rust 测试锁住两边一致，JS 测试拿它当「Rust 注入的设置」。
 - **谁能读写**：`feature_settings` / `save_feature_settings` 只授权给工具栏 WebView（`capabilities/toolbar.json`）。粉笔页面没有读设置的命令。
 - **怎么到粉笔页面**：`page-settings.js` 拼在 `initialization_script` 最前面，占位符换成启动时的设置；之后设置页面保存时、
   每个文档提交时（`PageLoadEvent::Started`：macOS 是 `didCommitNavigation`、Windows 是 `ContentLoading`、Linux 是 `Committed`，
   都是新文档已经提交、页面资源还没加载完的时候）和加载完成时（`Finished`，补推一次），Rust `eval` `settings.rs` 的 `apply_script`。
   只推给粉笔来源的文档（`settings.rs` 的 `push_allowed`：`https://fenbi.com` / `https://*.fenbi.com`，debug 构建另放行回环 http 假站点）；
   主 WebView 同窗导航到站外时不推，「清除全部标记」的通知同样。测试锁住每个推送点都过这道判断。
-  `init.js`（分栏样式）和 `highlight.js` 订阅它，改了立即生效。
+  `init.js`（分栏样式、工具栏快捷键）、`highlight.js` 和 `question-actions.js` 订阅它，改了立即生效。
   `page-settings.js` 的 `ready()` 在收到这个文档的第一次推送之前是 false，`highlight.js` 在那之前不处理输入、不读写标记——
   设置改过之后整页重载，新文档里烤进去的还是启动时那份。提交时就推，所以页面上挂着一张迟迟加载不完的图片（`Finished` 一直不来）也不影响划词。
   这段 eval 若早于 `initialization_script` 执行，值先放在 `window.__fenbiLatestSettings`，`page-settings.js` 一开始接过去。分栏样式先按启动时那份画，收到推送再改。
 - **设置页面**：`toolbar/feature-settings.js`。改动按操作顺序排队：界面按「Rust 确认过的那份 + 还没确认的改动依次套上」画，
   同一时间只有一个保存在路上，下一个保存从最新的本地意图算整份（连改两项不会互相盖掉）；某次被拒就只退回那一批，并在那一组底下说原因。
   队列和最新意图（`__fenbiFeatureStore`）跟着工具栏 WebView 活着，设置页面的开关只建、拆那块界面：关掉时没确认的保存照常发完，重开时画的就是队列里最新的意图。
-  快捷键录入框录的是 `Ctrl+Alt+Shift+Meta+<KeyboardEvent.code>` 的子集（字母、数字、F1–F12），拒绝和工具栏键位、
-  系统常用键（mac 的 `⌘` + A/C/H/M/N/Q/T/V/W/X/Z，Windows / Linux 的 `Ctrl` + 同样的字母、`Alt+F4`）和本组别的键重复。
-  工具栏键位和系统常用键是 `shortcuts.js` 里夹在注释中间的两段纯 JSON，`settings.rs` 用 `include_str!` 切出来解析，落盘校验和录入框查的是同一份。
+  「快捷键」「题目快捷键」两组按快捷键表列出全部动作（工具栏 5 个、划词 4 个、题目 8 个、关闭弹层 1 个），每行一个录入框和这一项的「恢复默认」，
+  「快捷键」一组第一行有「全部恢复默认」。录入框录的是 `Ctrl+Alt+Shift+Meta+<KeyboardEvent.code>` 的子集（字母、数字、F1–F12，
+  加上快捷键表「可用的特殊键」里的方括号、方向键、Esc、Delete、Backspace 和常用符号键；不收空格、Tab、回车），只改当前平台那份；
+  拒绝和任何别的动作重复（说出被哪个动作占了），拒绝系统常用键（mac 的 `⌘` + A/C/H/M/N/Q/T/V/W/X/Z，Windows / Linux 的 `Ctrl` + 同样的字母、`Alt+F4`）。
+  录入时按 Esc 是取消录入，所以「关闭弹层」录不回裸 Esc，点它的「恢复默认」就是 Esc。
+  快捷键表、可用的特殊键、系统常用键是 `shortcuts.js` 里夹在注释中间的三段纯 JSON，`settings.rs` 用 `include_str!` 切出来解析，落盘校验和录入框查的是同一份。
 
 | 设置 | 默认 | 范围 |
 | --- | --- | --- |
 | 划词标记总开关 | 开 | |
 | 标记方式 | 松手即标记 | 松手即标记 / 选中后按键标记 |
-| 标记键（只在「选中后按键」时用） | `H` | 快捷键 |
-| 显示 / 隐藏标记 | `V` | 快捷键 |
-| 切换笔色 | `C` | 快捷键 |
 | 3 种颜色 | `#ffd8a8` `#c3f0c8` `#ffc9de` | `#rrggbb` |
+| 查看答案和解析时显示做题时的标记 | 开 | |
 | 记住标记 | 开 | |
-| 标记保留时长 | 30 天 | 7 / 30 / 90 天 / 永久保留 |
-| 解析页分栏总开关 | 开 | |
-| 左栏占比 | 50% | 30%–70%，步长 5 |
+| 标记保留时长 | 永久保留 | 7 / 30 / 90 天 / 永久保留 |
+| 解析页分栏总开关 | 关 | |
+| 左栏占比 | 64% | 30%–70%，步长 1 |
 | 分栏所需窗口宽度 | 1400 像素 | 960–2560 |
+| 答案展开方式 | 跟随粉笔 | 跟随粉笔 / 全部展开 / 全部折叠 |
+| 题目快捷键总开关 | 开 | |
+| Esc 关闭弹层 | 开 | |
+| 快捷键（每个动作） | 快捷键表的默认（见下） | 快捷键，mac / Windows·Linux 各一份 |
 
-**为什么 `V` / `C` 不带修饰键**：`shortcuts.js` 的五个键位全带 `Cmd` / `Ctrl` / `Alt`；mac 的系统快捷键都带 `⌘`；
-做题页自己的脚本里没有用到这几个键（见「已验证的站点事实」里 2026-11-28 对做题页脚本的核对）；焦点在输入框里时 `highlight.js` 一律放行，不影响打字。
-少按一个键，符合「交互要顺手」。
+快捷键表的默认键位（mac / Windows·Linux）：工具栏见上一节；显示 / 隐藏标记 `V`、切换笔色 `C`、标记键（只在「选中后按键」时用）`H`、
+清除本题标记 `Shift+⌫` / `Shift+Delete`；收藏 `S`、写笔记（解析页）`N`、草稿 `D`、粉笔的「标记」`M`、展开 / 折叠解析 `E`、
+上一题 `K`、下一题 `J`、答题卡 `A`；关闭弹层 `Esc`。
+
+**为什么划词和题目快捷键默认是单键**：工具栏的五个默认键位全带 `Cmd` / `Ctrl` / `Alt`；mac 的系统快捷键都带 `⌘`；
+做题页自己的脚本里不处理字母键（见「已验证的站点事实」里 2026-11-28、2026-11-29 对做题页脚本的核对：`keydown` 只有弹层的 Esc、方向键和视频播放器）；
+焦点在输入框里时 `highlight.js`、`question-actions.js` 一律放行，不影响打字。少按一个键，符合「交互要顺手」。
+不默认用方向键翻题：选完答案焦点停在选项的单选框上，方向键会改选项。
 
 ### 做题页的划词标记
 
@@ -427,6 +441,8 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
 每个粉笔页面都带；它在每次操作时按当前路径判断是不是做题页（站点是 SPA，换页不重载），不是就什么都不做、不拦。
 做题页写死成真实页面上核实过的两种：`spa.fenbi.com` 上的 `/ti/exam/exercise/<id>` 和 `/ti/memorize/<id>`，路径必须正好带一个 id
 （允许结尾的 `/` 和查询串；别的粉笔子域、没有 id、多一级子路径都不算），见「已验证的站点事实」。
+设置里开着「查看答案和解析时显示做题时的标记」（默认开）时，练习的解析页 `/ti/exam/solution/<id>` 也算：和练习页同一个 id、同一份标记（`exercise:<id>`），
+做题时的标记照样画出来，也能接着标、删、换色，存回同一份练习。解析页上只在选择题（`app-solution-choice`）里生效，理由见 ADR 0004「第三版」。
 
 | 操作 | 条件 | 效果 |
 | --- | --- | --- |
@@ -435,9 +451,12 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
 | 右键 | 点在一处标记上，且命中的元素就在这处标记所在的题（`app-ti`）里、不在弹层里 | 删掉这一处，`preventDefault` 不弹菜单，取消选区（macOS WebKit 发 `contextmenu` 前会先选中右键处的词）；别的情况什么都不做 |
 | `Shift` + 右键 | 同上 | 这一处换下一种颜色（3 色循环）。按下时就 `preventDefault` 那次 `mousedown`：WebKit 把 Shift+按下当成「把选区延伸到这里」，会从上一次单击处拉出一片原生选区（WKWebView 实测）；所以 `mousedown` 监听不能是 passive |
 | 切换笔色键（默认 `C`） | | 之后新标的用下一种颜色 |
-| 显示 / 隐藏键（默认 `V`） | | 把 3 组高亮从 `CSS.highlights` 登记表里拿掉 / 登记回去，标记数据留着；隐藏时别的操作都不生效 |
-| `Shift+Delete` / `Shift+Backspace` | 鼠标在一道题（`app-ti`）上 | 清掉这道题的全部标记（含存着、暂时没画出来的）；页面上一个 `app-ti` 都没有（站点改版或题目还没画出来）时只清本页画着的，不写盘 |
+| 显示 / 隐藏键（默认 `V`） | | 清空 / 写回那条 `::highlight()` 样式，3 组高亮一直登记在 `CSS.highlights` 里、标记数据留着；隐藏时别的操作都不生效 |
+| 清除本题标记键（默认 mac `Shift+⌫`、Windows / Linux `Shift+Delete`） | 鼠标在一道题（`app-ti`）上 | 清掉这道题的全部标记（含存着、暂时没画出来的）；页面上一个 `app-ti` 都没有（站点改版或题目还没画出来）时只清本页画着的，不写盘 |
 
+- **隐藏不拿掉登记**（WP-84 第 6 点「按 V 不生效」的根因）：WKWebView 从 `CSS.highlights` 里 `delete` 一组高亮之后不重画那些文字，
+  标记一直留在屏幕上（应用内核实测：登记表从 4 组变成 0 组，底色不消失；改写样式立刻重画；从一组 Highlight 里删一个 Range 会重画）。
+  所以几组高亮第一次标记时登记一次、之后一直登记着，隐藏和关掉划词都是清空 `::highlight()` 样式。`highlight.test.mjs` 的「WP-84 #6」锁住这一点。
 - **画法**：只用 CSS Custom Highlight API。3 个 `Highlight` 各管一种颜色（`fenbi-mark-1..3`），
   悬停的那一处另外登记进优先级更高的 `fenbi-mark-hover`，只加一条下划线。第一次标记时往页面加一条
   `<style data-fenbi-wrapper="highlight">`，里面只有这 4 条 `::highlight()` 规则（颜色改了就重写它）；不插别的元素、不改站点节点。
@@ -451,7 +470,7 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
 - **为什么右键要核对命中的元素**：标记是按屏幕坐标找的，盖在标记上面的站点弹层按钮被右键时坐标也落在标记上。
   所以还要求 `event.target` 在这处标记所在的 `app-ti` 里，且不在弹层里（`role=dialog` / `aria-modal` / `<dialog>`，
   或标签名、class 带 modal / dialog / popup / overlay——实测站点有 `login-web-modal`、`fb-qrcode-login-modal`、`buy-member-app-popup`）。
-  焦点在弹层里时 `V` / `C` / 标记键 / `Shift+Delete` 也一律放行。
+  焦点在弹层里时显示 / 隐藏、换笔色、标记键、清本题键也一律放行。
 - **为什么右键删除**：「悬停再按删除键」要两步，右键一步到位；只在点中标记时拦，不在标记上的右键菜单照常。
 - **一处标记只属于一道题**：跨题的标记会让「清当前题」误删或删不掉，所以页面上认得出 `app-ti` 时，起点必须落在某道题里、终点在同一道题里，跨题和全选这类两端在题外的选区都拒绝；认不出（站点改版）时不做这道检查（这时的标记算不出题号，不存盘）。
 - **鼠标离开内容区就忘掉指针**：工具栏是另一个 WebView，鼠标移过去或窗口失焦时内容区还留着键盘焦点。收到 `relatedTarget` 为空的
@@ -494,6 +513,34 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
   跨段标记的一端被换掉后范围不塌、两端也都还在文档里。
 - **不读题目数据**：只看选区的边界和文字节点的长度，不调 `toString()`。测试替身的 `Range` / `Selection` 被读文字时直接抛错。
 - 浏览器没有 `CSS.highlights` 时脚本开头就返回，不加监听、不加样式、不调命令。
+
+### 题目快捷键、Esc 关弹层、答案展开方式
+
+`src-tauri/question-actions.js` 是独立的注入脚本（`lib.rs` 拼在 `highlight.js` 后面），只在 `spa.fenbi.com` 上生效。
+它做的都是「替用户点一下粉笔页面上已有的按钮」，这是 `AGENTS.md`「允许的例外」第二条，理由与范围见 `docs/adr/0005-快捷键替用户点粉笔页面上已有的按钮.md`。
+
+| 动作（默认键） | 作用在 | 点什么 |
+| --- | --- | --- |
+| 收藏 `S` / 草稿 `D` / 粉笔的「标记」`M` | 鼠标指着的那道题（`app-ti`，指着吸顶的题号那一行也算） | 这道题标题右边的 `.title-right .collect` / `.draft` / `.mark` |
+| 展开 / 折叠解析 `E` | 同上 | 这道题的 `app-result-common .toggle-btn` |
+| 写笔记 `N`（解析页） | 同上 | 这道题「笔记」一节的 `app-solution-note textarea.solution-note-editor`：点一下（站点进入编辑）再把焦点放进去；解析折叠着先点箭头展开，等 200 毫秒动画再点 |
+| 上一题 `K` / 下一题 `J` | 视口顶上那道题（不看鼠标） | 不点按钮：把上一道 / 下一道 `scrollIntoView` 到顶上（系统设了「减少动态效果」时不用平滑滚动）；上一题时顶上那道的开头已经滚过去了，先回到它的开头 |
+| 答题卡 `A` | 页面 | 底部 `app-answer-card .answer-card-tag` |
+| 关闭弹层 `Esc` | 页面 | 依次找看得见的放大图 `.image-preview-operations .close`、提问老师 `.close-button`、`app-modal-html` / `app-modal-member` 的 `.modal-close`、确认弹窗 `.btn-cancel`、草稿 `.tool-item.exit`，点第一个；焦点在笔记框里时让它失焦（站点的笔记框失焦时内容没改就退出编辑，改了就留着「保存 / 取消」，不丢字） |
+
+- **不触发的情况**：设置里「题目快捷键」/「Esc 关闭弹层」关着；焦点在输入框、文本框、可编辑区域里（Esc 在笔记框里除外）；
+  焦点在站点弹层里，或有弹层开着（Esc 除外，免得点到弹层背后那道题）；输入法组字中；按住不放的自动重复；修饰键不全等；
+  这个文档还没收到 Rust 推来的设置。这道题上没有那个按钮（例如没开「标记」的练习、做题页没有笔记框）就不点、不拦。只有真的点了才 `preventDefault`。
+- **Esc 在冒泡阶段最后看**：站点的放大图自己处理 Esc（CDK 弹层的 `keydownEvents`，会 `preventDefault`），这时不再重复关；
+  站点不处理的（草稿、提问老师弹窗等）才去点关闭按钮。题目快捷键在捕获阶段看（站点做题页不处理这些字母）。
+- **鼠标离开内容区就忘掉指针**：和划词一样，收到 `relatedTarget` 为空的 `mouseout` 或窗口失焦时清掉指针，题目快捷键不作用在早已不指着的那道题上。
+- **答案展开方式**：「全部展开 / 全部折叠」时每 400 毫秒（和设置变了时）看一遍页面上的 `app-result-common .toggle-btn`：
+  已经是想要的状态、点过的、用户自己点过的（可信的 click）记进一个 `WeakSet`，之后不再动；不是的点一次。
+  一次只点一个、点完 60 毫秒再看：试卷类的解析点一道会连带改全部（站点的 `toggleAllQuestionCollapse`），连着点会把刚改好的又翻回去。
+  折叠与否看箭头上的 `toggle-btn-active`（站点模板 `ngClass {"toggle-btn-active": collapse}`）。设置换了就清空记录按新的重来；「跟随粉笔」时一个都不点。
+  没用纯 CSS：站点的折叠是 Angular 动画写的行内 `height: 0; overflow: hidden`，用 `!important` 盖住会让站点自己的箭头失灵。
+- 唯一加进页面的是一条 `<style data-fenbi-wrapper="question-actions">`：`app-ti { scroll-margin-top: 72px }`，上一题 / 下一题滚过去时题号不被顶栏挡住。
+- `tests/js/question-actions.test.mjs` 按站点组件模板摆替身页面，断言点了哪道题的哪个按钮、拦没拦；真实页面需要登录后核对（交付说明里列了步骤）。
 
 ### UI 裁剪
 
@@ -542,13 +589,13 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
 > 带 `:has()` 的规则里，每个选择器都必须带 `:has()`。
 
 **解析页左右分栏**（GitHub #10）：窗口宽度够设置里的宽度（默认 1400 像素）时，每道题的 `.solution-choice-container`
-改成两栏的 grid（左栏占比按设置，默认各一半）：左栏 `app-question-choice`（题目选项）接 `app-solution-overall`（答案统计条），
+改成两栏的 grid（左栏占比按设置，默认 64%）：左栏 `app-question-choice`（题目选项）接 `app-solution-overall`（答案统计条），
 右栏 `app-result-common` 从题目顶端排到统计条下面，里面「解析视频 → 解析 → 考点 → 来源 → 笔记」保持站点原来的顺序。
-窄了保持上下排；设置里关掉分栏时这条样式为空。
+窄了保持上下排；设置里关掉分栏时这条样式为空。分栏默认关着（WP-84），用户在设置里打开。
 
 - **三块都在才分栏**：容器选择器是 `.solution-choice-container:has(> app-question-choice):has(> app-solution-overall):has(> app-result-common)`，
   任何一块改名或挪走（站点改版），规则就不命中，页面退回原来的上下排。不用 Angular 作用域哈希。
-- **两栏都是 `minmax(0, Nfr)`**（N 按左栏占比，例如 `50fr` / `50fr`）：站点给所有图片设了 `max-width: 100%`，解析视频也会跟着栏宽缩放
+- **两栏都是 `minmax(0, Nfr)`**（N 按左栏占比，例如 `64fr` / `36fr`）：站点给所有图片设了 `max-width: 100%`，解析视频也会跟着栏宽缩放
   （1400 宽时 540×315 缩成 496×289），所以两栏都能缩，不会把卡片撑出去。
 - 右栏的 `margin-top`（原本是和统计条之间的 20px）去掉，和题目顶端对齐。只改布局，不碰站点节点。
 - **和开通入口那条规则一起生效不打架**：没开会员时视频块被藏掉，右栏从「解析」开始。
@@ -606,6 +653,7 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
     ├── init.js             # 网站注入脚本：登录提示 + UI 裁剪 + 快捷键
     ├── init-debug.js       # 仅 debug 构建注入的诊断片段
     ├── highlight.js        # 网站注入脚本：做题页的划词标记
+    ├── question-actions.js # 网站注入脚本：题目快捷键、Esc 关弹层、答案展开方式（点站点已有的按钮）
     ├── permissions/
     │   └── wrapper-commands.toml   # app 命令的 ACL 声明
     ├── src/lib.rs          # 窗口、观察调度线程、命令注册
@@ -820,6 +868,24 @@ Windows / Linux 上的等价行为**未验证**。
   1400 起 15 道全部分栏，左右两栏不重叠，容器和页面都没有横向溢出；1399 及以下全部保持上下排。
   模拟会员（不藏视频块、只藏会员遮罩）时右栏视频完整显示，不被裁。
   复制一份容器、去掉统计条后，这份不分栏（退回上下排）
+
+**解析页和做题页的按钮（2026-11-29 读站点当日 `spa.fenbi.com/ti/` 的脚本得到，19 个文件；真实页面需要登录后核对）**：
+
+| 元素 / 事实 | 站点脚本里的规则 | 说明 |
+| --- | --- | --- |
+| 解析页地址 | 路由 `exam/solution/:key`，交卷后 `router.navigate(["exam/solution", this.key])` | 和练习页 `exam/exercise/:key` 是**同一个 key**，所以划词标记按同一份练习存 |
+| 题目列表 | 练习页、解析页都是同一个 `app-tis` 组件按章节画全部题目 | 解析页没有「只看错题」这类筛选，题号对得上 |
+| 选择题 | 练习页 `app-ti > .ti-container > .ti-content > app-question-choice`；解析页 `… > app-solution-choice > app-question-choice + app-solution-overall + app-result-common` | `app-question-choice` 两边一样（解析页 `disable`），题干和选项文字排在最前面 |
+| 题号右边的工具 | `.title-right` 里依次是 `li.remove-wrong.tool`（移除错题）、`li.mark.tool`（标记，练习开了「标记」才有）、`li.draft.tool`（草稿）、`li.collect.tool`（收藏）、`li.ask-teacher.tool`（提问老师，解析页） | 都是只有图标的 `li`，悬停提示是站点的 `appTooltip` |
+| 草稿 | 点 `.draft` 打开题目上的 `app-draft`：`canvas#draft` 加一排「撤销 / 反撤 / 橡皮 / 清空 / 退出」（`.tool-item.exit`）；脚本里没有 Esc 处理 | 第二版站点事实里的「笔形按钮」就是它 |
+| 解析折叠 | `app-result-common > .result-common-container` 右上的 `.toggle-btn`，折叠时带 `toggle-btn-active`；折叠是 Angular 动画 `collapseMotion`（`height: 0; overflow: hidden`） | 答对的题默认折叠；试卷类解析点一道会连带改全部（`toggleAllQuestionCollapse`） |
+| 笔记 | 解析页每道题「笔记」一节的 `app-solution-note`：`.solution-note-container` 里一个 `textarea.solution-note-editor`（占位字「添加笔记」），点了进入编辑，下面出现「取消 / 保存」；失焦时内容没改就退出编辑 | 保存是站点自己调接口 |
+| 放大图 | 点题目里的图片打开 `app-image-preview`（CDK 弹层），右上 `.image-preview-operations .close`；弹层自己处理 Esc（`keyCode 27` 时 `preventDefault` 并关闭） | |
+| 答题卡 | 页面底部固定的 `app-answer-card`，点 `.answer-card-tag` 展开 / 收起 | |
+| 弹窗 | `app-modal-ask-teacher`（`.close-button`）、`app-modal-html` / `app-modal-member`（`.modal-close`）、`app-modal-common`（确认框，`.btn-cancel`） | |
+
+- 做题页没有「上一题 / 下一题」按钮（整页长列表），也没有「纠错」按钮；`remove-wrong`（移除错题）会改错题本，没做快捷键
+- 脚本里处理按键的地方只有弹层的 Esc / ← / →、视频播放器的空格 / ← / →，没有字母键；题目快捷键默认的 S / N / D / M / E / J / K / A 都不和站点抢
 
 **/tiku 下旧解析组件的会员相关结构（2026-11-27 读站点当日的脚本模板得到；真实页面未核对）**：
 
