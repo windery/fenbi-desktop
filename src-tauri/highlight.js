@@ -62,15 +62,6 @@
   if (!KEYS) return;
   var MAC = KEYS.isMac();
 
-  /* 做题页：2026-11-28 在真实页面上核实过的两种地址（spa.fenbi.com），加上练习的解析页。
-   *   /ti/exam/exercise/<id>   练习（从「练习历史 → 继续做题」进入）
-   *   /ti/exam/solution/<id>   这份练习的解析页：交卷后站点 navigate(["exam/solution", key])，key 和练习页同一个
-   *                            （2026-11-29 读站点脚本核实），所以算同一份练习「exercise:<id>」
-   *   /ti/memorize/<id>        背题
-   * 路径必须正好是一个 id（字母、数字、_、-，最长 64；允许结尾的 /，查询串不看）。/tiku 下的旧做题页没有核实，不写。
-   * 这是 marks.rs 的 practice_of 同一条规则的页面侧副本（Rust 那边才是权威，按调用方地址认定练习），
-   * tests/fixtures/practice-urls.json 锁住两边一致。存标记时「exercise:<id>」「memorize:<id>」分开。 */
-  var PRACTICE_PATH = /^\/ti\/(exam\/exercise|exam\/solution|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/;
   /* 解析页上划词只在选择题里生效（见文件头）。 */
   var REVIEW_SCOPE = "app-solution-choice";
 
@@ -153,11 +144,8 @@
 
   /* 地址 → { practice, review }；解析页在设置里关了「解析页显示标记」时不算。 */
   function pageOf(path) {
-    var match = PRACTICE_PATH.exec(path);
-    if (!match) return null;
-    var review = match[1] === "exam/solution";
-    if (review && !settings.review) return null;
-    return { practice: (match[1] === "memorize" ? "memorize:" : "exercise:") + match[2], review: review };
+    var page = source.practicePage(path);
+    return page && (!page.review || settings.review) ? page : null;
   }
 
   function practiceOf(path) {

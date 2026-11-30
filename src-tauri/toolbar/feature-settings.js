@@ -752,6 +752,8 @@
       ui.reviewNote = slot(page);
     }
 
+    var QUIET_HINTS = "做题时隐藏快捷键提示";
+
     function buildKeys(page) {
       pageHead(page, "快捷键");
       var tools = page.appendChild(el("div", "fenbi-kb-tools"));
@@ -800,7 +802,20 @@
         keys.list.forEach(function (item) {
           if (sec[2].indexOf(item.group) >= 0) keyRow(list, item);
         });
-        if (sec[0] === "question") currentRows(list);
+        if (sec[0] === "question") {
+          currentRows(list);
+          ui.quietHintsRow = list.appendChild(el("li", "fenbi-kb-row"));
+          var line = ui.quietHintsRow.appendChild(el("label", "fenbi-kb-line"));
+          line.appendChild(el("span", "fenbi-kb-name", QUIET_HINTS));
+          ui.quietHints = line.appendChild(switchInput("fenbi-quiet-hints"));
+          ui.quietHints.setAttribute("aria-label", QUIET_HINTS);
+          ui.quietHints.addEventListener("change", function () {
+            var on = ui.quietHints.checked;
+            change("keys", function (next) {
+              next.shortcuts.hidePracticeKeyHints = on;
+            });
+          });
+        }
         var mouse = [];
         if (sec[0] === "highlight") {
           mouse = MOUSE.map(function (entry) {
@@ -1508,6 +1523,10 @@
         });
         if (sec[0] === "question") {
           var sc = settings.shortcuts;
+          var quietShown = !keyFilter && QUIET_HINTS.indexOf(query) >= 0;
+          show(ui.quietHintsRow, quietShown);
+          if (quietShown) count++;
+          ui.quietHints.checked = sc.hidePracticeKeyHints;
           /* 两行是一组：搜到其中一行就两行一起出来（只看到灰掉的色块却找不到开关，就不知道怎么让它能用）。 */
           var currentShown = !keyFilter && (!query || CURRENT_BOX.indexOf(query) >= 0 || CURRENT_COLOR.indexOf(query) >= 0);
           if (currentShown) count += 2;

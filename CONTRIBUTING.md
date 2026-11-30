@@ -381,19 +381,19 @@ mac 和 Windows / Linux 的默认键位）。工具栏、划词、题目快捷�
 焦点在多行输入（`textarea`、可编辑区域，例如解析页的笔记框）里时，返回 / 前进 / 刷新 / 回题库这四个会离开文档的不拦不执行（没保存的笔记会丢），并经 `page_hint` 提示 `leaveBlocked`。笔记失焦后站点仍显示保存栏时也提示，并拦下离开快捷键；
 Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）在收到这个文档的第一次推送（`ready()`）之前不响应，免得改键后整页重载时按旧键位刷新。
 点工具栏上这四个按钮时（`toolbar.rs` 的 `action_script`），粉笔页面的焦点停在**有内容**的多行输入里（只看文字节点长度和有没有图片等，不取内容），或站点的笔记保存栏还在时，第一次只提示 `leaveConfirm`、不离开，3 秒内再点同一个按钮才离开（WP-96）。
-键位是空串表示「未设置」：`hits()` 永远不中、不占键位，提示文字写「未设置」，工具栏按钮的提示只写名字。
+键位是空串表示「未设置」：`hits()` 永远不中、不占键位，设置页的键位写「未设置」，工具栏提示省去这个键。
 **不要再手写键位提示字符串**——曾经这里是两份实现，于是「收起 ⌃」写着一个根本没有绑定的键
 （`⌃` 在 mac 上是 Control，而什么都没绑），按下去毫无反应。
 
 **工具栏独立于网站 DOM**：本地 `toolbar/index.html` 加载自己的 CSS 和脚本，不使用 Shadow DOM 或 sticky。Rust 按窗口逻辑尺寸划分 36px 展开的工具栏与剩余内容区域，收起时高度为 24px。网站滚动、刷新和整页跳转都不会重建工具栏。
-展开态是平整的白色细条，左侧四个仅图标 SVG 按钮、右侧收起按钮；蓝色只用于强调和交互反馈。按钮保留无障碍名称，悬停、按下、键盘聚焦有清晰反馈；悬停或聚焦时在工具栏空白处显示操作名称与当前平台快捷键。正式 UI 不显示当前 URL 等调试行。
+展开态是平整的白色细条，左侧四个仅图标 SVG 按钮、右侧收起按钮；蓝色只用于强调和交互反馈。按钮保留无障碍名称，悬停、按下、键盘聚焦有清晰反馈；悬停或聚焦时在工具栏空白处显示操作名称。练习和背题默认隐藏快捷键。关掉「快捷键 → 做题 → 做题时隐藏快捷键提示」，或离开做题页，按钮提示与操作回应会显示已绑定的键。正式 UI 不显示当前 URL 等调试行。
 状态读取失败时显示可点击的「工具栏加载失败，点击重试」，命令被拒绝时显示简短错误；技术细节留在控制台。设置页面开着时工具栏上只留齿轮（导航和收起按钮不画），整条看得见、点不了（设置页面是模态对话框，见「功能设置」）。
 
 **页面操作的回应**（WP-96「按下去有回应」）：粉笔页面里的划词、题目快捷键、离开保护要在工具栏状态位上回一句话时调 `page_hint(kind, value)`。
 `kind` 只能是 `toolbar.rs` 的 `PAGE_HINTS` 里的几种，`value` 是一个夹到 999 以内的小整数（颜色序号、清掉的处数）；文案在 `toolbar.js` 的 `HINTS` 里按当前键位拼，
 两边一一对应由 Rust 测试锁住。页面（包括粉笔站点自己的脚本）没法借它往可信的工具栏上写任意文字。工具栏收起时，回应写在「展开」把手上。
 
-**权限按 WebView 授予**：`toolbar` 仅有本地工具栏状态和导航权限；`main` 的粉笔远程页面只获登录判定、切换工具栏、开关设置页面和 `page_hint`（固定几种提示）的权限。不能用 `windows: ["main"]` 为整个窗口授权，否则两个 WebView 都会获权。应用命令通过 `AppManifest::commands` 纳入 ACL，导航命令还检查调用者标签。
+**权限按 WebView 授予**：`toolbar` 仅有本地工具栏状态和导航权限；`main` 的粉笔远程页面只获登录判定、切换工具栏、开关设置页面和 `page_hint`（固定几种提示）的权限。`spa.fenbi.com` 还可用无参数的 `practice_page_changed` 通知 Rust 重读当前页面地址，进出做题页时更新工具栏。不能用 `windows: ["main"]` 为整个窗口授权，否则两个 WebView 都会获权。应用命令通过 `AppManifest::commands` 纳入 ACL，导航命令还检查调用者标签。
 
 **平台约束**：Tauri 2.11.5 的多 WebView API 需启用 `unstable`。macOS 使用 Transparent 标题栏，避免默认 Visible 的 FullSizeContentView 把 child WebView 挤到标题栏下面；没有硬编码系统标题栏高度。主窗口 Resized / ScaleFactorChanged 统一重新布局。仍需 Windows/Linux 实机验收。
 
@@ -556,7 +556,7 @@ Rust 看不到页面结构，只校验记录是数字、容量不超；非选择
   不存选中的文字。题内偏移 = 这道题里所有文字节点长度之和（`TreeWalker` 数长度，不取文字），元素边界（三击整段）按「第 offset 个子节点之前」算。
   粉笔页面只拿到 `read_practice_marks` / `write_practice_marks` 两条命令：权限 `allow-practice-marks` 单独一份 capability
   （`capabilities/practice-marks.json`，`remote.urls` 只有 `https://spa.fenbi.com`，只给 main WebView），不挂在整个粉笔域的 `default` 上。
-  练习由 Rust 从调用方 WebView 的当前地址认定（`marks.rs` 的 `practice_of`，和 `highlight.js` 的 `PRACTICE_PATH` 同一条规则，
+  练习由 Rust 从调用方 WebView 的当前地址认定（`marks.rs` 的 `practice_of`，和 `page-settings.js` 的 `PRACTICE_PATH` 同一条规则，
   `tests/fixtures/practice-urls.json` 锁住两边，含主机大小写、显式 443、点路径段、userinfo 这些规范化行为）。两条命令带上页面**发起时**的练习键，只作声明：
   和地址所指的不一致（请求在路上时站点 SPA 换了练习、或地址已不是做题页）就拒绝、回 `"moved"`，不读写地址所指的另一份。
   读回 `[代次, 实际读的练习, 标记]`，页面核对练习键后才用。写入整份替换当前练习，Rust 校验每条的结构（起点 < 终点、颜色 < 3、题号和偏移有上限）、

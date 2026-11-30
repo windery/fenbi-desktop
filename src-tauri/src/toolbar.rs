@@ -14,9 +14,32 @@ struct View {
     collapsed: bool,
     /// 设置页面开着没有。只活在内存里，重启后是关着的。
     settings_open: bool,
+    practice_page: bool,
 }
 
+type ToolbarSnapshot = (u64, bool, bool, bool, bool);
+
 impl View {
+    fn snapshot(self, updates: &super::update::UpdateState) -> ToolbarSnapshot {
+        (
+            self.revision,
+            self.collapsed,
+            updates.has_unseen_update(),
+            self.settings_open,
+            self.practice_page,
+        )
+    }
+
+    fn update_practice_page(&mut self, url: &tauri::Url) -> bool {
+        let practice = matches!(super::marks::practice_of(url), Some((_, false)));
+        if self.practice_page == practice {
+            return false;
+        }
+        self.practice_page = practice;
+        self.revision += 1;
+        true
+    }
+
     /// 设置页面开着时，工具栏上只有齿轮能用。
     fn actions_enabled(&self) -> bool {
         !self.settings_open
@@ -56,6 +79,7 @@ impl ToolbarState {
                 revision: 0,
                 collapsed,
                 settings_open: false,
+                practice_page: false,
             }),
             target: target.into(),
         }
@@ -88,15 +112,42 @@ pub fn toolbar_state(
     webview: Webview,
     state: tauri::State<'_, ToolbarState>,
     updates: tauri::State<'_, super::update::UpdateState>,
-) -> Result<(u64, bool, bool, bool), String> {
+) -> Result<ToolbarSnapshot, String> {
     require_toolbar(webview.label())?;
     let view = *state.view.lock().map_err(|e| e.to_string())?;
-    Ok((
-        view.revision,
-        view.collapsed,
-        updates.has_unseen_update(),
-        view.settings_open,
-    ))
+    Ok(view.snapshot(&updates))
+}
+
+/// 页面只需通知地址可能变了。Rust 核实当前地址，跨入或离开做题页才推新快照。
+pub fn refresh_practice_page(webview: &Webview) -> Result<(), String> {
+    let url = webview.url().map_err(|e| e.to_string())?;
+    let state = webview.state::<ToolbarState>();
+    let view = {
+        let mut view = state.view.lock().map_err(|e| e.to_string())?;
+        if !view.update_practice_page(&url) {
+            return Ok(());
+        }
+        *view
+    };
+    if let Some(toolbar) = webview.get_webview(TOOLBAR) {
+        let snapshot =
+            serde_json::to_string(&view.snapshot(&webview.state::<super::update::UpdateState>()))
+                .map_err(|e| e.to_string())?;
+        toolbar
+            .eval(format!(
+                "window.__fenbiApplyToolbarState && window.__fenbiApplyToolbarState({snapshot});"
+            ))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn practice_page_changed(webview: Webview) -> Result<(), String> {
+    if webview.label() != CONTENT {
+        return Err("仅粉笔页面可调用此命令".into());
+    }
+    refresh_practice_page(&webview)
 }
 
 /// Runs the whole resize transaction on the UI thread, avoiding out-of-order bounds
@@ -431,8 +482,34 @@ mod tests {
             revision: 0,
             collapsed,
             settings_open,
+            practice_page: false,
         }
     }
+    #[test]
+    fn only_entering_and_leaving_exercise_or_memorize_changes_the_toolbar_revision() {
+        let mut view = view(false, false);
+        for (url, practice, revision) in [
+            ("https://spa.fenbi.com/tiku", false, 0),
+            ("https://spa.fenbi.com/ti/exam/exercise/123", true, 1),
+            ("https://spa.fenbi.com/ti/memorize/123", true, 1),
+            ("https://spa.fenbi.com/ti/exam/solution/123", false, 2),
+            ("https://spa.fenbi.com/ti/exam/report/123", false, 2),
+            ("https://other.example/ti/exam/exercise/123", false, 2),
+        ] {
+            let changed = revision != view.revision;
+            assert_eq!(
+                view.update_practice_page(&url.parse().unwrap()),
+                changed,
+                "{url}"
+            );
+            assert_eq!(
+                (view.practice_page, view.revision),
+                (practice, revision),
+                "{url}"
+            );
+        }
+    }
+
     #[test]
     fn settings_page_gives_the_whole_window_to_the_toolbar_webview() {
         // 关着：和原来一样，上下相接。
