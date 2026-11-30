@@ -266,18 +266,43 @@ pub fn page_hint(
 }
 
 fn action_script(action: &str, target: &str) -> Result<String, String> {
-    match action {
-        "back" => Ok("history.back()".into()),
-        "forward" => Ok("history.forward()".into()),
-        "reload" => Ok("location.reload()".into()),
-        "catalog" => {
-            let target = serde_json::to_string(target).map_err(|e| e.to_string())?;
-            Ok(format!(
-                "if (location.href !== {target}) location.assign({target})"
-            ))
-        }
-        _ => Err("未知的工具栏操作".into()),
+    if !matches!(action, "back" | "forward" | "reload" | "catalog") {
+        return Err("未知的工具栏操作".into());
     }
+    let args = serde_json::to_string(&[action, target]).map_err(|e| e.to_string())?;
+    let script = r#"(function ([action, target]) {
+      function hasDraft(field) {
+        if (!field) return false;
+        if (field.tagName === "TEXTAREA") return field.textLength > 0;
+        if (!field.isContentEditable) return false;
+        // 空编辑器常有占位的 <br>。只看文字节点长度和媒体元素，不取正文。
+        const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          if (walker.currentNode.length) return true;
+        }
+        return !!field.querySelector("img,video,audio,hr");
+      }
+      if (action === "catalog" && location.href === target) return;
+      const field = document.activeElement;
+      if (hasDraft(field)) {
+        const last = window.__fenbiPendingLeave;
+        const now = performance.now();
+        if (!last || last.action !== action || last.field !== field || now >= last.until) {
+          window.__fenbiPendingLeave = { action, field, until: now + 3000 };
+          window.__TAURI_INTERNALS__?.invoke("page_hint", { kind: "leaveConfirm", value: 0 })
+            .catch(() => console.error("离开页面提示发送失败"));
+          return;
+        }
+      }
+      delete window.__fenbiPendingLeave;
+      switch (action) {
+        case "back": history.back(); break;
+        case "forward": history.forward(); break;
+        case "reload": location.reload(); break;
+        case "catalog": location.assign(target); break;
+      }
+    })"#;
+    Ok(format!("{script}({args})"))
 }
 
 fn heights(total: f64, collapsed: bool) -> (f64, f64) {
@@ -492,18 +517,79 @@ mod tests {
         );
     }
     #[test]
-    fn catalog_action_encodes_url_as_data_and_keeps_history() {
-        let target = "https://www.fenbi.com/?q=\";alert(1)//";
-        let script = action_script("catalog", target).unwrap();
-        let literal = serde_json::to_string(target).unwrap();
+    fn toolbar_navigation_protects_drafts_and_passes_the_catalog_url_as_data() {
+        let target = "https://www.fenbi.com/?q=\"引号\\#目录";
+        let scripts: serde_json::Map<_, _> = ["back", "forward", "reload", "catalog"]
+            .map(|action| {
+                (
+                    action.to_owned(),
+                    action_script(action, target).unwrap().into(),
+                )
+            })
+            .into_iter()
+            .collect();
+        // 执行真正交给 WebView 的脚本，观察导航次数、目标和提示。编辑器只暴露长度。
+        let test = r#"
+          const assert = require('node:assert/strict');
+          const vm = require('node:vm');
+          const [scripts, target] = JSON.parse(process.argv[1]);
+          const events = [];
+          let now = 0;
+          const field = { tagName: 'TEXTAREA', textLength: 1 };
+          const rich = { isContentEditable: true, lengths: [0, 5], querySelector: () => null };
+          const document = {
+            activeElement: field,
+            createTreeWalker(el) {
+              const nodes = el.lengths.map(length => ({ length }));
+              return { nextNode() { return this.currentNode = nodes.shift(); } };
+            },
+          };
+          const page = {
+            document, NodeFilter: { SHOW_TEXT: 4 }, performance: { now: () => now },
+            window: { __TAURI_INTERNALS__: { async invoke(command, args) {
+              events.push([command, args.kind, args.value]);
+            } } },
+            history: { back: () => events.push('back'), forward: () => events.push('forward') },
+            location: { href: 'about:blank', reload: () => events.push('reload'), assign: url => events.push(url) },
+          };
+          const confirm = ['page_hint', 'leaveConfirm', 0];
+          function click(action, expected) {
+            vm.runInNewContext(scripts[action], page);
+            assert.deepEqual(events.splice(0), [expected], action);
+          }
+          for (const [action, destination] of Object.entries({ back: 'back', forward: 'forward', reload: 'reload', catalog: target })) {
+            for (const editor of [field, rich]) {
+              document.activeElement = editor;
+              click(action, confirm);
+              now += 2999;
+              click(action, destination);
+            }
+          }
+          click('back', confirm);
+          click('reload', confirm);
+          click('back', confirm);
+          now += 3001;
+          click('back', confirm);
+          click('back', 'back');
+          for (const empty of [{ tagName: 'TEXTAREA', textLength: 0 }, { ...rich, lengths: [] },
+                               { tagName: 'INPUT', value: 'single line' }, null]) {
+            document.activeElement = empty;
+            click('reload', 'reload');
+          }
+          page.location.href = target;
+          vm.runInNewContext(scripts.catalog, page);
+          assert.deepEqual(events, []);
+        "#;
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(test)
+            .arg(serde_json::json!([scripts, target]).to_string())
+            .output()
+            .expect("运行工具栏脚本测试需要 Node.js");
         assert!(
-            script.contains(&format!("location.assign({literal})")),
-            "{script}"
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
         );
-        assert!(
-            script.contains(&format!("location.href !== {literal}")),
-            "already at the catalog must be a no-op: {script}"
-        );
-        assert!(!script.contains("location.replace("), "{script}");
     }
 }
