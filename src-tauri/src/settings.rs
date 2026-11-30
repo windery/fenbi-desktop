@@ -76,6 +76,9 @@ pub struct Shortcuts {
     pub question: bool,
     /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
     pub escape: bool,
+    /// 屏蔽 WebView 自带的、会打断刷题的按键（没在打字时 Backspace 后退、刷新、打印、保存网页…），
+    /// 规则在 `toolbar/shortcuts.js` 的 `nativeBlocked`。
+    pub block_browser_keys: bool,
     /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
     pub keys: BTreeMap<String, Keys>,
 }
@@ -149,6 +152,7 @@ impl Default for Shortcuts {
         Self {
             question: true,
             escape: true,
+            block_browser_keys: true,
             keys: TABLE
                 .entries
                 .iter()
@@ -904,6 +908,7 @@ mod tests {
         settings.split.left_percent = 41;
         settings.solution.expand = "collapse".into();
         settings.shortcuts.escape = false;
+        settings.shortcuts.block_browser_keys = false;
         set_key(&mut settings, "collect", "Shift+KeyS", "Alt+KeyS");
         write_atomically(&path, &settings).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -912,6 +917,25 @@ mod tests {
             1,
             "临时文件要改名掉"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wp126_files_from_before_the_browser_keys_switch_block_them() {
+        // 加开关之前存的设置文件没有 blockBrowserKeys：读出来按默认的「屏蔽」，其余设置照旧。
+        let dir = store::temp_dir("settings-browser-keys");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old["shortcuts"]["escape"] = false.into();
+        old["shortcuts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("blockBrowserKeys");
+        std::fs::write(&path, old.to_string()).unwrap();
+        let loaded = Settings::load(Some(&path));
+        assert!(loaded.shortcuts.block_browser_keys);
+        assert!(!loaded.shortcuts.escape);
         let _ = std::fs::remove_dir_all(dir);
     }
 

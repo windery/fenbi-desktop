@@ -224,7 +224,50 @@
     return false;
   }
 
+  /* 浏览器自带按键（WP-126）：WebView 自己会响应、但会打断刷题的键。粉笔页面和工具栏 / 设置页面两个 WebView
+   * 都只经 guardNative() 用这一份规则，设置里「屏蔽浏览器自带按键」（shortcuts.blockBrowserKeys）关掉时全部放行。
+   *   - 编辑键：Backspace（带不带修饰键）、mac 的 ⌘← / ⌘→ 和 ⌥← / ⌥→（可加 ⇧）。没在打字时 WebKit 会拿来后退 / 前进，
+   *     打字时是删字、跳行首尾、按词移动，照常交给输入框。
+   *   - 其余打字时也拦：Windows / Linux 的 Alt+← / Alt+→（原生后退 / 前进，输入框里一样生效）；
+   *     F5 / Ctrl+F5 / Shift+F5、⌘⇧R / Ctrl+Shift+R（原生强制刷新，会绕开自定义的刷新键和笔记防离开提示）；
+   *     ⌘P / ⌘S / ⌘O（Windows / Linux 是 Ctrl）打印、保存网页、打开文件，Ctrl+U 查看源码，F7 光标浏览。
+   * ⌘F、缩放、空格翻页、剪贴板和撤销重做都不在里面。用户绑成快捷键的照常执行：guardNative 挂在 document 的捕获阶段，
+   * 晚于 window 上所有快捷键处理（工具栏、划词、题目快捷键、设置页面录入框都挂在 window 上），它们处理过的这里只多一次
+   * preventDefault；没人处理的（例如本题没有标记时的清本题键 ⇧⌫）才轮到这里兜底，不会漏给 WebKit。 */
+  function nativeBlocked(e, settings, mac) {
+    if (settings && settings.shortcuts && settings.shortcuts.blockBrowserKeys === false) return false;
+    var code = codeOf(e);
+    var arrow = code === "ArrowLeft" || code === "ArrowRight";
+    var ctrl = !!e.ctrlKey;
+    var alt = !!e.altKey;
+    var shift = !!e.shiftKey;
+    var meta = !!e.metaKey;
+    var editing = code === "Backspace" || (mac && arrow && !ctrl && meta !== alt);
+    if (editing) return !typing(e);
+    if (!mac && arrow && alt && !ctrl && !shift && !meta) return true;
+    if (code === "F5" || code === "F7") return true;
+    /* mac 用 ⌘、Windows / Linux 用 Ctrl；另一个修饰键和 Alt 都不能有。 */
+    var command = mac ? meta && !ctrl : ctrl && !meta;
+    if (!command || alt) return false;
+    if (shift) return code === "KeyR";
+    return code === "KeyP" || code === "KeyS" || code === "KeyO" || (!mac && code === "KeyU");
+  }
+
+  /* 在这个文档上装兜底：settingsOf() 返回此刻的设置（还没读到时可以是 null，按默认的「屏蔽」）。 */
+  function guardNative(settingsOf) {
+    var mac = isMacPlatform();
+    document.addEventListener(
+      "keydown",
+      function (e) {
+        // 页面脚本造的键盘事件本来就不会触发浏览器默认动作，原样交给页面。
+        if (e.isTrusted && nativeBlocked(e, settingsOf(), mac)) e.preventDefault();
+      },
+      true
+    );
+  }
+
   window.__fenbiKeys = {
+    guardNative: guardNative,
     typing: typing,
     multiline: multiline,
     inLayer: inLayer,

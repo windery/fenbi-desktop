@@ -29,7 +29,7 @@ export async function bootToolbar(options = {}) {
   return boot({ toolbar: true, invoke: () => Promise.resolve([0, false]), ...options });
 }
 
-/** 按一下键。默认是用户真的按的（isTrusted: true）；页面脚本 dispatchEvent 造的事件传 { isTrusted: false }。 */
+/** 按一下键（依次经过 window 和 document 的 keydown 监听）。默认是用户真的按的（isTrusted: true）；页面脚本 dispatchEvent 造的事件传 { isTrusted: false }。 */
 export function press(env, partial) {
   const event = {
     isTrusted: true,
@@ -44,6 +44,8 @@ export function press(env, partial) {
     ...partial,
   };
   env.window.dispatch("keydown", event);
+  // 捕获阶段 window 之后是 document（浏览器自带按键的兜底挂在这里）；window 上拦下传播的就到不了。
+  if (!event.propagationStopped) for (const fn of env.document.listeners.keydown ?? []) fn(event);
   return event;
 }
 
