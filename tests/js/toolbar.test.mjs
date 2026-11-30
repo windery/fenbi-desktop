@@ -429,40 +429,32 @@ test("设置页面开着时启动检查才查到新版（Rust 灭了红点、叫
   assert.equal(sent(manual, "settings_info").length, 2, "重读时顺带重读了版本");
 });
 
-test("新版只在用户自己从工具栏打开的设置页面上显示满 1.5 秒、或点了「前往下载」才记成看过（深审 #1：粉笔页面开着设置页面多久都不算）", async () => {
-  /* 先关着；open() 模拟 Rust 开了设置页面再叫工具栏重读。 */
-  async function closedThenOpen(byGear) {
-    const env = await bootSettings({ newer: "0.2.0" });
-    env.view.open = false;
-    await env.refreshToolbar();
-    await settle();
-    if (byGear) env.toolbarSettings().click();
-    env.view.open = true;
-    await env.refreshToolbar();
-    await settle();
-    return env;
-  }
-  const mine = await closedThenOpen(true);
-  assert.match(mine.settingsResult().textContent, /^发现新版 v0\.2\.0/);
-  mine.advance(1499);
-  assert.equal(sent(mine, "mark_update_seen").length, 0);
-  mine.advance(1);
-  assert.equal(sent(mine, "mark_update_seen").length, 1, "用户点齿轮打开、看满 1.5 秒：记下已看过");
+test("新版只在用户自己在工具栏里关掉设置页面（当时显示着新版）、或点了「前往下载」时才记成看过（深审 #1 及定向复核：粉笔页面开着设置页面多久都不算）", async () => {
+  const env = await bootSettings({ newer: "0.2.0" });
+  assert.match(env.settingsResult().textContent, /^发现新版 v0\.2\.0/);
+  env.advance(60000);
+  assert.equal(sent(env, "mark_update_seen").length, 0, "开着多久都不算（谁打开的都一样）");
+  env.settingsBack().click();
+  assert.equal(sent(env, "mark_update_seen").length, 1, "用户自己点箭头关掉：显示着新版，记下看过");
 
-  const remote = await closedThenOpen(false);
-  assert.match(remote.settingsResult().textContent, /^发现新版 v0\.2\.0/);
-  remote.advance(10000);
-  assert.equal(sent(remote, "mark_update_seen").length, 0, "粉笔页面打开的设置页面开多久都不算看过");
-  remote.settingsDownload().click();
-  await settle();
-  assert.equal(sent(remote, "mark_update_seen").length, 1, "点了「前往下载」才算");
+  const esc = await bootSettings({ newer: "0.2.0" });
+  press(esc, { code: "Escape", key: "Escape" });
+  assert.equal(sent(esc, "mark_update_seen").length, 1, "在工具栏里按 Esc 关掉也算");
 
-  const quick = await closedThenOpen(true);
-  quick.view.open = false;
-  await quick.refreshToolbar();
+  const remote = await bootSettings({ newer: "0.2.0" });
+  remote.view.open = false;
+  await remote.refreshToolbar();
   await settle();
-  quick.advance(5000);
-  assert.equal(sent(quick, "mark_update_seen").length, 0, "不到 1.5 秒就关了：不算看过，红点留着");
+  assert.equal(sent(remote, "mark_update_seen").length, 0, "Rust 那边关掉（粉笔页面经快捷键入口）不算");
+
+  const download = await bootSettings({ newer: "0.2.0" });
+  download.settingsDownload().click();
+  await settle();
+  assert.equal(sent(download, "mark_update_seen").length, 1, "点了「前往下载」算");
+
+  const none = await bootSettings({ newer: null });
+  none.settingsBack().click();
+  assert.equal(sent(none, "mark_update_seen").length, 0, "没有新版时关掉不发");
 
   // Rust 那边：开关设置页面不再记已读；记已读的命令只给本地工具栏
   const rust = readFileSync(path.join(REPO_ROOT, "src-tauri/src/toolbar.rs"), "utf8");

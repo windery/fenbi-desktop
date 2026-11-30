@@ -587,13 +587,16 @@
       pendingKeep = value;
       call("marks_summary", { retentionDays: days }).then(function (counts) {
         if (!current()) return;
+        /* 本机有存档就先确认，哪怕眼下一份都没过期：存档会随时间过期，下次启动按规则删（深审定向复核 #2）。
+         * 本机一份都没存时直接存。 */
+        var stored = (counts && counts[0]) || 0;
         var expiring = (counts && counts[2]) || 0;
-        if (!expiring) {
+        if (!stored) {
           pendingKeep = null;
           change("highlight", write);
           return;
         }
-        ask("highlight", "改成保存 " + days + " 天后，下次启动时会删除超过 " + days + " 天没改过的练习标记（现在有 " + expiring + " 份）", "确认", "fenbi-btn-danger", function () {
+        ask("highlight", "改成保存 " + days + " 天后，超过 " + days + " 天没改过的练习标记会在启动应用时删除（现在有 " + expiring + " 份已超过）", "确认", "fenbi-btn-danger", function () {
           if (!current()) return;
           pendingKeep = null;
           change("highlight", write);

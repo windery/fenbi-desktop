@@ -646,7 +646,7 @@ test("保存标记：不保存 = 只关 remember（天数不动）；改长、�
   assert.equal(longer.sent("marks_summary").length, 1, "改长不删东西，不用数");
 });
 
-test("保存标记改短：先数会过期几份；有就确认（默认焦点在「取消」），取消则下拉退回原值；0 份直接存", async () => {
+test("保存标记改短：先数；本机有存档就确认（哪怕眼下 0 份过期，默认焦点在「取消」），取消则下拉退回原值；本机没存档直接存", async () => {
   const asked = [];
   const env = await bootFeatures({
     summary: (args) => {
@@ -657,13 +657,22 @@ test("保存标记改短：先数会过期几份；有就确认（默认焦点�
   changeTo(env.keep, "30");
   await settle();
   assert.deepEqual(asked.at(-1), { retentionDays: 30 }, "按新天数数一次");
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 30], "没有会过期的：直接存");
+  assert.equal(env.saved.length, 0, "本机有存档：眼下 0 份过期也先确认（深审定向复核 #2）");
+  assert.equal(env.lastResult().textContent.replace("取消确认", ""), "改成保存 30 天后，超过 30 天没改过的练习标记会在启动应用时删除（现在有 0 份已超过）");
+  env.askConfirm().click();
+  await settle();
+  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 30]);
+
+  const empty = await bootFeatures({ summary: () => [0, 0, 0] });
+  changeTo(empty.keep, "7");
+  await settle();
+  assert.deepEqual([empty.saved.at(-1).highlight.remember, empty.saved.at(-1).highlight.retentionDays], [true, 7], "本机一份都没存：直接存");
 
   changeTo(env.keep, "7");
   await settle();
   assert.equal(env.saved.length, 1, "要删东西：先不存");
   assert.equal(env.keep.value, "7", "等确认时下拉停在新选的值上");
-  assert.equal(env.lastResult().textContent.replace("取消确认", ""), "改成保存 7 天后，下次启动时会删除超过 7 天没改过的练习标记（现在有 3 份）");
+  assert.equal(env.lastResult().textContent.replace("取消确认", ""), "改成保存 7 天后，超过 7 天没改过的练习标记会在启动应用时删除（现在有 3 份已超过）");
   assert.equal(env.document.activeElement, env.askCancel());
   assert.match(env.askConfirm().className, /fenbi-btn-danger/);
   env.askCancel().click();
@@ -694,7 +703,7 @@ test("保存标记：从不保存改回 N 天也会按 N 天清过期的，同�
   await settle();
   assert.deepEqual(env.sent("marks_summary").at(-1).args, { retentionDays: 90 });
   assert.deepEqual(env.saved, []);
-  assert.match(env.lastResult().textContent, /^改成保存 90 天后，下次启动时会删除超过 90 天没改过的练习标记（现在有 2 份）/);
+  assert.match(env.lastResult().textContent, /^改成保存 90 天后，超过 90 天没改过的练习标记会在启动应用时删除（现在有 2 份已超过）/);
 });
 
 /** marks_summary 带天数的那几次先不回：由测试按顺序交付；打开时的那次照常回。 */
@@ -733,7 +742,7 @@ test("审查 PR #22 #2：确认还开着时改选别的，旧确认收起、点�
   counts.held.shift().resolve([5, 40, 2]);
   await settle();
   const stale = env.askConfirm();
-  assert.match(env.lastResult().textContent, /^改成保存 30 天后，下次启动时会删除超过 30 天没改过的练习标记（现在有 2 份）/);
+  assert.match(env.lastResult().textContent, /^改成保存 30 天后，超过 30 天没改过的练习标记会在启动应用时删除（现在有 2 份已超过）/);
 
   changeTo(env.keep, "7");
   await settle();
@@ -744,7 +753,7 @@ test("审查 PR #22 #2：确认还开着时改选别的，旧确认收起、点�
   assert.deepEqual(env.saved, [], "旧确认的按钮即使还被点到也不保存");
   counts.held.shift().resolve([5, 40, 4]);
   await settle();
-  assert.match(env.lastResult().textContent, /^改成保存 7 天后，下次启动时会删除超过 7 天没改过的练习标记（现在有 4 份）/);
+  assert.match(env.lastResult().textContent, /^改成保存 7 天后，超过 7 天没改过的练习标记会在启动应用时删除（现在有 4 份已超过）/);
   env.askConfirm().click();
   await settle();
   assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[true, 7]]);
@@ -774,7 +783,7 @@ test("PR #22 第 2 轮 #2：确认改成 30 天、那笔还没存下又选 90 �
   assert.equal(env.saved.length, 1, "30 天那笔被拒：排在后面的也没有不经确认就发出");
   counts.held.shift().resolve([5, 40, 1]);
   await settle();
-  assert.match(env.lastResult().textContent, /^改成保存 90 天后，下次启动时会删除超过 90 天没改过的练习标记（现在有 1 份）/);
+  assert.match(env.lastResult().textContent, /^改成保存 90 天后，超过 90 天没改过的练习标记会在启动应用时删除（现在有 1 份已超过）/);
   env.askConfirm().click();
   await settle();
   assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 90], "确认后才存");
@@ -890,7 +899,7 @@ test("审查 PR #22 #4：宽度框输入 1500 还没提交时，无关回执（�
   await settle();
   env.width.value = "1500";
   env.width.dispatch("input");
-  counts.held.shift().resolve([5, 40, 0]); // 统计回来：零过期，直接存「保存标记」
+  counts.held.shift().resolve([0, 0, 0]); // 统计回来：本机没存标记，直接存「保存标记」
   await settle();
   assert.equal(env.saved.length, 1, "别组的保存照常");
   assert.equal(env.width.value, "1500", "正在输入的宽度不被回执刷回 1280");

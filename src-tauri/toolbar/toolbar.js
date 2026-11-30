@@ -209,13 +209,19 @@
     button.appendChild(dot);
   }
 
-  /* 这次设置页面是不是用户在工具栏这边打开的（齿轮、标题行箭头、工具栏获得焦点时按的快捷键）。
-   * 粉笔页面也能经快捷键入口开关设置页面（init.js → toggle_settings），那种打开不算用户看过新版（深审 #1）。 */
-  var openedHere = false;
+  /* 工具栏这边开关设置页面（齿轮、标题行箭头、Esc、工具栏获得焦点时按的快捷键）。这些都是用户在本地工具栏里
+   * 真的按的，粉笔页面造不出来：用户自己关掉设置页面时，「发现新版」那一行正显示着，就算看过了新版（深审 #1 及定向复核）。
+   * 粉笔页面经快捷键入口开关设置页面（init.js → toggle_settings）不算，开着多久都不算。 */
   function toggleSettings() {
     clearError();
-    openedHere = !settingsOpen;
+    if (settingsOpen && updateShown()) markSeen();
     call("toggle_settings").catch(report);
+  }
+
+  function markSeen() {
+    call("mark_update_seen").then(refresh, function (error) {
+      console.error("记下已看过的新版失败", error);
+    });
   }
 
   function addHintEvents(button, text) {
@@ -349,28 +355,10 @@
     error: "检查更新失败，请稍后再试",
   };
 
-  /* 「发现新版」那一行在设置页面上显示满这么久，才算用户看过了（红点消失、记进 seen-version）。
-   * 只算用户在工具栏这边打开的设置页面（openedHere）：粉笔页面也能用快捷键入口开关设置页面，
-   * 它打开、开着多久都不算（WP-96 深审 #1）。另外点「前往下载」直接算。 */
-  var SEEN_AFTER_MS = 1500;
-  var seenTimer = null;
-  function stopSeenTimer() {
-    if (seenTimer !== null) clearTimeout(seenTimer);
-    seenTimer = null;
-  }
-  function watchSeen(shown) {
-    if (!shown) {
-      stopSeenTimer();
-      return;
-    }
-    if (seenTimer !== null || !hasUpdate || !openedHere) return;
-    seenTimer = setTimeout(function () {
-      seenTimer = null;
-      if (!card) return;
-      call("mark_update_seen").then(refresh, function (error) {
-        console.error("记下已看过的新版失败", error);
-      });
-    }, SEEN_AFTER_MS);
+  /* 设置页面上「发现新版」那一行此刻显示着没有。 */
+  var shownKind = null;
+  function updateShown() {
+    return !!card && shownKind === "update";
   }
 
   function paintCard() {
@@ -387,7 +375,7 @@
     card.button.setAttribute("aria-disabled", checking ? "true" : "false");
 
     var kind = RESULTS[check] ? check : newerVersion && !checking ? "update" : null;
-    watchSeen(kind === "update");
+    shownKind = kind;
     card.slot.textContent = "";
     if (!kind) return;
     var row = card.slot.appendChild(el("div", "fenbi-card-row fenbi-result"));
@@ -401,9 +389,7 @@
       clearError();
       call("open_release_page").catch(report);
       /* 点了「前往下载」一定是用户自己看到了新版。 */
-      call("mark_update_seen").then(refresh, function (error) {
-        console.error("记下已看过的新版失败", error);
-      });
+      markSeen();
     });
   }
 
@@ -478,8 +464,6 @@
     if (wantSettings) host.setAttribute("data-fenbi-settings", "");
     else host.removeAttribute("data-fenbi-settings");
     if (settingsPage && !wantSettings) {
-      stopSeenTimer();
-      openedHere = false;
       if (features) features.detach();
       host.removeChild(settingsPage);
       settingsPage = null;
