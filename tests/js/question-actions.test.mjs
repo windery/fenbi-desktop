@@ -101,28 +101,21 @@ test("鼠标不在任何一道题上、这道题上没有那个按钮、鼠标�
   assert.deepEqual(env.calls.map(({ args }) => args.kind), Array(4).fill("hoverQuestion"));
 });
 
-test("E / D / N 在窗口外或留白处操作视口顶部可读的题；整道题还在屏外时保持安静", async () => {
+test("E / D / N 在窗口外或留白处只提示指向题目，即使有题目可见也不点控件", async () => {
   const env = await bootPage({ url: SOLUTION });
-  const qs = Array.from({ length: 3 }, () => question(env, { solution: "expanded", note: true }));
-  qs[0].ti.rect = { top: -200, bottom: 70 };
-  qs[1].ti.rect = { top: 50, bottom: 360 };
-  qs[2].ti.rect = { top: 380, bottom: 900 };
-  env.hover(100, 450, qs[2].text);
-  press(env, D);
+  const q = question(env, { solution: "expanded", note: true });
+  q.ti.rect = { top: 72, bottom: 400 };
+  env.hover(100, 200, q.text);
   env.leave();
-  press(env, D);
-  env.hover(8, 100, env.document.body);
-  press(env, N);
-  assert.equal(env.document.activeElement, qs[1].buttons.note);
-  env.focus(env.document.body);
-  press(env, E);
-  assert.equal(collapsed(qs[1].buttons.toggle), true);
-  assert.deepEqual(qs.map((q) => q.buttons.draft.clicks), [0, 1, 1]);
-  for (const rect of [{ top: 900, bottom: 1200 }, { top: -300, bottom: 60 }]) {
-    for (const q of qs) q.ti.rect = rect;
-    for (const key of [D, E, N]) assert.equal(press(env, key).defaultPrevented, false);
+  for (const position of ["窗口外", "留白处"]) {
+    if (position === "留白处") env.hover(8, 100, env.document.body);
+    for (const key of [E, D, N]) assert.equal(press(env, key).defaultPrevented, false, position);
   }
-  assert.deepEqual(env.calls, []);
+  assert.equal(q.buttons.toggle.clicks, 0);
+  assert.equal(q.buttons.draft.clicks, 0);
+  assert.equal(q.buttons.note.clicks, 0);
+  assert.equal(env.document.activeElement, env.document.body);
+  assert.deepEqual(env.calls.map(({ args }) => args.kind), Array(6).fill("hoverQuestion"));
 });
 
 test("打字时、焦点在站点弹层里、有弹层开着、输入法组字、按住自动重复、带修饰键：题目快捷键一律不触发", async () => {
@@ -281,6 +274,22 @@ test("滚轮、触摸、拖滚动条、翻页键或超时后，下一步按实�
     press(env, J);
     assert.deepEqual(steps, [1, 2, 1], interrupt);
   }
+});
+
+test("翻页键绑给展开解析：做题页没有解析按钮，交还页面后 J 从实际位置翻题", async () => {
+  const env = await bootPage({ settings: withShortcuts({}, { solution: "PageDown" }) });
+  const steps = [];
+  for (let i = 0; i < 4; i++) {
+    const q = question(env);
+    q.ti.rect = { top: 72 + i * 400, bottom: 472 + i * 400 };
+    q.ti.scrollIntoView = () => steps.push(i);
+    if (i === 0) env.hover(100, 150, q.text);
+  }
+  press(env, J);
+  press(env, J);
+  assert.equal(press(env, { code: "PageDown", key: "PageDown" }).defaultPrevented, false);
+  press(env, J);
+  assert.deepEqual(steps, [1, 2, 1]);
 });
 
 test("答题卡 A：点页面底部答题卡的标签（不用指着题）", async () => {

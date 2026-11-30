@@ -278,8 +278,10 @@ fn action_script(action: &str, target: &str) -> Result<String, String> {
         return !!field.querySelector("img,video,audio,hr");
       }
       if (action === "catalog" && location.href === target) return;
-      const field = document.activeElement;
-      if (hasDraft(field)) {
+      // 站点在编辑时才渲染保存栏，改过的笔记失焦后仍保留它。
+      const field = document.querySelector("app-solution-note .solution-note-editor-footer") ||
+        (hasDraft(document.activeElement) ? document.activeElement : null);
+      if (field) {
         const last = window.__fenbiPendingLeave;
         const now = performance.now();
         if (!last || last.action !== action || last.field !== field || now >= last.until) {
@@ -525,8 +527,9 @@ mod tests {
             .collect();
         // 执行真正交给 WebView 的脚本，观察导航次数、目标和提示。编辑器只暴露长度。
         let test = r#"
-          const assert = require('node:assert/strict');
-          const vm = require('node:vm');
+          import assert from 'node:assert/strict';
+          import vm from 'node:vm';
+          import { bootBlurredNote } from '../tests/support/boot.mjs';
           const [scripts, target] = JSON.parse(process.argv[1]);
           const events = [];
           let now = 0;
@@ -534,6 +537,7 @@ mod tests {
           const rich = { isContentEditable: true, lengths: [0, 5], querySelector: () => null };
           const document = {
             activeElement: field,
+            querySelector: () => null,
             createTreeWalker(el) {
               const nodes = el.lengths.map(length => ({ length }));
               return { nextNode() { return this.currentNode = nodes.shift(); } };
@@ -574,8 +578,20 @@ mod tests {
           page.location.href = target;
           vm.runInNewContext(scripts.catalog, page);
           assert.deepEqual(events, []);
+
+          const { env, save } = await bootBlurredNote();
+          assert.equal(env.document.activeElement, env.document.body);
+          env.evalScript(scripts.reload);
+          assert.equal(env.reloads.length, 0, 'Esc 失焦后的第一次刷新只提示');
+          assert.deepEqual(env.calls.at(-1), { command: 'page_hint', args: { kind: 'leaveConfirm', value: 0 } });
+          env.evalScript(scripts.reload);
+          assert.equal(env.reloads.length, 1, '再点同一按钮才离开');
+          save.click();
+          env.evalScript(scripts.reload);
+          assert.equal(env.reloads.length, 2, '站点保存后一次刷新即可离开');
         "#;
         let output = std::process::Command::new("node")
+            .arg("--input-type=module")
             .arg("-e")
             .arg(test)
             .arg(serde_json::json!([scripts, target]).to_string())

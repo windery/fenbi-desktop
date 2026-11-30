@@ -350,9 +350,9 @@ mac 和 Windows / Linux 的默认键位）。工具栏、划词、题目快捷�
 解析同一张表生成默认设置、校验存盘的键位。工具栏 WebView 启动时就读一次设置（`__fenbiFeatureStore`），每次存下后重画按钮提示；
 粉笔页面上 `init.js` 按 Rust 推来的设置匹配（`__fenbiSettings`）。用户把工具栏动作改成不带 ⌘ / Ctrl / Alt 的键时，焦点在输入框里不拦。
 粉笔页面上的工具栏快捷键还有三条护栏（WP-86）：只认 `isTrusted` 的按键（页面脚本造的事件不能借包装层刷新、跳走）；
-焦点在多行输入（`textarea`、可编辑区域，例如解析页的笔记框）里时，返回 / 前进 / 刷新 / 回题库这四个会离开文档的不拦不执行（没保存的笔记会丢），并经 `page_hint` 提示 `leaveBlocked`；
+焦点在多行输入（`textarea`、可编辑区域，例如解析页的笔记框）里时，返回 / 前进 / 刷新 / 回题库这四个会离开文档的不拦不执行（没保存的笔记会丢），并经 `page_hint` 提示 `leaveBlocked`。笔记失焦后站点仍显示保存栏时也提示，并拦下离开快捷键；
 Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）在收到这个文档的第一次推送（`ready()`）之前不响应，免得改键后整页重载时按旧键位刷新。
-点工具栏上这四个按钮时（`toolbar.rs` 的 `action_script`），粉笔页面的焦点停在**有内容**的多行输入里（只看文字节点长度和有没有图片等，不取内容）：第一次只提示 `leaveConfirm`、不离开，3 秒内再点同一个按钮才离开（WP-96）。
+点工具栏上这四个按钮时（`toolbar.rs` 的 `action_script`），粉笔页面的焦点停在**有内容**的多行输入里（只看文字节点长度和有没有图片等，不取内容），或站点的笔记保存栏还在时，第一次只提示 `leaveConfirm`、不离开，3 秒内再点同一个按钮才离开（WP-96）。
 键位是空串表示「未设置」：`hits()` 永远不中、不占键位，提示文字写「未设置」，工具栏按钮的提示只写名字。
 **不要再手写键位提示字符串**——曾经这里是两份实现，于是「收起 ⌃」写着一个根本没有绑定的键
 （`⌃` 在 mac 上是 Control，而什么都没绑），按下去毫无反应。
@@ -559,7 +559,6 @@ Rust 看不到页面结构，只校验记录是数字、容量不超；非选择
 | 打开 / 收起答题卡 `A` | 页面 | 底部 `app-answer-card .answer-card-tag` |
 | 关闭草稿、大图与弹窗 `Esc` | 页面 | 依次找看得见的放大图 `.image-preview-operations .close`、提问老师 `.close-button`、`app-modal-html` / `app-modal-member` 的 `.modal-close`、确认弹窗 `.btn-cancel`、草稿 `.tool-item.exit`，点第一个；焦点在笔记框里时让它失焦（站点的笔记框失焦时内容没改就退出编辑，改了就留着「保存 / 取消」，不丢字） |
 
-- **鼠标不在题目上**（窗口外、留白处）：`E` / `D` / `N` 回退作用于顶栏下第一道看得见的题；`S` / `M` 仍要鼠标指着题目（防误改收藏）。
 - **回应**（`page_hint`）：该指着题目的键没指着 → `hoverQuestion`；第一题按 `K` / 最后一题按 `J` → `firstQuestion` / `lastQuestion`；真点了收藏 / 标记按钮 → `collected` / `flagged`。题上没有那个按钮时保持安静。
 - **不触发的情况**：不是用户真的按的键（`isTrusted` 为 false，页面脚本造的事件）；设置里「题目快捷键」/「按键关闭草稿、大图与弹窗」关着；焦点在输入框、文本框、可编辑区域里（Esc 在笔记框里除外）；
   焦点在站点弹层里，或有弹层开着（Esc 除外，免得点到弹层背后那道题）；输入法组字中；按住不放的自动重复；修饰键不全等；
@@ -919,7 +918,7 @@ Windows / Linux 上的等价行为**未验证**。
 | 题号右边的工具 | `.title-right` 里依次是 `li.remove-wrong.tool`（移除错题）、`li.mark.tool`（标记，练习开了「标记」才有）、`li.draft.tool`（草稿）、`li.collect.tool`（收藏）、`li.ask-teacher.tool`（提问老师，解析页） | 都是只有图标的 `li`，悬停提示是站点的 `appTooltip` |
 | 草稿 | 点 `.draft` 打开题目上的 `app-draft`：`canvas#draft` 加一排「撤销 / 反撤 / 橡皮 / 清空 / 退出」（`.tool-item.exit`）；脚本里没有 Esc 处理 | 第二版站点事实里的「笔形按钮」就是它 |
 | 解析折叠 | `app-result-common > .result-common-container` 右上的 `.toggle-btn`，折叠时带 `toggle-btn-active`；折叠是 Angular 动画 `collapseMotion`（`height: 0; overflow: hidden`） | 答对的题默认折叠；试卷类解析点一道会连带改全部（`toggleAllQuestionCollapse`） |
-| 笔记 | 解析页每道题「笔记」一节的 `app-solution-note`：`.solution-note-container` 里一个 `textarea.solution-note-editor`（占位字「添加笔记」），点了进入编辑，下面出现「取消 / 保存」；失焦时内容没改就退出编辑 | 保存是站点自己调接口 |
+| 笔记 | 解析页每道题「笔记」一节的 `app-solution-note`：`.solution-note-container` 里一个 `textarea.solution-note-editor`（占位字「添加笔记」），点了进入编辑，编辑时才渲染 `.solution-note-editor-footer`（取消 / 保存）。失焦时内容没改就退出编辑，改过则保留保存栏，保存成功或取消后移除 | 保存是站点自己调接口 |
 | 放大图 | 点题目里的图片打开 `app-image-preview`（CDK 弹层），右上 `.image-preview-operations .close`；弹层自己处理 Esc（`keyCode 27` 时 `preventDefault` 并关闭） | |
 | 答题卡 | 页面底部固定的 `app-answer-card`，点 `.answer-card-tag` 展开 / 收起 | |
 | 弹窗 | `app-modal-ask-teacher`（`.close-button`）、`app-modal-html` / `app-modal-member`（`.modal-close`）、`app-modal-common`（确认框，`.btn-cancel`） | |

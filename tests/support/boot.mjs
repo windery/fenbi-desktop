@@ -109,3 +109,19 @@ export async function bootHighlight(overrides = {}) {
 }
 
 const PRACTICE_URL_FOR_HIGHLIGHT = "https://spa.fenbi.com/ti/exam/exercise/1_3e_2k95rs8?routecs=syzc";
+
+/** 粉笔只在笔记编辑中渲染保存栏。让真正的 Esc 处理器把焦点移出，保留该栏直至站点保存完成。 */
+export async function bootBlurredNote() {
+  const env = await boot({ url: "https://spa.fenbi.com/ti/exam/solution/123", html: "", platform: "MacIntel" });
+  env.evalScript(readFileSync(new URL("../../src-tauri/question-actions.js", import.meta.url), "utf8"));
+  env.applySettings(DEFAULT_SETTINGS);
+  const container = env.element("div", "solution-note-container", env.element("app-solution-note"));
+  const editor = env.element("textarea", "solution-note-editor", container);
+  editor.value = "已改过的笔记";
+  const footer = env.element("div", "solution-note-editor-footer", container);
+  const save = env.element("div", "save-button", footer);
+  save.onClick = () => env.remove(footer);
+  env.focus(editor);
+  press(env, { code: "Escape", key: "Escape", target: editor });
+  return { env, save };
+}

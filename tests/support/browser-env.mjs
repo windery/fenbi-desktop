@@ -1123,5 +1123,7 @@ export function createEnv(options = {}) {
     },
   };
 
+  // Rust 通过 WebView::eval 追加脚本，与初始化脚本共享同一页面和时钟。
+  env.evalScript = (script) => new Function(...names, script)(...Object.values(sandbox));
   return env;
 }
