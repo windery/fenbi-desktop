@@ -81,7 +81,7 @@ test("工具栏状态读取失败时提供可点击重试，成功后恢复操�
   } });
   const retry = env.document.querySelector(".fenbi-toolbar-retry");
   assert.ok(retry, "状态读取失败不能留下空白栏");
-  assert.match(retry.textContent, /重试工具栏/);
+  assert.equal(retry.textContent, "工具栏加载失败，点击重试");
   unavailable = false;
   retry.click();
   await env.tick();
@@ -120,7 +120,22 @@ test("工具栏按钮只发送指定动作给 Rust", async () => {
   assert.deepEqual(env.reloads, []);
 });
 
-test("展开时提示区和收起按钮之间有齿轮，悬停提示「设置」", async () => {
+test("启动时「正在读取工具栏」过 300ms 还没读到才出现，免得一闪", async () => {
+  const env = await bootToolbar({ invoke: (command) => command === "toolbar_state" ? new Promise(() => {}) : Promise.resolve(null) });
+  assert.equal(env.toolbarState(), "loading");
+  assert.equal(env.toolbarBar().textContent, "", "刚启动不写字");
+  env.advance(299);
+  assert.equal(env.toolbarBar().textContent, "");
+  env.advance(1);
+  assert.equal(env.toolbarBar().textContent, "正在读取工具栏");
+
+  const quick = await bootToolbar();
+  quick.advance(300);
+  assert.equal(quick.toolbarState(), "expanded", "读到了就不再画「正在读取」");
+  assert.equal(quick.document.querySelectorAll(".fenbi-toolbar-loading").length, 0);
+});
+
+test("展开时提示区和收起按钮之间有齿轮，悬停提示「设置」和它的键位", async () => {
   const env = await bootToolbar();
   const gear = env.toolbarSettings();
   assert.ok(gear, "展开时必须有齿轮");
@@ -129,9 +144,11 @@ test("展开时提示区和收起按钮之间有齿轮，悬停提示「设置�
   assert.deepEqual(children.slice(-3), [status, gear, env.toolbarToggle()]);
   assert.ok(gear.children.some((child) => child.tagName === "SVG"), "齿轮使用 SVG 图标");
   assert.equal(gear.textContent.trim(), "", "齿轮里不显示常驻文案");
-  assert.equal(gear.getAttribute("aria-label"), "设置");
+  assert.equal(gear.getAttribute("aria-label"), "设置 (⌘,)");
   gear.dispatch("mouseenter");
-  assert.equal(status.textContent, "设置");
+  assert.equal(status.textContent, "设置 (⌘,)");
+  const win = await bootToolbar({ platform: "Win32" });
+  assert.equal(win.toolbarSettings().getAttribute("title"), "设置 (Ctrl+,)");
 });
 
 test("收起时没有齿轮", async () => {
@@ -142,15 +159,18 @@ test("收起时没有齿轮", async () => {
 
 const hasDot = (element) => element.children.some((child) => child.className === "fenbi-toolbar-dot");
 
-test("有没看过的新版时齿轮带红点，收起时展开把手不带红点", async () => {
+test("有没看过的新版时：展开时齿轮带红点；收起时「展开」把手旁画同样的红点，提示附「（有新版）」", async () => {
   let snapshot = [0, false, true];
   const env = await bootToolbar({ invoke: () => Promise.resolve(snapshot) });
   assert.ok(hasDot(env.toolbarSettings()), "展开时红点在齿轮上");
   assert.ok(!hasDot(env.toolbarToggle()), "展开时收起按钮不带红点");
-  assert.equal(env.toolbarSettings().getAttribute("aria-label"), "设置", "红点不改提示文字");
+  assert.equal(env.toolbarSettings().getAttribute("aria-label"), "设置 (⌘,)", "齿轮的提示不变");
   snapshot = [1, true, true];
   await env.refreshToolbar();
-  assert.ok(!hasDot(env.toolbarToggle()), "收起时展开把手不带红点");
+  assert.ok(hasDot(env.toolbarToggle()), "收起时看得见有新版");
+  assert.equal(env.toolbarToggle().getAttribute("aria-label"), "展开工具栏（有新版） (⌘⇧B)");
+  assert.equal(env.toolbarToggle().getAttribute("title"), "展开工具栏（有新版） (⌘⇧B)");
+  assert.equal(env.hintText(env.toolbarToggle()), "⌘⇧B", "键位照旧在最后");
 });
 
 test("没有新版时齿轮和展开把手都不带红点", async () => {
@@ -205,30 +225,46 @@ test("设置页面关着时没有设置页面的内容，齿轮不是按下状�
   assert.equal(env.calls.length, before);
 });
 
-test("设置页面开着时有返回箭头和「设置」标题，齿轮是按下状态", async () => {
+test("设置页面开着时有关闭箭头和「设置」标题，齿轮是按下状态", async () => {
   const env = await bootToolbar({ invoke: () => Promise.resolve(SETTINGS_OPEN) });
   assert.ok(env.settingsPage(), "工具栏下面画出设置页面");
   const back = env.settingsBack();
-  assert.ok(back.children.some((child) => child.tagName === "SVG"), "返回只用箭头");
+  assert.ok(back.children.some((child) => child.tagName === "SVG"), "只用箭头");
   assert.equal(back.textContent.trim(), "");
-  assert.equal(back.getAttribute("title"), "返回");
-  assert.equal(back.getAttribute("aria-label"), "返回");
+  assert.equal(back.getAttribute("title"), "关闭设置 (Esc)");
+  assert.equal(back.getAttribute("aria-label"), "关闭设置 (Esc)");
   const title = env.document.querySelector(".fenbi-settings-title");
   assert.equal(title.tagName, "H1");
   assert.equal(title.textContent, "设置");
   assert.equal(env.toolbarSettings().getAttribute("aria-pressed"), "true");
 });
 
-test("设置页面开着时，返回、前进、刷新、回题库、收起都禁用，点了不发任何命令", async () => {
-  const env = await bootToolbar({ invoke: () => Promise.resolve(SETTINGS_OPEN) });
-  const buttons = [...NAV_ACTIONS.map((action) => env.toolbarButton(action)), env.toolbarToggle()];
-  const before = env.calls.length;
-  for (const button of buttons) {
-    assert.notEqual(button.getAttribute("disabled"), null, button.getAttribute("aria-label"));
-    button.click();
+test("设置页面开着时顶栏只留齿轮：不画返回、前进、刷新、回题库和收起按钮（展开、收起时都一样）", async () => {
+  for (const collapsed of [false, true]) {
+    const env = await bootToolbar({ invoke: () => Promise.resolve([1, collapsed, false, true]) });
+    assert.ok(env.settingsPage(), "设置页面画出来");
+    for (const action of NAV_ACTIONS) assert.equal(env.toolbarButton(action), null, action);
+    assert.equal(env.toolbarToggle(), null, "没有收起 / 展开按钮");
+    const status = env.document.querySelector(".fenbi-toolbar-status");
+    assert.deepEqual(env.toolbarBar().children, [status, env.toolbarSettings()]);
+    assert.equal(env.toolbarSettings().getAttribute("disabled"), null, "齿轮能点");
+    assert.equal(env.toolbar().getAttribute("data-fenbi-settings"), "", "顶栏按展开的高度画（CSS 看这个属性）");
   }
-  assert.equal(env.calls.length, before);
-  assert.equal(env.toolbarSettings().getAttribute("disabled"), null, "齿轮还能点");
+});
+
+test("收起时也能开设置：设置页面照样画出来，关掉后回到收起的细条", async () => {
+  let snapshot = [1, true, false, false];
+  const env = await bootToolbar({ invoke: () => Promise.resolve(snapshot) });
+  assert.equal(env.settingsPage(), null);
+  snapshot = [2, true, false, true]; // 粉笔页面里按了 ⌘,
+  await env.refreshToolbar();
+  assert.ok(env.settingsPage());
+  assert.equal(env.toolbarState(), "collapsed");
+  snapshot = [3, true, false, false];
+  await env.refreshToolbar();
+  assert.equal(env.settingsPage(), null);
+  assert.equal(env.toolbar().getAttribute("data-fenbi-settings"), null);
+  assert.deepEqual(env.toolbarBar().children, [env.toolbarToggle()], "回到收起的细条");
 });
 
 test("设置页面开着时，五个快捷键被吞掉、不发任何命令", async () => {
@@ -256,13 +292,13 @@ test("设置页面开着时，按 Esc、点返回箭头、再点齿轮，各发�
   assert.deepEqual(env.calls.slice(before), Array(3).fill({ command: "toggle_settings", args: undefined }));
 });
 
-test("设置页面关掉后，设置页面的内容消失，按钮恢复可用", async () => {
+test("设置页面关掉后，设置页面的内容消失，按钮回来", async () => {
   let snapshot = SETTINGS_OPEN;
   const env = await bootToolbar({ invoke: () => Promise.resolve(snapshot) });
   snapshot = [2, false, false, false];
   await env.refreshToolbar();
   assert.equal(env.settingsPage(), null);
-  assert.equal(env.toolbarButton("back").getAttribute("disabled"), null);
+  assert.ok(env.toolbarButton("back"));
   env.toolbarButton("back").click();
   assert.deepEqual(env.calls.at(-1), { command: "toolbar_action", args: { action: "back" } });
 });
@@ -298,11 +334,11 @@ test("设置页面有「版本与更新」一组：应用名、当前版本号�
   assert.deepEqual(sent(env, "check_update"), [], "打开设置页面不自己联网");
 });
 
-test("启动时已经查到新版：打开设置页面就有「发现新版本」和「下载新版」", async () => {
+test("启动时已经查到新版：打开设置页面就有「发现新版」和「前往下载」", async () => {
   const env = await bootSettings({ newer: "0.1.4" });
   assert.equal(env.settingsResult().getAttribute("data-kind"), "update");
-  assert.match(env.settingsResult().textContent, /发现新版本 v0\.1\.4/);
-  assert.equal(env.settingsDownload().textContent, "下载新版 v0.1.4");
+  assert.match(env.settingsResult().textContent, /发现新版 v0\.1\.4/);
+  assert.equal(env.settingsDownload().textContent, "前往下载 v0.1.4");
   assert.deepEqual(sent(env, "check_update"), []);
 });
 
@@ -321,10 +357,10 @@ test("点「检查更新」只发一次检查命令；等待中按钮禁用、�
   assert.equal(env.settingsCheck().textContent, "检查更新");
 });
 
-test("检查更新的三种结果各有一行；只有发现新版本带下载按钮", async () => {
+test("检查更新的三种结果各有一行；只有发现新版带下载按钮", async () => {
   for (const [check, kind, text, download] of [
     [() => Promise.resolve(null), "ok", "已是最新版本", null],
-    [() => Promise.resolve("0.2.0"), "update", "发现新版本 v0.2.0", "下载新版 v0.2.0"],
+    [() => Promise.resolve("0.2.0"), "update", "发现新版 v0.2.0", "前往下载 v0.2.0"],
     [() => Promise.reject(new Error("超时")), "error", "检查更新失败，请稍后再试", null],
   ]) {
     const env = await bootSettings({ check });
@@ -337,7 +373,7 @@ test("检查更新的三种结果各有一行；只有发现新版本带下载�
   }
 });
 
-test("点「下载新版」只发一次打开发布页的命令，不带任何网址", async () => {
+test("点「前往下载」只发一次打开发布页的命令，不带任何网址", async () => {
   const env = await bootSettings({ newer: "0.1.4" });
   const before = env.calls.length;
   env.settingsDownload().click();
@@ -359,6 +395,35 @@ test("关掉设置页面再打开，「已是最新版本」和「检查更新�
     assert.ok(env.settingsCard());
     assert.equal(env.settingsResult(), null);
   }
+});
+
+test("设置页面开着时启动检查才查到新版（Rust 灭了红点、叫工具栏重读）：版本卡片跟着刷新，不冲掉手动检查的结果", async () => {
+  let newer = null;
+  const env = await bootToolbar({
+    invoke(command) {
+      if (command === "toolbar_state") return Promise.resolve([1, false, false, true]);
+      if (command === "settings_info") return Promise.resolve(["0.1.3", newer]);
+      if (command === "check_update") return Promise.resolve(null);
+      return Promise.resolve(null);
+    },
+  });
+  await settle();
+  assert.equal(env.settingsResult(), null, "前提：打开时还没有新版");
+  newer = "0.2.0";
+  await env.refreshToolbar();
+  await settle();
+  assert.match(env.settingsResult().textContent, /^发现新版 v0\.2\.0/);
+  assert.equal(env.settingsDownload().textContent, "前往下载 v0.2.0");
+
+  // 手动查出「已是最新」后又被叫重读：结果照旧
+  const manual = await bootSettings({ check: () => Promise.resolve(null) });
+  manual.settingsCheck().click();
+  await settle();
+  assert.equal(manual.settingsResult().textContent, "已是最新版本");
+  await manual.refreshToolbar();
+  await settle();
+  assert.equal(manual.settingsResult().textContent, "已是最新版本");
+  assert.equal(sent(manual, "settings_info").length, 2, "重读时顺带重读了版本");
 });
 
 /* 把按钮上显示出来的键位文字，按"用户读标签、照着自己按"的方式翻成事件。
@@ -421,6 +486,11 @@ test("Rust 让工具栏提示一句（标记没保存上）：展开时在状态
   const collapsed = await bootToolbar({ invoke: () => Promise.resolve([1, true]) });
   collapsed.window.__fenbiShowError(text);
   assert.match(collapsed.toolbarToggle().textContent, /标记没保存上/);
+  const label = collapsed.document.querySelector(".fenbi-toolbar-toggle-label");
+  assert.equal(label.getAttribute("data-kind"), "error", "收起时报错的把手文字是红的");
+  collapsed.advance(8000);
+  assert.equal(label.textContent, "展开");
+  assert.equal(label.getAttribute("data-kind"), "hint");
 
   // Rust 那边写盘失败时就是调这个入口（marks.rs 的 notify_toolbar）
   const rust = readFileSync(path.join(REPO_ROOT, "src-tauri/src/marks.rs"), "utf8");
@@ -443,6 +513,32 @@ test("粉笔页面操作的回应（page_hint）：只认 HINTS 里的几种，�
   const win = await bootToolbar({ platform: "Win32" });
   win.window.__fenbiShowHint("marksHidden", 0);
   assert.equal(win.document.querySelector(".fenbi-toolbar-status").textContent, "划词标记已隐藏，按 V 显示");
+
+  const collapsed = await bootToolbar({ invoke: () => Promise.resolve([1, true]) });
+  collapsed.window.__fenbiShowHint("marksShown", 0);
+  assert.equal(collapsed.document.querySelector(".fenbi-toolbar-toggle-label").textContent, "划词标记已显示", "收起时回应写在把手上");
+});
+
+test("换笔颜色的回应前面画一个那种颜色的小圆点（颜色按用户设置）", async () => {
+  const custom = structuredClone(DEFAULT_SETTINGS);
+  custom.highlight.colors = ["#111111", "#ab12cd", "#333333"];
+  const env = await bootToolbar({
+    invoke(command) {
+      if (command === "toolbar_state") return Promise.resolve([1, false, false, false]);
+      if (command === "feature_settings") return Promise.resolve([structuredClone(custom), structuredClone(DEFAULT_SETTINGS)]);
+      return Promise.resolve(null);
+    },
+  });
+  await settle();
+  env.window.__fenbiShowHint("penColor", 1);
+  const status = env.document.querySelector(".fenbi-toolbar-status");
+  const swatch = status.children.find((child) => child.className === "fenbi-toolbar-swatch");
+  assert.ok(swatch, "有色点");
+  assert.equal(swatch.style.background, "#ab12cd");
+  assert.equal(swatch.getAttribute("aria-hidden"), "true");
+  assert.equal(status.textContent, "之后标记用第 2 种颜色");
+  env.window.__fenbiShowHint("marksShown", 0);
+  assert.ok(!status.children.some((child) => child.className === "fenbi-toolbar-swatch"), "别的回应没有色点");
 });
 
 test("设置里改了工具栏快捷键：按钮上的提示和工具栏里按键都按新键位；存下新设置后提示立即跟着变", async () => {

@@ -28,6 +28,10 @@
   var check = "idle";
   var checkRun = 0;
   var card = null;
+  /* 设置页面那一列和其中「版本与更新」一组：平时放最底下，有新版时挪到最上面。 */
+  var column = null;
+  var updateGroup = null;
+  var updateOnTop = false;
   var status = null;
   var toggleLabel = null;
   var hintText = "";
@@ -81,13 +85,30 @@
     }
   }
 
-  function paintStatus() {
-    if (status) {
-      status.textContent = errorText || noticeText || hintText;
-      status.setAttribute("data-kind", errorText ? "error" : noticeText ? "notice" : "hint");
+  /* 往状态位（或收起时的把手文字）里写一句；换笔颜色的回应前面画一个那种颜色的小圆点。 */
+  function fill(node, text, color) {
+    node.textContent = "";
+    if (!color) {
+      node.textContent = text;
+      return;
     }
+    var swatch = node.appendChild(el("span", "fenbi-toolbar-swatch"));
+    swatch.setAttribute("aria-hidden", "true");
+    swatch.style.background = color;
+    node.appendChild(el("span", "", text));
+  }
+
+  function paintStatus() {
+    var kind = errorText ? "error" : noticeText ? "notice" : "hint";
+    var color = kind === "notice" ? noticeColor : null;
+    if (status) {
+      fill(status, errorText || noticeText || hintText, color);
+      status.setAttribute("data-kind", kind);
+    }
+    /* 收起时没有状态位：报错和页面操作的回应写在「展开」把手上，报错是红字。 */
     if (currentState === "collapsed" && toggleLabel) {
-      toggleLabel.textContent = errorText || "展开";
+      fill(toggleLabel, errorText || noticeText || "展开", color);
+      toggleLabel.setAttribute("data-kind", kind);
     }
   }
 
@@ -130,14 +151,17 @@
     leaveConfirm: function () { return "笔记还没保存，再点一次就离开本页"; },
   };
   var noticeText = "";
+  var noticeColor = null;
   var noticeTimer = null;
-  function showNotice(text, ms) {
+  function showNotice(text, ms, color) {
     noticeText = text;
+    noticeColor = color || null;
     paintStatus();
     if (noticeTimer !== null) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(function () {
       noticeTimer = null;
       noticeText = "";
+      noticeColor = null;
       paintStatus();
     }, ms);
   }
@@ -154,7 +178,10 @@
       revision = snapshot[0];
       hasUpdate = snapshot[2] === true;
       settingsOpen = snapshot[3] === true;
+      /* 设置页面本来就开着时，Rust 叫重读多半是版本有了变化（启动时的检查这会儿才查到新版）：版本卡片跟着重读。 */
+      var wasOpen = !!settingsPage;
       render(snapshot[1] ? "collapsed" : "expanded");
+      if (wasOpen && settingsPage) readVersion();
     }).catch(function (error) {
       console.error("工具栏状态读取失败", error);
       if (thisRequest === requestId) render("error");
@@ -173,7 +200,7 @@
     call(command, { action: action }).catch(report);
   }
 
-  /* 有没看过的新版时的唯一提示：齿轮上的红点。 */
+  /* 有没看过的新版时的提示：展开时在齿轮上、收起时在「展开」把手旁的红点。 */
   function addUpdateDot(button) {
     if (!hasUpdate) return;
     var dot = document.createElement("span");
@@ -185,10 +212,6 @@
   function toggleSettings() {
     clearError();
     call("toggle_settings").catch(report);
-  }
-
-  function disableWhileSettingsOpen(button) {
-    if (settingsOpen) button.setAttribute("disabled", "");
   }
 
   function addHintEvents(button, text) {
@@ -217,40 +240,40 @@
     button.setAttribute("title", label);
     button.setAttribute("aria-label", label);
     button.appendChild(icon(item.action));
-    disableWhileSettingsOpen(button);
     addHintEvents(button, label);
     button.addEventListener("click", function () { runShortcut(item.action); });
     return button;
   }
 
   /* 齿轮开关设置页面：Rust 把这个 WebView 撑满窗口，设置页面画在工具栏下面。 */
-  function settingsButton() {
+  function settingsButton(mac) {
+    var label = withKey("设置", bound(mac).settings, mac);
     var button = document.createElement("button");
     button.className = "fenbi-toolbar-btn fenbi-toolbar-settings";
     button.setAttribute("type", "button");
-    button.setAttribute("title", "设置");
-    button.setAttribute("aria-label", "设置");
+    button.setAttribute("title", label);
+    button.setAttribute("aria-label", label);
     button.setAttribute("aria-pressed", settingsOpen ? "true" : "false");
     button.appendChild(icon("settings"));
     addUpdateDot(button);
-    addHintEvents(button, "设置");
+    addHintEvents(button, label);
     button.addEventListener("click", toggleSettings);
     return button;
   }
 
-  /* 设置页面的骨架照 DESIGN.md：标题行是返回箭头紧挨「设置」。 */
+  /* 设置页面的骨架照 DESIGN.md：标题行是关闭箭头紧挨「设置」；「版本与更新」平时在最底下（paintCard 按有没有新版摆）。 */
   function buildSettingsPage() {
     var page = document.createElement("main");
     page.className = "fenbi-settings";
-    var column = document.createElement("div");
+    column = document.createElement("div");
     column.className = "fenbi-settings-col";
     var head = document.createElement("div");
     head.className = "fenbi-settings-head";
     var back = document.createElement("button");
     back.className = "fenbi-settings-back";
     back.setAttribute("type", "button");
-    back.setAttribute("title", "返回");
-    back.setAttribute("aria-label", "返回");
+    back.setAttribute("title", "关闭设置 (Esc)");
+    back.setAttribute("aria-label", "关闭设置 (Esc)");
     back.appendChild(icon("chevron"));
     back.addEventListener("click", toggleSettings);
     var title = document.createElement("h1");
@@ -259,12 +282,24 @@
     head.appendChild(back);
     head.appendChild(title);
     column.appendChild(head);
-    column.appendChild(buildUpdateGroup());
     features = window.__fenbiFeatureSettings({ store: featureStore, call: call, keys: keys });
     column.appendChild(features.element);
+    updateOnTop = false;
+    column.appendChild(buildUpdateGroup());
     features.load();
     page.appendChild(column);
     return page;
+  }
+
+  /* 有新版时「版本与更新」置顶，没有时放最底下。 */
+  function placeUpdateGroup() {
+    if (!column || !updateGroup || !features) return;
+    var top = !!newerVersion;
+    if (top === updateOnTop) return;
+    column.removeChild(updateGroup);
+    if (top) column.insertBefore(updateGroup, features.element);
+    else column.appendChild(updateGroup);
+    updateOnTop = top;
   }
 
   function el(tag, className, text) {
@@ -299,6 +334,7 @@
     var slot = box.appendChild(el("div", "fenbi-result-slot"));
     slot.setAttribute("role", "status");
     group.appendChild(box);
+    updateGroup = group;
     card = { version: version, button: button, slot: slot };
     paintCard();
     return group;
@@ -311,6 +347,7 @@
 
   function paintCard() {
     if (!card) return;
+    placeUpdateGroup();
     card.version.textContent = currentVersion ? "当前版本 v" + currentVersion : "";
     var checking = check === "checking";
     card.button.textContent = "";
@@ -327,9 +364,9 @@
     var row = card.slot.appendChild(el("div", "fenbi-card-row fenbi-result"));
     row.setAttribute("data-kind", kind);
     row.appendChild(el("span", "fenbi-result-dot")).setAttribute("aria-hidden", "true");
-    row.appendChild(el("span", "fenbi-result-text", RESULTS[kind] || "发现新版本 v" + newerVersion));
+    row.appendChild(el("span", "fenbi-result-text", RESULTS[kind] || "发现新版 v" + newerVersion));
     if (kind !== "update") return;
-    var download = row.appendChild(el("button", "fenbi-btn fenbi-btn-primary fenbi-download", "下载新版 v" + newerVersion));
+    var download = row.appendChild(el("button", "fenbi-btn fenbi-btn-primary fenbi-download", "前往下载 v" + newerVersion));
     download.setAttribute("type", "button");
     download.addEventListener("click", function () {
       clearError();
@@ -341,6 +378,11 @@
   function loadSettingsInfo() {
     check = "idle";
     checkRun++;
+    readVersion();
+  }
+
+  /* 读当前版本和已知的新版；不碰手动检查的结果（「已是最新」「失败」照样留着）。 */
+  function readVersion() {
     call("settings_info").then(function (info) {
       currentVersion = info[0];
       newerVersion = info[1] || null;
@@ -367,8 +409,8 @@
 
   function toggleButton(state, mac) {
     var expanded = state === "expanded";
-    var text = expanded ? "收起" : "展开";
-    var label = withKey(text + "工具栏", bound(mac).toggle, mac);
+    var text = (expanded ? "收起" : "展开") + "工具栏" + (!expanded && hasUpdate ? "（有新版）" : "");
+    var label = withKey(text, bound(mac).toggle, mac);
     var button = document.createElement("button");
     button.className = "fenbi-toolbar-toggle";
     button.setAttribute("type", "button");
@@ -380,8 +422,8 @@
       toggleLabel = document.createElement("span");
       toggleLabel.className = "fenbi-toolbar-toggle-label";
       button.appendChild(toggleLabel);
+      addUpdateDot(button);
     }
-    disableWhileSettingsOpen(button);
     addHintEvents(button, label);
     button.addEventListener("click", function (event) {
       if (event.stopPropagation) event.stopPropagation();
@@ -397,19 +439,26 @@
     toggleLabel = null;
     host.setAttribute("data-fenbi-toolbar", state);
     bar.textContent = "";
-    /* 设置页面开着时不重画它：重画会丢掉键盘焦点和正在显示的检查结果。 */
-    var wantSettings = state === "expanded" && settingsOpen;
+    /* 设置页面开着就画（工具栏收没收起都一样，收起时用快捷键也能打开），关掉后回到原来的收起 / 展开。
+     * 开着时不重画它：重画会丢掉键盘焦点和正在显示的检查结果。 */
+    var wantSettings = settingsOpen && (state === "expanded" || state === "collapsed");
+    if (wantSettings) host.setAttribute("data-fenbi-settings", "");
+    else host.removeAttribute("data-fenbi-settings");
     if (settingsPage && !wantSettings) {
+      if (features) features.detach();
       host.removeChild(settingsPage);
       settingsPage = null;
-      if (features) features.detach();
       features = null;
       card = null;
+      column = null;
+      updateGroup = null;
     } else if (wantSettings && !settingsPage) {
       settingsPage = host.appendChild(buildSettingsPage());
       loadSettingsInfo();
     }
     if (state === "loading") {
+      /* 一般几毫秒就读到了；过 300ms 还没读到才写字，免得一闪。 */
+      if (!slowLoading) return;
       var loading = document.createElement("span");
       loading.className = "fenbi-toolbar-loading";
       loading.textContent = "正在读取工具栏";
@@ -420,13 +469,23 @@
       var retry = document.createElement("button");
       retry.className = "fenbi-toolbar-retry";
       retry.setAttribute("type", "button");
-      retry.textContent = "工具栏暂不可用 · 重试工具栏";
+      retry.textContent = "工具栏加载失败，点击重试";
       retry.addEventListener("click", refresh);
       bar.appendChild(retry);
       return;
     }
 
     var mac = keys.isMac();
+    /* 设置页面开着时顶栏只留齿轮：返回、刷新这些此刻点不了，画出来只是一排死按钮。 */
+    if (wantSettings) {
+      status = document.createElement("span");
+      status.className = "fenbi-toolbar-status";
+      status.setAttribute("role", "status");
+      bar.appendChild(status);
+      bar.appendChild(settingsButton(mac));
+      paintStatus();
+      return;
+    }
     if (state === "expanded") {
       var actions = document.createElement("div");
       actions.className = "fenbi-toolbar-actions";
@@ -444,7 +503,7 @@
       status.className = "fenbi-toolbar-status";
       status.setAttribute("role", "status");
       bar.appendChild(status);
-      bar.appendChild(settingsButton());
+      bar.appendChild(settingsButton(mac));
     }
     bar.appendChild(toggleButton(state, mac));
     paintStatus();
@@ -455,7 +514,7 @@
   });
   window.__fenbiRefreshToolbar = refresh;
   /* Rust 让工具栏提示一句（目前只有划词标记没存上，marks.rs 的 notify_toolbar）。
-   * 提示画在横栏的状态位上，粉笔页面里不加任何东西；比按钮报错多停一会儿。 */
+   * 提示画在工具栏的状态位上，粉笔页面里不加任何东西；比按钮报错多停一会儿。 */
   window.__fenbiShowError = function (text) {
     showError(String(text), 8000);
   };
@@ -464,7 +523,13 @@
     if (!make) return;
     var mac = keys.isMac();
     var mine = bound(mac);
-    showNotice(make(Number(n) || 0, function (id) { return keys.label(mine[id], mac); }), 3000);
+    var value = Number(n) || 0;
+    var color = null;
+    if (kind === "penColor") {
+      var saved = featureStore.confirmed();
+      color = (saved && saved.highlight && saved.highlight.colors[value]) || null;
+    }
+    showNotice(make(value, function (id) { return keys.label(mine[id], mac); }), 3000, color);
   };
   function isPlainEscape(event) {
     return event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
@@ -483,11 +548,16 @@
     else runShortcut(action);
   }, true);
 
-  /* 设置读到、每次存下之后：横栏按钮上的快捷键提示按新键位重画（设置页面开着时不重建它，见 render）。 */
+  /* 设置读到、每次存下之后：工具栏按钮上的快捷键提示按新键位重画（设置页面开着时不重建它，见 render）。 */
   featureStore.listen(function () {
     if (currentState === "expanded" || currentState === "collapsed") render(currentState);
   });
 
+  var slowLoading = false;
+  setTimeout(function () {
+    slowLoading = true;
+    if (currentState === "loading") render("loading");
+  }, 300);
   render("loading");
   refresh();
   featureStore.load(function () {});
