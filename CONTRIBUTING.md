@@ -2,6 +2,13 @@
 
 面向要改这个项目的人。**使用说明见 [README.md](README.md)**。
 
+## 动手前
+
+- 不让客户端判断或驱动站点业务，见下文「设计原则：只做展示层」
+- 改登录时序、路由判断或凭证读取：先写能复现问题的测试，再改实现
+- commit 前 `pnpm check` 必须通过
+- 改 UI 裁剪的选择器，要对照真实页面核对；CSS 测试只检查注入的规则文本
+
 ---
 
 ## 平台支持
@@ -121,6 +128,7 @@ wrapper **只负责**：
 2. 裁剪与刷题无关的页面元素（只注入 CSS）
 3. 在用户即将需要时**点击站点自己的登录入口按钮**，把站点的登录框带出来
 4. 在做题页提供划词标记：只叠底色，不改站点结构、不读题目数据；按练习落盘只存题号、文字偏移和颜色（见下文「做题页的划词标记」与 `docs/adr/0004`）
+5. 题目快捷键：用户真的按了键时，替用户点粉笔页面上**已有**的按钮（收藏、草稿、关闭弹窗等），以及按设置「解析」一项选的全部展开 / 全部折叠点一次解析的折叠箭头；不往页面加按钮、不读题目数据、不调站点接口（见 `docs/adr/0005`）
 
 wrapper **不碰站点的业务逻辑**：
 
@@ -225,6 +233,22 @@ wrapper **不碰站点的业务逻辑**：
 ---
 
 ## 实现说明
+
+整体结构：
+
+```mermaid
+flowchart TB
+    subgraph win["原生窗口"]
+        direction TB
+        toolbar["toolbar WebView<br/>本地 HTML 工具栏"]
+        main["main WebView<br/>www.fenbi.com + 注入的 init.js"]
+    end
+    rust["Rust 核心（Tauri 2）<br/>布局 · 新窗口策略 · 登录观察 · 权限"]
+    toolbar -- "导航 / 收起命令" --> rust
+    rust -- "布局、导航" --> main
+    rust -- "页面加载后读取 cookie 名" --> main
+    main -- "查询登录判定" --> rust
+```
 
 ### 一个窗口、两个 WebView
 
@@ -982,6 +1006,26 @@ issue 跟踪器的操作约定见 `docs/agents/issue-tracker.md`。
 ---
 
 ## 开发环境
+
+### 环境要求
+
+- Node.js ≥ 22.13，pnpm 11（版本见 `package.json` 的 `packageManager` 字段）
+- Rust stable ≥ 1.88（项目使用 2024 edition）
+- Tauri 的平台依赖，见 [Tauri 前置条件](https://v2.tauri.app/start/prerequisites/)：
+  - macOS：Xcode Command Line Tools
+  - Linux：`libwebkit2gtk-4.1-dev` 等，完整列表见 [`check.yml`](.github/workflows/check.yml)
+  - Windows：MSVC 生成工具与 WebView2
+
+### 克隆与启动
+
+```bash
+git clone https://github.com/windery/fenbi-desktop.git
+cd fenbi-desktop
+pnpm install
+pnpm dev
+```
+
+### 日常命令
 
 ```bash
 pnpm dev      # 增量编译 + 启动，约 2-3 秒
