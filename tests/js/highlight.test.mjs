@@ -2337,3 +2337,107 @@ test("WP-96 标记底色深就用白字、浅就用深字（亮度 0.299r + 0.58
   env.applySettings(withHighlight({ colors: ["#909090", "#919191", "#3355aa"] }));
   assert.deepEqual(MARKS.map(colorOf), ["#ffffff", "#1f2328", "#ffffff"]);
 });
+
+/* ── PR #22 第 1 轮审查：撤销只逆转这一步自己的改动；复制兜底只收自己放回的选区 ── */
+
+test("PR #22 #1 读档回执晚于标记：撤销只撤这一步，读回来的旧标记界面和存档都留着，重新打开也还在", async () => {
+  let release;
+  const store = new Map([[PRACTICE, [[1, 0, 5, 2]]]]);
+  const backend = marksBackend(store);
+  const env = await bootHighlight({
+    store,
+    invoke(command, args, context) {
+      if (command === "read_practice_marks") return new Promise((resolve) => (release = () => resolve(backend(command, args, context))));
+      return backend(command, args, context);
+    },
+  });
+  const q1 = env.element("app-ti");
+  const q2 = env.element("app-ti");
+  const t1 = env.textNode(env.element("p", "", q1));
+  env.textNode(env.element("p", "", q2));
+  env.drag(t1, 0, 3, at(10, 10)); // 读档回来之前先标第 1 题
+  env.contextMenu(20, 15, { target: t1.parentNode, shiftKey: true }); // 再换一次色，也是读档之前的一步
+
+  release();
+  await flushWrites(env);
+  assert.deepEqual(store.get(PRACTICE), [[0, 0, 3, 1], [1, 0, 5, 2]], "读回第 2 题的旧标记，合并写入");
+  assert.deepEqual(counts(env), [0, 1, 1]);
+
+  assert.equal(press(env, UNDO).defaultPrevented, true);
+  await flushWrites(env);
+  assert.deepEqual([...store.get(PRACTICE)].sort(), [[0, 0, 3, 0], [1, 0, 5, 2]], "撤销换色：只把第 1 题那处的颜色换回去");
+  assert.equal(press(env, UNDO).defaultPrevented, true);
+  await flushWrites(env);
+  assert.deepEqual(store.get(PRACTICE), [[1, 0, 5, 2]], "撤销标记：只拿掉第 1 题新标的，第 2 题旧标记还在（不写空、不删存档）");
+  assert.deepEqual(counts(env), [0, 0, 1]);
+  assert.ok(!writes(env).some((c) => c.args.marks.length === 0), "一次空列表都没写过");
+  assert.equal(press(env, UNDO).defaultPrevented, false, "读回来的旧标记不算这次的步，撤不掉");
+
+  // 重新打开这份练习：第 2 题的旧标记原色原位
+  const reopened = await bootHighlight({ store });
+  reopened.element("app-ti");
+  const r2 = reopened.textNode(reopened.element("p", "", reopened.element("app-ti")));
+  reopened.advance(500);
+  assert.deepEqual(counts(reopened), [0, 0, 1]);
+  const [restored] = reopened.highlights.get("fenbi-mark-3");
+  assert.equal(restored.startContainer, r2);
+  assert.deepEqual([restored.startOffset, restored.endOffset], [0, 5]);
+});
+
+test("PR #22 #1 读档前删掉 / 清掉的是这一步自己的：撤销放回它们，读回来的旧标记不受影响", async () => {
+  let release;
+  const store = new Map([[PRACTICE, [[1, 0, 5, 2]]]]);
+  const backend = marksBackend(store);
+  const env = await bootHighlight({
+    store,
+    invoke(command, args, context) {
+      if (command === "read_practice_marks") return new Promise((resolve) => (release = () => resolve(backend(command, args, context))));
+      return backend(command, args, context);
+    },
+  });
+  const q1 = env.element("app-ti");
+  env.element("app-ti");
+  const p1 = env.element("p", "", q1);
+  const t1 = env.textNode(p1);
+  env.textNode(env.element("p", "", env.document.querySelectorAll("app-ti")[1]));
+  env.drag(t1, 0, 3, at(10, 10));
+  env.drag(t1, 5, 9, at(80, 10));
+  env.hover(20, 15, p1);
+  press(env, CLEAR); // 清本题：两处都清掉
+
+  release();
+  await flushWrites(env);
+  assert.deepEqual(store.get(PRACTICE), [[1, 0, 5, 2]]);
+
+  env.rectsFor(t1, at(10, 10));
+  press(env, UNDO);
+  await flushWrites(env);
+  assert.deepEqual(store.get(PRACTICE).sort(), [[0, 0, 3, 0], [0, 5, 9, 0], [1, 0, 5, 2]].sort(), "撤销清本题：清掉的两处回来，旧标记还在");
+  assert.deepEqual(counts(env), [2, 0, 1]);
+});
+
+test("PR #22 建议 复制等待期间用户又选了别的：copy 事件和 1 秒兜底都不清掉新选区", async () => {
+  for (const settle of [
+    (env) => {
+      env.document.dispatch("copy");
+      env.advance(0);
+    },
+    (env) => env.advance(1000),
+  ]) {
+    const { env, t1, t2 } = await practicePage();
+    env.drag(t1, 2, 7, at(10, 10));
+    press(env, COPY);
+    assert.equal(env.selection.rangeCount, 1, "刚标的那段塞回选区");
+    // 复制回执还没到，用户按住 ⌥ 拖选了另一段
+    env.mouseDown();
+    const other = env.select(t2, 0, 3);
+    env.mouseUp(0, 0, { altKey: true });
+    env.click();
+    settle(env);
+    assert.equal(env.selection.rangeCount, 1, "用户的新选区留着");
+    assert.equal(env.selection.getRangeAt(0), other);
+    env.advance(1000);
+    assert.equal(env.selection.getRangeAt(0), other, "之后也不会被兜底收走");
+    assert.deepEqual(counts(env), [1, 0, 0], "⌥ 拖选不标");
+  }
+});

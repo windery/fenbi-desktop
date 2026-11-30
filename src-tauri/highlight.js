@@ -144,7 +144,9 @@
   /* 本次左键手势：按下时的选区边界。松手时选区和它不一样，才是这次拖出来的。 */
   var press = null;
   var suppressClick = false;
-  /* 撤销栈：每一步改动之前的整份记录（records() 的格式，只有数字）。只属于当前练习，换练习、清除全部时清空。 */
+  /* 撤销栈：每一步只记这一步实际改了哪些记录（records() 的格式，只有数字）：{ added, removed }。
+   * 不存整份快照：读档回执晚于这一步时，快照里没有读回来的旧记录，回到快照会把它们一起删掉（PR #22 第 1 轮 #1）。
+   * 只属于当前练习，换练习、清除全部时清空。 */
   var undoStack = [];
   /* 松手即标记时刚标上的那段（Range）：之后按系统复制键时塞回选区让浏览器原生复制。下次按下鼠标、换页、清除时忘掉。 */
   var copyable = null;
@@ -423,21 +425,53 @@
     flush();
   }
 
-  /* 一步改动已经做了：把改动之前的整份记录压进撤销栈（只留最近 UNDO_LIMIT 步）。 */
-  function pushUndo(before) {
-    undoStack.push(before);
-    if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  function sameRecord(a, b) {
+    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
   }
 
-  /* 回到上一步：拿掉画着的（算得出题号的那些），按那一步的记录重新画上，照常走写盘。
+  /* list 里有、other 里没有的记录。 */
+  function without(list, other) {
+    return list.filter(function (record) {
+      return !other.some(function (o) {
+        return sameRecord(record, o);
+      });
+    });
+  }
+
+  /* 做一步改动（edit 返回真值才算动过），把这一步前后记录的差压进撤销栈（只留最近 UNDO_LIMIT 步）。
+   * 算不出题号的标记不在记录里，差是空的就不进栈：撤销键不会撤一步看不出变化的。 */
+  function step(edit) {
+    var before = records();
+    var changed = edit();
+    if (!changed) return changed;
+    var after = records();
+    var change = { added: without(after, before), removed: without(before, after) };
+    if (change.added.length || change.removed.length) {
+      undoStack.push(change);
+      if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+    }
+    return changed;
+  }
+
+  /* 撤掉一条记录：画着的就摘掉，还在待恢复里的就拿掉。 */
+  function dropRecord(record) {
+    for (var i = marks.length - 1; i >= 0; i--) {
+      var mark = marks[i];
+      if (sameSpot(mark.spot, record) && mark.color === record[3]) return removeMark(mark);
+    }
+    pending = pending.filter(function (p) {
+      return !sameRecord(p, record);
+    });
+  }
+
+  /* 回到上一步：只逆转这一步自己的改动——拿掉它加的、放回它删的（按偏移重新画上），照常走写盘。
+   * 这一步之外的记录（例如这一步之后才读回来的存档）原样不动。
    * 算不出题号的标记（站点改版、页面上没有题目容器）不在记录里，撤销不动它们。 */
   function undo() {
-    var before = undoStack.pop();
-    for (var i = marks.length - 1; i >= 0; i--) {
-      if (marks[i].spot) removeMark(marks[i]);
-    }
-    pending = before.map(function (record) {
-      return record.slice();
+    var change = undoStack.pop();
+    change.added.forEach(dropRecord);
+    change.removed.forEach(function (record) {
+      pending.push(record.slice());
     });
     resolvePending();
     save();
@@ -708,10 +742,11 @@
     for (var i = 0; i < marks.length; i++) {
       if (sameRange(marks[i].range, picked.range)) existing = marks[i];
     }
-    var before = records();
-    if (!existing) addMark(picked.range.cloneRange(), pen, spotOf(picked.range));
-    else if (recolorSame) nextColor(existing);
-    if (!existing || recolorSame) pushUndo(before);
+    step(function () {
+      if (!existing) addMark(picked.range.cloneRange(), pen, spotOf(picked.range));
+      else if (recolorSame) nextColor(existing);
+      return true;
+    });
     picked.selection.removeAllRanges();
     save();
     return true;
@@ -723,8 +758,10 @@
     if (picked) return markPicked(picked, true);
     var under = markAtPointer();
     if (!under) return false;
-    pushUndo(records());
-    nextColor(under);
+    step(function () {
+      nextColor(under);
+      return true;
+    });
     save();
     return true;
   }
@@ -743,21 +780,21 @@
     var question = closestQuestion(pointerTarget());
     if (!question || !usable(question)) return 0;
     var q = Array.prototype.indexOf.call(questions(), question);
-    var before = records();
-    var removed = 0;
-    for (var i = marks.length - 1; i >= 0; i--) {
-      if (question.contains(marks[i].range.startContainer)) {
-        removeMark(marks[i]);
-        removed++;
+    var removed = step(function () {
+      var count = 0;
+      for (var i = marks.length - 1; i >= 0; i--) {
+        if (question.contains(marks[i].range.startContainer)) {
+          removeMark(marks[i]);
+          count++;
+        }
       }
-    }
-    var waitingCount = pending.length;
-    pending = pending.filter(function (record) {
-      return record[0] !== q;
+      var waitingCount = pending.length;
+      pending = pending.filter(function (record) {
+        return record[0] !== q;
+      });
+      return count + waitingCount - pending.length;
     });
-    removed += waitingCount - pending.length;
     if (removed) {
-      pushUndo(before);
       copyable = null;
       save();
     }
@@ -798,18 +835,20 @@
     if (!range || range.collapsed || !range.startContainer.isConnected || !range.endContainer.isConnected) return;
     var selection = window.getSelection ? window.getSelection() : null;
     if (!selection || (selection.rangeCount && !selection.isCollapsed)) return;
+    var placed = range.cloneRange();
     selection.removeAllRanges();
-    selection.addRange(range.cloneRange());
+    selection.addRange(placed);
     /* 什么时候把选区收回去：等浏览器真的复制了（copy 事件）再收。macOS 上 ⌘C 先进页面的 keydown，
      * 页面没拦时 WKWebView 再把它交回菜单栏的「复制」，菜单的复制命令要绕 UI 进程一圈才回到页面，
-     * 下一拍（setTimeout 0）就收选区可能赶在它前面，复制到的是空的。没等到 copy（例如别的脚本拦了）就 1 秒后收。 */
+     * 下一拍（setTimeout 0）就收选区可能赶在它前面，复制到的是空的。没等到 copy（例如别的脚本拦了）就 1 秒后收。
+     * 只收自己放回的那个选区：等的这段时间里用户又选了别的（⌥ 拖选、双击选词），就不动它。 */
     var done = false;
     function release() {
       if (done) return;
       done = true;
       document.removeEventListener("copy", onCopy, true);
       clearTimeout(fallback);
-      selection.removeAllRanges();
+      if (selection.rangeCount === 1 && sameRange(selection.getRangeAt(0), placed)) selection.removeAllRanges();
     }
     function onCopy() {
       setTimeout(release, 0);
@@ -941,9 +980,11 @@
     if (!mark || !pointsAtMark(e, mark)) return;
     e.preventDefault();
     e.stopPropagation();
-    pushUndo(records());
-    if (e.shiftKey) nextColor(mark);
-    else removeMark(mark);
+    step(function () {
+      if (e.shiftKey) nextColor(mark);
+      else removeMark(mark);
+      return true;
+    });
     var selection = window.getSelection ? window.getSelection() : null;
     if (selection) selection.removeAllRanges();
     save();
