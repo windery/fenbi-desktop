@@ -85,10 +85,8 @@ pub fn practice_of(url: &tauri::Url) -> Option<(String, bool)> {
         ("exercise", false, rest)
     } else if let Some(rest) = path.strip_prefix("/ti/exam/solution/") {
         ("exercise", true, rest)
-    } else if let Some(rest) = path.strip_prefix("/ti/memorize/") {
-        ("memorize", false, rest)
     } else {
-        return None;
+        ("memorize", false, path.strip_prefix("/ti/memorize/")?)
     };
     let id = rest.strip_suffix('/').unwrap_or(rest);
     valid_id(id).then(|| (format!("{kind}:{id}"), review))
