@@ -147,8 +147,10 @@ test("WP-165 框：当前题带 data-fenbi-current（点选的 chosen、按滚�
   env.advance(400); // 题目画出来不发滚动事件：定时看一眼时把框画上
   assert.deepEqual(boxes(qs), [null, "auto", null]);
   const style = () => env.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "question-actions");
-  assert.match(style().textContent, /app-ti\[data-fenbi-current\] \{ outline: 2px solid color-mix\(in srgb, #285fb8 60%, transparent\); outline-offset: 2px; \}/);
-  assert.match(style().textContent, /app-ti\[data-fenbi-current="chosen"\] \{ outline-color: #285fb8; \}/);
+  assert.match(style().textContent, /app-ti\[data-fenbi-current\] \{ outline: 2px dashed rgba\(40, 95, 184, 0\.75\); outline-offset: 2px; \}/, "跟随：虚线");
+  assert.match(style().textContent, /app-ti\[data-fenbi-current="chosen"\] \{ outline: 2px solid #285fb8; outline-offset: 2px; \}/, "点选：实线");
+  // WP-169 #4：支持的 macOS 10.15 上老的系统网页内核不认 color-mix()，会丢掉整条 outline
+  assert.doesNotMatch(style().textContent, /color-mix/);
   assert.match(style().textContent, /scroll-margin-top: 72px/);
   // 滚动：框跟着走（下一帧画）
   qs[1].ti.rect = { top: -400, bottom: 190 };
@@ -159,7 +161,8 @@ test("WP-165 框：当前题带 data-fenbi-current（点选的 chosen、按滚�
   pick(env, qs[1].text);
   assert.deepEqual(boxes(qs), [null, "chosen", null], "点了立刻挪过去、画实色");
   env.applySettings(withShortcuts({ currentColor: "#e8590c" }));
-  assert.match(style().textContent, /outline-color: #e8590c/);
+  assert.match(style().textContent, /outline: 2px solid #e8590c/);
+  assert.match(style().textContent, /rgba\(232, 89, 12, 0\.75\)/);
   env.applySettings(withShortcuts({ currentBox: false }));
   assert.deepEqual(boxes(qs), [null, null, null]);
   env.applySettings(withShortcuts({ currentBox: true }));
@@ -175,6 +178,7 @@ test("WP-165 当前题：顶上那道露出至少一半（长题按半屏）才�
   const env = await bootPage({ url: SOLUTION });
   const qs = [0, 1].map(() => question(env, { solution: "expanded" }));
   const wheel = () => env.window.dispatch("wheel", { isTrusted: true }); // 用户自己滚了一下，快捷键留下的那道作废
+  const frame = () => { env.window.dispatch("scroll", {}); env.advance(20); }; // 滚过去之后下一帧框挪到位
   qs[0].ti.rect = { top: -900, bottom: 600 };
   qs[1].ti.rect = { top: 620, bottom: 900 };
   press(env, D);
@@ -182,39 +186,127 @@ test("WP-165 当前题：顶上那道露出至少一半（长题按半屏）才�
   wheel();
   qs[0].ti.rect = { top: 40, bottom: 240 };
   qs[1].ti.rect = { top: 260, bottom: 600 };
+  frame();
   press(env, D);
   assert.equal(qs[0].buttons.draft.clicks, 2, "短题开头被顶栏挡住一点，还露着大半");
   wheel();
   qs[0].ti.rect = { top: -60, bottom: 120 };
+  frame();
   press(env, D);
   assert.equal(qs[1].buttons.draft.clicks, 1, "上一道只剩一小截：算下一道");
 });
 
-test("WP-165 按了再按能收回：读长题到一半按 E 收起，页面变短、按滚动判断会换成下一道，再按 E 仍是这道；用户自己滚动后才重新判断", async () => {
+test("WP-165 / WP-169 #3 按了再按能收回：读长题到一半按 E 收起，把这道题的开头滚回顶上，框和下一次 E 都还在它身上；下一道不动", async () => {
   const env = await bootPage({ url: SOLUTION });
   const qs = [0, 1].map(() => question(env, { solution: "expanded" }));
   qs[0].ti.rect = { top: -300, bottom: 700 };
   qs[1].ti.rect = { top: 720, bottom: 1200 };
   qs[0].buttons.toggle.rect = { top: -150, bottom: -130 };
+  env.advance(400);
   press(env, E);
   assert.equal(collapsed(qs[0].buttons.toggle), true);
-  qs[0].ti.rect = { top: -300, bottom: 100 };
-  qs[1].ti.rect = { top: 120, bottom: 600 };
+  assert.deepEqual(qs[0].ti.scrolledIntoView, { block: "start", behavior: "auto" }, "收起后开头滚回顶上");
+  // 收起后这道整个缩到顶栏上面（开头没滚回去的话就看不见了）；滚回去之后它在顶上
+  qs[0].ti.rect = { top: 72, bottom: 400 };
+  qs[1].ti.rect = { top: 420, bottom: 900 };
+  qs[0].buttons.toggle.rect = { top: 300, bottom: 320 };
+  env.window.dispatch("scroll", {});
+  env.advance(20);
+  assert.deepEqual(boxes(qs), ["auto", null], "框还在这道");
   press(env, E);
   assert.equal(collapsed(qs[0].buttons.toggle), false, "再按收回");
-  assert.equal(qs[1].buttons.toggle.clicks, 0);
-  assert.deepEqual(env.calls.map(({ args }) => args), [
-    { kind: "solutionToggled", value: 0 },
-    { kind: "solutionToggled", value: 1 },
-  ], "箭头不在视口里：工具栏回一句");
+  assert.equal(qs[1].buttons.toggle.clicks, 0, "下一道的解析不动");
+  assert.deepEqual(env.calls.map(({ args }) => args), [{ kind: "solutionToggled", value: 0 }], "第一次箭头在屏幕外，回一句已收起");
+  // 用户自己滚动后按滚动判断
   for (const scroll of ["wheel", "PageDown"]) {
-    press(env, D); // 先让第 1 道成为快捷键留下的那道
+    press(env, D);
     if (scroll === "wheel") env.window.dispatch("wheel", { isTrusted: true });
     else press(env, { code: "PageDown", key: "PageDown" });
+    qs[0].ti.rect = { top: -300, bottom: 60 };
+    qs[1].ti.rect = { top: 80, bottom: 560 };
+    env.advance(20);
     const before = qs[1].buttons.draft.clicks;
     press(env, D);
     assert.equal(qs[1].buttons.draft.clicks, before + 1, `${scroll} 之后按滚动判断`);
+    qs[0].ti.rect = { top: 72, bottom: 400 };
+    qs[1].ti.rect = { top: 420, bottom: 900 };
+    env.window.dispatch("wheel", { isTrusted: true });
+    env.advance(20);
   }
+});
+
+test("WP-169 #1 框和按键永远是同一道：滚动或站点重排后框还没来得及挪（下一帧 / 下一次定时扫描），按键和清本题都按框着的那道，不落到另一题", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const qs = readingPage(env);
+  env.advance(400);
+  assert.deepEqual(boxes(qs), [null, "auto", null]);
+  for (const change of ["scroll", "relayout"]) {
+    // 跨过半题：按滚动判断已经是第 3 道，但框还在第 2 道（还露着一截）
+    qs[1].ti.rect = { top: -100, bottom: 200 };
+    qs[2].ti.rect = { top: 220, bottom: 800 };
+    if (change === "scroll") env.window.dispatch("scroll", {});
+    const before = qs[1].buttons.collect.clicks;
+    press(env, S);
+    assert.equal(qs[1].buttons.collect.clicks, before + 1, `${change}：收藏点的是框着的第 2 道`);
+    assert.equal(qs[2].buttons.collect.clicks, 0, `${change}：第 3 道不动`);
+    assert.equal(env.window.__fenbiCurrentQuestion(), qs[1].ti, `${change}：清本题也认框着的`);
+    // 换回原位，下一轮
+    env.window.dispatch("wheel", { isTrusted: true });
+    qs[1].ti.rect = { top: 110, bottom: 700 };
+    qs[2].ti.rect = { top: 720, bottom: 1300 };
+    env.advance(400);
+  }
+  // 框挪过去之后，按键跟着到新的那道
+  qs[1].ti.rect = { top: -100, bottom: 200 };
+  qs[2].ti.rect = { top: 220, bottom: 800 };
+  env.window.dispatch("scroll", {});
+  env.advance(20);
+  assert.deepEqual(boxes(qs), [null, null, "auto"]);
+  press(env, S);
+  assert.equal(qs[2].buttons.collect.clicks, 1);
+});
+
+test("WP-169 #2 翻题平滑滚动途中，翻到的那道还没进屏幕：收藏等单题动作不动、不拦、不提示；滚进来之后照常", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const qs = [0, 1, 2].map(() => question(env, { solution: "expanded" }));
+  qs[0].ti.rect = { top: 80, bottom: 600 };
+  qs[1].ti.rect = { top: 900, bottom: 1400 };
+  qs[2].ti.rect = { top: 1420, bottom: 1900 };
+  press(env, J);
+  assert.deepEqual(boxes(qs), [null, "auto", null], "框先挪到翻到的那道");
+  assert.equal(press(env, S).defaultPrevented, false, "还在屏幕外");
+  assert.equal(qs[1].buttons.collect.clicks + qs[0].buttons.collect.clicks, 0);
+  assert.deepEqual(env.calls, [], "不提示");
+  qs[0].ti.rect = { top: -500, bottom: 20 };
+  qs[1].ti.rect = { top: 120, bottom: 620 };
+  assert.equal(press(env, S).defaultPrevented, true, "滚进来了");
+  assert.equal(qs[1].buttons.collect.clicks, 1);
+});
+
+test("WP-169 建议：页面脚本造的滚轮、触摸事件清不掉快捷键留下的那道；从第 3 道连按 K 时上一按还在滚，接着往上数", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const qs = [0, 1].map(() => question(env, { solution: "expanded" }));
+  qs[0].ti.rect = { top: -300, bottom: 700 };
+  qs[1].ti.rect = { top: 720, bottom: 1200 };
+  press(env, D);
+  qs[0].ti.rect = { top: -500, bottom: 100 };
+  qs[1].ti.rect = { top: 120, bottom: 600 };
+  env.window.dispatch("wheel", { isTrusted: false });
+  env.window.dispatch("touchmove", { isTrusted: false });
+  press(env, D);
+  assert.equal(qs[0].buttons.draft.clicks, 2, "合成的滚轮不算用户滚动");
+
+  const up = await bootPage();
+  const three = [0, 1, 2].map(() => question(up));
+  three[0].ti.rect = { top: -1100, bottom: -560 };
+  three[1].ti.rect = { top: -540, bottom: 40 };
+  three[2].ti.rect = { top: 72, bottom: 600 };
+  const steps = [];
+  three.forEach((q, i) => { q.ti.scrollIntoView = () => steps.push(i); });
+  press(up, K); // 往第 2 道滚，途中它的开头还在顶栏上面
+  three[1].ti.rect = { top: -300, bottom: 280 };
+  press(up, K);
+  assert.deepEqual(steps, [1, 0], "第二下接着数到第 1 道，不是再回第 2 道开头");
 });
 
 test("WP-165 找不到当前题（题还没画出来、都在视口外）：不点、不拦，提示屏幕上没有可操作的题目", async () => {

@@ -4,6 +4,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bootToolbar, DEFAULT_SETTINGS, fixture, press } from "../support/boot.mjs";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const clone = (value) => structuredClone(value);
@@ -528,10 +533,11 @@ test("WP-165「标出当前题」和「框的颜色」：在「做题」一节�
   changeTo(env.questionOn, true);
   await settle();
 
+  // WP-170 建议：两行是一组，搜到哪一行都两行一起出来（只看到灰掉的色块却找不到开关就不知道怎么办）
   typeInto(env.query, "当前题");
-  assert.deepEqual(env.visibleKeyRows(), ["标出当前题"]);
-  typeInto(env.query, "颜色");
-  assert.ok(env.visibleKeyRows().includes("框的颜色"));
+  assert.deepEqual(env.visibleKeyRows(), ["标出当前题", "框的颜色"]);
+  typeInto(env.query, "框");
+  assert.deepEqual(env.visibleKeyRows(), ["标出当前题", "框的颜色"]);
   typeInto(env.query, "");
   env.lookup.click();
   press(env, { code: "KeyE", key: "e" });
@@ -542,6 +548,26 @@ test("WP-165「标出当前题」和「框的颜色」：在「做题」一节�
   off.go("keys");
   assert.equal(off.all(".fenbi-current-on")[0].checked, false, "存的是关，打开设置页面也是关");
   assert.deepEqual(off.within(off.all(".fenbi-kb-current-color")[0], ".fenbi-chip").filter((c) => c.getAttribute("aria-checked") === "true").map((c) => c.getAttribute("aria-label")), ["紫"]);
+});
+
+test("WP-170 「框的颜色」照设计规范画：间距 4 的倍数、不用裸色值、变灰不靠整块变淡；整行点不了就没有手型和悬停底色；色块和预设弹层同尺寸", () => {
+  const css = readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar/toolbar.css"), "utf8");
+  const rule = (selector) => {
+    const at = css.indexOf(selector + " {");
+    assert.ok(at >= 0, `toolbar.css 里要有 ${selector}`);
+    return css.slice(at, css.indexOf("}", at));
+  };
+  const group = rule(".fenbi-current-colors");
+  const gap = Number(/gap: (\d+)px/.exec(group)?.[1]);
+  assert.equal(gap % 4, 0, "DESIGN.md：间距用 4 的倍数");
+  const chip = rule(".fenbi-current-colors .fenbi-chip");
+  assert.doesNotMatch(chip, /#[0-9a-f]{3,6}\b/i, "颜色用 toolbar.css 定义的变量（白勾用 --on-fill），不写裸色值");
+  assert.doesNotMatch(chip, /width|height/, "和预设弹层的 .fenbi-chip 同尺寸（24×24），不另设");
+  const disabled = rule(".fenbi-current-colors .fenbi-chip:disabled");
+  assert.doesNotMatch(disabled, /opacity/, "变灰换成明确的禁用颜色（照 .fenbi-well 的画法），不整块变淡");
+  assert.match(disabled, /border-color: var\(--line\)/);
+  assert.match(css, /\.fenbi-kb-current-color \.fenbi-kb-line \{\s*cursor: default;/, "整行点不了：不显示手型");
+  assert.match(css, /\.fenbi-kb-current-color:hover \.fenbi-kb-line \{\s*background: none !important;/, "整行点不了：没有悬停底色");
 });
 
 test("分栏关着时左栏宽度、最小窗口宽度整组变灰，「用当前 …」不出现；打开就能用", async () => {

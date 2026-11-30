@@ -75,6 +75,7 @@
   var chosen = null;
   /* 眼下带着框的那道题，和等着下一帧重画框的标记。 */
   var boxed = null;
+  var boxedHref = null;
   var paintQueued = false;
   var style = null;
   var styleText = "";
@@ -150,6 +151,34 @@
     }
   }
 
+  /* 滚轮、触摸只认用户真的做的（isTrusted），页面脚本造的事件清不掉快捷键留下的那道。 */
+  function onUserScroll(e) {
+    if (e && e.isTrusted) dropSoft();
+  }
+
+  function framesStep() {
+    return !!chosen && !chosen.hard && Date.now() < chosen.until;
+  }
+
+  /* 按键认的那道题：开着框时就是框着的那道（用户此刻看到的），框还没来得及挪（滚动后下一帧才重画、
+   * 站点重排要等定时扫描）也按框着的算，框和按键永远是同一道；框着的那道没了（被换掉、换页、看不见）就当场重画再认。
+   * 框关着时就是当前题。 */
+  function committed() {
+    var shortcuts = settings().shortcuts;
+    if (!shortcuts.currentBox) return currentQuestion();
+    /* 框着的那道整个看不见了（用户看不到框，谈不上和框对不上），也当场重画；翻题滚动途中除外，那时框本来就在屏幕外的目标上。 */
+    var valid = boxed && boxed.isConnected !== false && boxedHref === location.href && shown(boxed) && (inView(boxed) || framesStep());
+    if (!valid) paintBox();
+    return boxed;
+  }
+
+  /* 单题动作（收藏、草稿、标记、解析、笔记、清除本题标记）只作用在看得见的那道：
+   * 翻题平滑滚动途中，翻到的那道还没进屏幕时不动。 */
+  function actionTarget() {
+    var question = committed();
+    return question && inView(question) ? question : null;
+  }
+
   /* 元素有一部分在顶栏下方的视口里。 */
   function inView(el) {
     var rect = el.getBoundingClientRect();
@@ -172,12 +201,16 @@
   }
 
   /* 加进页面的唯一一条样式：题号滚过去不被顶栏挡住；当前题的框（outline 不占位置、不挪动页面）。
-   * 颜色只收 #rrggbb（Rust 也按固定几种校验过），拼进样式前再看一遍。 */
+   * 跟着滚动判断的画虚线（暂定），用户点选的画实线（定住了）。
+   * 颜色只收 #rrggbb（Rust 也按固定几种校验过），拼进样式前再看一遍；淡色用 rgba 写，
+   * 不用 color-mix()——支持的 macOS 10.15 上老的系统网页内核不认它，会丢掉整条 outline（WP-169 #4）。 */
   function ensureStyle(color) {
     var text = QUESTION + " { scroll-margin-top: " + TOP_GAP + "px; }";
-    if (color && /^#[0-9a-fA-F]{6}$/.test(color)) {
-      text += "\n" + QUESTION + "[" + CURRENT_ATTR + "] { outline: 2px solid color-mix(in srgb, " + color + " 60%, transparent); outline-offset: 2px; }" +
-        "\n" + QUESTION + "[" + CURRENT_ATTR + '="chosen"] { outline-color: ' + color + "; }";
+    var hex = color && /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(color);
+    if (hex) {
+      var soft = "rgba(" + parseInt(hex[1], 16) + ", " + parseInt(hex[2], 16) + ", " + parseInt(hex[3], 16) + ", 0.75)";
+      text += "\n" + QUESTION + "[" + CURRENT_ATTR + "] { outline: 2px dashed " + soft + "; outline-offset: 2px; }" +
+        "\n" + QUESTION + "[" + CURRENT_ATTR + '="chosen"] { outline: 2px solid ' + color + "; outline-offset: 2px; }";
     }
     try {
       if (!style) {
@@ -189,7 +222,7 @@
     } catch (e) {}
   }
 
-  /* 把框挪到当前题上（设置里关了「标出当前题」或做题快捷键就撤掉）。点选的那道画实色，按滚动判断的画淡一些。 */
+  /* 把框挪到当前题上（设置里关了「标出当前题」或做题快捷键就撤掉）。点选的那道画实线，按滚动判断的画虚线。 */
   function paintBox() {
     paintQueued = false;
     var current = source.ready() ? settings() : null;
@@ -198,6 +231,7 @@
     var question = on ? currentQuestion() : null;
     if (boxed && boxed !== question && boxed.removeAttribute) boxed.removeAttribute(CURRENT_ATTR);
     boxed = question;
+    boxedHref = location.href;
     if (!question) return;
     ensureStyle(shortcuts.currentColor);
     var mode = chosen && chosen.hard && chosen.question === question ? "chosen" : "auto";
@@ -215,15 +249,17 @@
     return -1;
   }
 
-  /* 从当前题往前 / 往后一道，滚到顶上并把它定为当前题（连按时上一按的目标还在滚，也从它接着数）。
-   * 上一题时当前题的开头已经滚过去了，先回到它的开头。没有当前题（都滚出去了）按最后一道算。 */
+  /* 从当前题（框着的那道）往前 / 往后一道，滚到顶上并把它定为当前题（连按时上一按的目标还在滚，也从它接着数）。
+   * 上一题时当前题的开头已经滚过去了，先回到它的开头——上一按的目标还在滚过去时不算（往上滚的途中它的开头本来就在上面）。
+   * 没有当前题（都滚出去了）按最后一道算。 */
   function step(delta) {
     var all = document.querySelectorAll(QUESTION);
     if (!all.length) return false;
-    var at = indexIn(all, currentQuestion());
+    var inFlight = framesStep();
+    var at = indexIn(all, committed());
     if (at < 0) at = all.length - 1;
     var target = at + delta;
-    if (delta < 0 && all[at].getBoundingClientRect().top < TOP_GAP - 4) target = at;
+    if (delta < 0 && !inFlight && all[at].getBoundingClientRect().top < TOP_GAP - 4) target = at;
     if (target < 0 || target >= all.length) {
       hint(delta < 0 ? "firstQuestion" : "lastQuestion");
       return false;
@@ -263,21 +299,29 @@
     if (action === "prev") return step(-1);
     if (action === "next") return step(1);
     if (action === "answerCard") return click(document.querySelector(ANSWER_CARD));
-    var question = currentQuestion();
+    var question = actionTarget();
     if (!question) {
-      if (document.querySelector(QUESTION)) hint("noQuestion");
+      /* 翻题平滑滚动途中（翻到的那道还没进屏幕）不提示：再等一下就能按。 */
+      if (!framesStep() && document.querySelector(QUESTION)) hint("noQuestion");
       return false;
     }
     var done;
     if (action === "note") done = editNote(question);
     else {
       var button = question.querySelector(BUTTONS[action]);
+      var collapsing = false;
       if (action === "solution" && button) {
         userToggled(button);
+        collapsing = !hasClass(button, COLLAPSED);
         /* 箭头不在视口里（长题的解析在屏幕外）：展开 / 收起的变化可能看不见，工具栏回一句（1 展开、0 收起）。 */
-        if (!inView(button)) hint("solutionToggled", hasClass(button, COLLAPSED) ? 1 : 0);
+        if (!inView(button)) hint("solutionToggled", collapsing ? 0 : 1);
       }
       done = click(button);
+      /* 读长题到一半按 E 收起：这道题的开头早滚过顶栏了，收起后整道会缩到屏幕上方、看不见，再按 E 就落到下一道。
+       * 把它的开头滚回顶上，框和下一次 E 都还在它身上（WP-169 #3）。 */
+      if (done && collapsing && question.getBoundingClientRect().top < TOP_GAP - 4) {
+        question.scrollIntoView({ block: "start", behavior: "auto" });
+      }
       if (done && action === "collect") hint("collected");
       if (done && action === "flag") hint("flagged");
     }
@@ -421,7 +465,7 @@
     if (question) choose(question, true, 0);
     else if (chosen) {
       chosen = null;
-      queuePaint();
+      paintBox(); // 点一下是一次性的动作，框当场挪回去
     }
   }
 
@@ -431,7 +475,7 @@
     Object.defineProperty(window, "__fenbiCurrentQuestion", {
       value: function () {
         var current = source.ready() ? settings() : null;
-        return current && current.shortcuts && current.shortcuts.question ? currentQuestion() : undefined;
+        return current && current.shortcuts && current.shortcuts.question ? actionTarget() : undefined;
       },
     });
   } catch (e) {}
@@ -442,8 +486,8 @@
   });
 
   var PASSIVE = { capture: true, passive: true };
-  window.addEventListener("wheel", dropSoft, PASSIVE);
-  window.addEventListener("touchmove", dropSoft, PASSIVE);
+  window.addEventListener("wheel", onUserScroll, PASSIVE);
+  window.addEventListener("touchmove", onUserScroll, PASSIVE);
   window.addEventListener("pointerdown", onPointerDown, PASSIVE);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keydown", onKeyDownLate, false);

@@ -1508,11 +1508,11 @@
         });
         if (sec[0] === "question") {
           var sc = settings.shortcuts;
-          var boxShown = !keyFilter && (!query || CURRENT_BOX.indexOf(query) >= 0);
-          var colorShown = !keyFilter && (!query || CURRENT_COLOR.indexOf(query) >= 0);
-          count += (boxShown ? 1 : 0) + (colorShown ? 1 : 0);
-          show(ui.current.li, boxShown);
-          show(ui.current.colorLi, colorShown);
+          /* 两行是一组：搜到其中一行就两行一起出来（只看到灰掉的色块却找不到开关，就不知道怎么让它能用）。 */
+          var currentShown = !keyFilter && (!query || CURRENT_BOX.indexOf(query) >= 0 || CURRENT_COLOR.indexOf(query) >= 0);
+          if (currentShown) count += 2;
+          show(ui.current.li, currentShown);
+          show(ui.current.colorLi, currentShown);
           flag(ui.current.li, "fenbi-kb-off", !sc.question);
           flag(ui.current.colorLi, "fenbi-kb-off", !sc.question || !sc.currentBox);
           ui.current.input.checked = !!sc.currentBox;
