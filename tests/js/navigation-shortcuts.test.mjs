@@ -201,6 +201,9 @@ test("WP-86 #3 焦点在多行输入（笔记框 textarea、可编辑区域）�
     ]) {
       assert.equal(press(env, { ...key, target: field }).defaultPrevented, false, `${field.tagName} ${key.code}`);
     }
+    assert.deepEqual(env.calls.slice(-4), Array(4).fill({
+      command: "page_hint", args: { kind: "leaveBlocked", value: 0 },
+    }));
     assert.deepEqual(env.reloads, [], "笔记没保存，不能刷新");
     assert.deepEqual(env.navigations, []);
     assert.equal(env.location.pathname, "/spa/tiku/guide/question/search");
@@ -212,6 +215,19 @@ test("WP-86 #3 焦点在多行输入（笔记框 textarea、可编辑区域）�
   env.focus(search);
   assert.equal(press(env, { code: "KeyR", key: "r", metaKey: true, target: search }).defaultPrevented, true, "单行输入框里 ⌘R 照常刷新");
   assert.equal(env.reloads.length, 1);
+  assert.equal(env.calls.filter((call) => call.command === "page_hint").length, 8);
+});
+
+test("改绑刷新后在笔记里打字保持安静，按 F5 才提示", async () => {
+  const env = await bootSite({ settings: withKeys({ reload: { mac: "KeyQ", win: "KeyQ" } }) });
+  const note = env.element("textarea");
+  env.focus(note);
+  press(env, { code: "KeyQ", key: "q", target: note });
+  assert.ok(!env.invocations.includes("page_hint"));
+  env.applySettings(withKeys({ reload: { mac: "F5", win: "F5" } }));
+  press(env, { code: "F5", key: "F5", target: note });
+  assert.deepEqual(env.calls.at(-1), { command: "page_hint", args: { kind: "leaveBlocked", value: 0 } });
+  assert.deepEqual(env.reloads, []);
 });
 
 test("WP-86 建议 2 改键后整页重载：收到这个文档的第一次推送之前旧键不响应（不拦、不刷新），推来之后按新键", async () => {

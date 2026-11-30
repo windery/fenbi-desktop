@@ -32,6 +32,7 @@ const withExpand = (expand) => ({ ...DEFAULT_SETTINGS, solution: { expand } });
 /** 跑 question-actions.js 的页面；默认已经收到 Rust 推来的设置。 */
 async function bootPage({ url = EXERCISE, settings = DEFAULT_SETTINGS, pushed = true, platform } = {}) {
   const env = await boot({ url, html: "", questionActions: true, settings, platform, invoke: () => Promise.resolve(null) });
+  env.window.innerHeight = 800;
   if (pushed) env.applySettings(settings);
   return env;
 }
@@ -75,7 +76,9 @@ test("收藏 S / 草稿 D / 粉笔的标记 M：点鼠标指着的那道题自�
   env.hover(300, 40, first.buttons.collect);
   press(env, S);
   assert.equal(first.buttons.collect.clicks, 1, "指着题号那一行（工具栏、吸顶的标题）也算这道题");
-  assert.deepEqual(env.invocations, [], "不调任何命令");
+  assert.deepEqual(env.calls, ["collected", "flagged", "collected"].map((kind) => ({
+    command: "page_hint", args: { kind, value: 0 },
+  })));
   assert.deepEqual(env.network, [], "不联网");
 });
 
@@ -84,7 +87,7 @@ test("鼠标不在任何一道题上、这道题上没有那个按钮、鼠标�
   const q = question(env, { tools: ["draft", "collect"] });
   assert.equal(press(env, S).defaultPrevented, false, "还没动过鼠标");
   env.hover(10, 10, env.document.body);
-  assert.equal(press(env, S).defaultPrevented, false);
+  assert.equal(press(env, M).defaultPrevented, false);
   env.hover(300, 300, q.text);
   assert.equal(press(env, M).defaultPrevented, false, "没开「标记」的练习没有这个按钮");
   assert.equal(press(env, N).defaultPrevented, false, "做题页没有笔记框");
@@ -95,6 +98,31 @@ test("鼠标不在任何一道题上、这道题上没有那个按钮、鼠标�
     assert.equal(press(env, S).defaultPrevented, false, leave);
   }
   assert.equal(q.buttons.collect.clicks, 0);
+  assert.deepEqual(env.calls.map(({ args }) => args.kind), Array(4).fill("hoverQuestion"));
+});
+
+test("E / D / N 在窗口外或留白处操作视口顶部可读的题；整道题还在屏外时保持安静", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const qs = Array.from({ length: 3 }, () => question(env, { solution: "expanded", note: true }));
+  qs[0].ti.rect = { top: -200, bottom: 70 };
+  qs[1].ti.rect = { top: 50, bottom: 360 };
+  qs[2].ti.rect = { top: 380, bottom: 900 };
+  env.hover(100, 450, qs[2].text);
+  press(env, D);
+  env.leave();
+  press(env, D);
+  env.hover(8, 100, env.document.body);
+  press(env, N);
+  assert.equal(env.document.activeElement, qs[1].buttons.note);
+  env.focus(env.document.body);
+  press(env, E);
+  assert.equal(collapsed(qs[1].buttons.toggle), true);
+  assert.deepEqual(qs.map((q) => q.buttons.draft.clicks), [0, 1, 1]);
+  for (const rect of [{ top: 900, bottom: 1200 }, { top: -300, bottom: 60 }]) {
+    for (const q of qs) q.ti.rect = rect;
+    for (const key of [D, E, N]) assert.equal(press(env, key).defaultPrevented, false);
+  }
+  assert.deepEqual(env.calls, []);
 });
 
 test("打字时、焦点在站点弹层里、有弹层开着、输入法组字、按住自动重复、带修饰键：题目快捷键一律不触发", async () => {
@@ -194,6 +222,7 @@ test("上一题 K / 下一题 J：以视口顶上那道题为准滚过去（不�
   env.hover(300, 700, qs[2].text);
   assert.equal(press(env, J).defaultPrevented, true);
   assert.deepEqual(qs[2].ti.scrolledIntoView, { block: "start", behavior: "smooth" });
+  env.advance(500);
   assert.equal(press(env, K).defaultPrevented, true);
   assert.equal(qs[0].ti.scrolledIntoView.block, "start");
   const gap = env.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "question-actions");
@@ -201,6 +230,7 @@ test("上一题 K / 下一题 J：以视口顶上那道题为准滚过去（不�
 
   // 在第 2 题中间（开头已滚过顶栏）：上一题先回到第 2 题开头
   qs[1].ti.rect = { top: -100, bottom: 500 };
+  env.advance(500);
   qs[1].ti.scrolledIntoView = undefined;
   press(env, K);
   assert.equal(qs[1].ti.scrolledIntoView.block, "start");
@@ -210,8 +240,47 @@ test("上一题 K / 下一题 J：以视口顶上那道题为准滚过去（不�
   qs[1].ti.rect = { top: -900, bottom: -300 };
   qs[2].ti.rect = { top: 80, bottom: 600 };
   qs[2].ti.scrolledIntoView = undefined;
+  env.advance(500);
   assert.equal(press(env, J).defaultPrevented, false);
   assert.equal(qs[2].ti.scrolledIntoView, undefined);
+  assert.deepEqual(env.calls.map(({ args }) => args.kind), ["lastQuestion"]);
+});
+
+test("平滑滚动途中 J/J/K/K 连按逐题前进和后退，到首尾才提示", async () => {
+  const env = await bootPage();
+  const qs = Array.from({ length: 3 }, (_, i) => {
+    const q = question(env);
+    q.ti.rect = { top: 72 + i * 400, bottom: 472 + i * 400 };
+    return q;
+  });
+  const steps = [];
+  qs.forEach((q, i) => { q.ti.scrollIntoView = () => steps.push(i); });
+  for (const key of [J, J, J, K, K, K]) {
+    press(env, key);
+    env.scroll(); // 浏览器为平滑滚动派送的 scroll
+    env.advance(40);
+  }
+  assert.deepEqual(steps, [1, 2, 1, 0]);
+  assert.deepEqual(env.calls.map(({ args }) => args.kind), ["lastQuestion", "firstQuestion"]);
+});
+
+test("滚轮、触摸、拖滚动条、翻页键或超时后，下一步按实际阅读位置算", async () => {
+  for (const interrupt of ["wheel", "touchmove", "pointerdown", "PageDown", "timeout"]) {
+    const env = await bootPage();
+    const steps = [];
+    for (let i = 0; i < 4; i++) {
+      const q = question(env);
+      q.ti.rect = { top: 72 + i * 400, bottom: 472 + i * 400 };
+      q.ti.scrollIntoView = () => steps.push(i);
+    }
+    press(env, J);
+    press(env, J);
+    if (interrupt === "timeout") env.advance(460);
+    else if (interrupt === "PageDown") press(env, { code: "PageDown", key: "PageDown" });
+    else env.window.dispatch(interrupt, { isTrusted: true });
+    press(env, J);
+    assert.deepEqual(steps, [1, 2, 1], interrupt);
+  }
 });
 
 test("答题卡 A：点页面底部答题卡的标签（不用指着题）", async () => {
@@ -445,13 +514,14 @@ test("设置里换了展开方式：按新的重来一遍；换回「跟随粉�
   assert.equal(q.buttons.toggle.clicks, 3);
 });
 
-test("question-actions.js 的每个挂接点都在：注入、热加载拷贝、语法检查；它不调任何 IPC 命令、不碰存储", () => {
+test("question-actions.js 的注入、热加载拷贝、语法检查都在；IPC 只许 page_hint，不碰存储", () => {
   const read = (file) => readFileSync(path.join(REPO_ROOT, file), "utf8");
   assert.match(read("src-tauri/src/lib.rs"), /load_script\(\s*"question-actions\.js",\s*include_str!\("\.\.\/question-actions\.js"\)\s*\)/);
   assert.match(read("src-tauri/build.rs"), /"question-actions\.js"/);
   assert.match(read("package.json"), /node --check src-tauri\/question-actions\.js/);
   const source = read("src-tauri/question-actions.js");
-  for (const forbidden of ["__TAURI_INTERNALS__", "invoke(", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "innerHTML", "textContent ="]) {
+  assert.deepEqual(Array.from(source.matchAll(/\.invoke\(([^,)]*)/g), (m) => m[1]), ['"page_hint"']);
+  for (const forbidden of ["localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "innerHTML", "textContent ="]) {
     if (forbidden === "textContent =") {
       assert.equal((source.match(/textContent =/g) || []).length, 1, "唯一写进页面的是那条 scroll-margin 样式");
       continue;

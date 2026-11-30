@@ -38,9 +38,12 @@ test("首次 pending → Absent：重读到登出后提示一次", async () => {
   const button = env.loginButtons()[0];
   assert.equal(button.clicks, 0, "前置条件：pending 不动");
 
+  const qrSwitch = env.element("button", "qrcode-wrap");
   env.pushDecision(1, "logged-out");
   await env.tick();
   assert.equal(button.clicks, 1, "快照变成 Absent，必须提示一次");
+  env.advance(LONG_ENOUGH_MS);
+  assert.equal(qrSwitch.clicks, 0, "登录方式由用户选择");
 });
 
 test("决策是登出：按钮一出现就弹，且只弹一次", async () => {

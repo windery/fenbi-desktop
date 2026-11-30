@@ -10,7 +10,7 @@
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
  *
  * 题目快捷键（键位在设置页面的「题目快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表，group 是 question）：
- *   作用在鼠标指着的那道题（<app-ti>）上：收藏、草稿、标记本题（题号旁）、展开 / 折叠解析、写笔记（解析页的笔记框）。
+ *   优先作用在鼠标指着的那道题（<app-ti>）上。没有指着题目时，草稿、解析、笔记按阅读位置，收藏和标记本题只提示。
  *   上一题 / 下一题按阅读位置（视口顶上那道题）滚过去；答题卡点页面底部的答题卡。
  *   这道题上没有那个按钮（例如没开「标记」的练习、做题页没有笔记框）就什么都不做，按键照常交给页面。
  * Esc（closeLayer）：关掉开着的放大图、提问老师 / 会员 / 确认弹窗、草稿；焦点在笔记框里时让它失焦（不丢已写的字，
@@ -54,6 +54,7 @@
   var COLLAPSED = "toggle-btn-active";
   /* 顶栏（app-nav-header）的高度留出来，上一题 / 下一题滚过去时题号不被挡住。 */
   var TOP_GAP = 72;
+  var STEP_TARGET_MS = 450;
   var EXPAND_MS = 400;
   /* 点了一个折叠箭头后，等它的状态（class）真的变过来再看下一道，最多等这么久（站点改状态可能晚一拍，
    * 试卷类点一道连带改全部：状态没落地就看下一道，会以为下一道还没改、再点一次又翻回去）。 */
@@ -61,6 +62,7 @@
   var SETTLE_POLL_MS = 60;
 
   var pointer = null;
+  var stepTarget = null;
   var style = null;
 
   function settings() {
@@ -95,6 +97,13 @@
     return hit && hit.closest ? hit.closest(QUESTION) : null;
   }
 
+  function hint(kind) {
+    var ipc = window.__TAURI_INTERNALS__;
+    if (ipc) ipc.invoke("page_hint", { kind: kind, value: 0 }).catch(function () {
+      console.error("题目快捷键提示发送失败", kind);
+    });
+  }
+
   function reducedMotion() {
     try {
       return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -113,22 +122,43 @@
     } catch (e) {}
   }
 
-  /* 上一题 / 下一题：以视口顶上那道题为准（不看鼠标：滚过去之后鼠标底下换了题，再按就会乱跳）。
-   * 上一题：顶上那道题的开头已经滚过去了，先回到它的开头；否则到前一道。 */
-  function step(delta) {
-    var all = Array.prototype.slice.call(document.querySelectorAll(QUESTION));
-    if (!all.length) return false;
-    var current = 0;
+  /* 第一块还有内容露在顶栏下方的题目。它也可能还在视口下方。 */
+  function readingIndex(all) {
     for (var i = 0; i < all.length; i++) {
-      if (all[i].getBoundingClientRect().bottom > TOP_GAP + 1) {
-        current = i;
-        break;
-      }
-      current = i;
+      var rect = all[i].getBoundingClientRect();
+      if (rect.bottom > TOP_GAP + 1 && rect.bottom > rect.top && shown(all[i])) return i;
     }
-    var target = current + delta;
-    if (delta < 0 && all[current].getBoundingClientRect().top < TOP_GAP - 4) target = current;
-    if (target < 0 || target >= all.length) return false;
+    return -1;
+  }
+
+  function readingQuestion() {
+    var all = document.querySelectorAll(QUESTION);
+    var question = all[readingIndex(all)];
+    return question && question.getBoundingClientRect().top < window.innerHeight ? question : null;
+  }
+
+  function forgetStep() {
+    stepTarget = null;
+  }
+
+  /* 连按时以正在滚向的题为起点。手动滚动、题目被替换或超过连按间隔后，重新按阅读位置算。 */
+  function step(delta) {
+    var all = document.querySelectorAll(QUESTION);
+    if (!all.length) return false;
+    var target;
+    if (stepTarget && Date.now() < stepTarget.until && all[stepTarget.index] === stepTarget.question) {
+      target = stepTarget.index + delta;
+    } else {
+      var current = readingIndex(all);
+      if (current < 0) current = all.length - 1;
+      target = current + delta;
+      if (delta < 0 && all[current].getBoundingClientRect().top < TOP_GAP - 4) target = current;
+    }
+    if (target < 0 || target >= all.length) {
+      hint(delta < 0 ? "firstQuestion" : "lastQuestion");
+      return false;
+    }
+    stepTarget = { index: target, question: all[target], until: Date.now() + STEP_TARGET_MS };
     ensureStyle();
     all[target].scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
     return true;
@@ -164,11 +194,19 @@
     if (action === "next") return step(1);
     if (action === "answerCard") return click(document.querySelector(ANSWER_CARD));
     var question = questionAtPointer();
+    var pointerOnly = action === "collect" || action === "flag";
+    if (!question && pointerOnly) {
+      if (document.querySelector(QUESTION)) hint("hoverQuestion");
+      return false;
+    }
+    if (!question) question = readingQuestion();
     if (!question) return false;
     if (action === "note") return editNote(question);
     var button = question.querySelector(BUTTONS[action]);
     if (action === "solution" && button) userToggled(button);
-    return click(button);
+    if (!click(button)) return false;
+    if (pointerOnly) hint(action === "collect" ? "collected" : "flagged");
+    return true;
   }
 
   /* Esc：焦点在笔记框里就让它失焦；否则点开着的弹层自己的关闭按钮。 */
@@ -192,6 +230,8 @@
     if (!current.shortcuts || !current.shortcuts.question) return;
     var keys = KEYS.bindings(current, MAC);
     var action = KEYS.match(e, keys, "question");
+    // 已改绑成上一题 / 下一题的方向键或翻页键也可以连按。
+    if (stepTarget && !action && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) forgetStep();
     if (!action || KEYS.typing(e) || KEYS.inLayer(e.target) || KEYS.inLayer(document.activeElement) || openCloser()) return;
     if (runQuestion(action)) {
       e.preventDefault();
@@ -309,6 +349,9 @@
   });
 
   var PASSIVE = { capture: true, passive: true };
+  window.addEventListener("wheel", forgetStep, PASSIVE);
+  window.addEventListener("touchmove", forgetStep, PASSIVE);
+  window.addEventListener("pointerdown", forgetStep, PASSIVE);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keydown", onKeyDownLate, false);
   window.addEventListener("click", onClick, PASSIVE);

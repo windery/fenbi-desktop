@@ -44,14 +44,6 @@
   var TARGET_URL = __TARGET_URL__;
   var DEBUG = __DEBUG__;
 
-  /* 弹登录框后是否自动切到扫码登录。
-   * 默认 false：停在站点默认的短信验证码登录（用户要哪种自己点）。
-   * 想要桌面端扫码免输手机号就改成 true。 */
-  var OPEN_QR = false;
-
-  /* 切到扫码后等二维码渲染出来的时间 */
-  var QR_RENDER_DELAY_MS = 900;
-
   /* 收到有效 logged-out 结果后，按钮尚未渲染时每 250ms 重试，最多 24 次。 */
   var LOGIN_BTN_RETRY_MS = 250;
   var LOGIN_BTN_RETRIES = 24; // 最多约 6 秒
@@ -314,7 +306,7 @@
    * 不让按键漏给站点（站点自己没有任何全局 keydown 处理，实测）。
    * 用户把某个动作改成不带 ⌘ / Ctrl / Alt 的键时，焦点在输入框里不拦（不然打不了字）。
    * 会离开当前文档的四个（返回、前进、刷新、回题库）在多行输入（文本框、可编辑区域，例如解析页的笔记框）里
-   * 一律不拦不执行：按错一下没保存的笔记就没了（WP-86 #3，⇧⌘Z 当时还能绑成刷新）。
+   * 只提示先保存；改绑为打字用的裸键时仍安静地交给输入框。
    * 只认用户真的按的键（isTrusted）：页面脚本造的键盘事件不能借包装层刷新、跳走。
    * Rust 会推设置的粉笔文档，在收到这个文档的第一次推送（page-settings.js 的 ready）之前不响应：
    * 改键后整页重载，新文档一开始拿到的是启动时那份旧键位（WP-86 建议 2）。不推设置的文档按启动时那份。
@@ -350,8 +342,17 @@
         if (pageSettings && pushed && !pageSettings.ready()) return;
         var bound = keys.bindings(pageSettings ? pageSettings.get() : null, mac);
         var action = keys.match(e, bound, "toolbar");
-        if (!action || (keys.plain(bound[action]) && keys.typing(e))) return;
-        if (LEAVES_PAGE[action] && keys.multiline(e)) return;
+        if (!action) return;
+        var plainInput = keys.plain(bound[action]) && keys.typing(e);
+        if (LEAVES_PAGE[action] && keys.multiline(e)) {
+          // F5 等功能键不会输入文字；字母、空格和编辑键继续让给输入框。
+          if (!plainInput || /^F\d+$/.test(e.code)) {
+            var pending = invoke("page_hint", { kind: "leaveBlocked", value: 0 });
+            if (pending) pending.catch(function (err) { log("leaveBlocked hint failed", String(err)); });
+          }
+          return;
+        }
+        if (plainInput) return;
         e.preventDefault();
         e.stopPropagation();
         log("shortcut: " + action);
@@ -555,15 +556,6 @@
     markRequested();
     log("open login modal", reason);
     btn.click();
-
-    if (!OPEN_QR) return;
-    setTimeout(function () {
-      var qr = document.querySelector(".qrcode-wrap");
-      if (qr) {
-        qr.click();
-        log("switched to qr login", reason);
-      }
-    }, QR_RENDER_DELAY_MS);
   }
 
   /* 应用一条决策：seq 必须严格前进，较旧/重复的结果丢弃。 */
