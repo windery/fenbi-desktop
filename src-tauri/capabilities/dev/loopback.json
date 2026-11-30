@@ -10,6 +10,8 @@
   "permissions": [
     "allow-wrapper-commands",
     "allow-toggle-toolbar",
+    "allow-toggle-settings",
+    "allow-page-hint",
     "allow-debug-logout"
   ],
   "webviews": [

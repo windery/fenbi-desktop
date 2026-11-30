@@ -44,14 +44,6 @@
   var TARGET_URL = __TARGET_URL__;
   var DEBUG = __DEBUG__;
 
-  /* 弹登录框后是否自动切到扫码登录。
-   * 默认 false：停在站点默认的短信验证码登录（用户要哪种自己点）。
-   * 想要桌面端扫码免输手机号就改成 true。 */
-  var OPEN_QR = false;
-
-  /* 切到扫码后等二维码渲染出来的时间 */
-  var QR_RENDER_DELAY_MS = 900;
-
   /* 收到有效 logged-out 结果后，按钮尚未渲染时每 250ms 重试，最多 24 次。 */
   var LOGIN_BTN_RETRY_MS = 250;
   var LOGIN_BTN_RETRIES = 24; // 最多约 6 秒
@@ -281,7 +273,6 @@
 
   var pageSettings = window.__fenbiSettings || null;
   var keys = window.__fenbiKeys;
-  var isMacPlatform = keys.isMac, shortcutAction = keys.action;
 
   var host = location.hostname;
   var isFenbi = /(^|\.)fenbi\.com$/i.test(host);
@@ -307,17 +298,25 @@
   /* ------------------------------------------------------------------ *
    * 键盘快捷键
    *
-   * WebView 没有浏览器 chrome，所以自己实现。五个动作与顶部横栏一一对应：
-   *   macOS            Windows / Linux
-   *   Cmd+[            返回上一页
-   *   Cmd+]            前进
-   *   Cmd+⇧+[          回题库目录页
-   *   Cmd+R            刷新
-   *   Cmd+⇧+B          展开 / 收起工具横栏
-   * 键位本身写在 toolbar/shortcuts.js 的 KEY_BINDINGS 里（按钮上的提示由同一张表生成，不会走偏）。
+   * WebView 没有浏览器 chrome，所以自己实现。六个动作与顶部工具栏一一对应：返回上一页、前进、回题库目录页、
+   * 刷新、展开 / 收起工具栏、打开 / 关闭设置。默认键位（mac ⌘[ / ⌘] / ⌘⇧[ / ⌘R / ⌘⇧B / ⌘,，Windows / Linux Alt+← / Alt+→ /
+   * Ctrl+Shift+[ / Ctrl+R / Ctrl+Shift+B / Ctrl+,）写在 toolbar/shortcuts.js 的快捷键表里，用户可在设置页面的「工具栏快捷键」一组里改，
+   * 改过的随设置推过来（__fenbiSettings）；按钮上的提示由同一张表和同一份设置生成，不会走偏。
    * 用捕获阶段监听，在站点自己的按键处理之前拿到事件，并 preventDefault，
    * 不让按键漏给站点（站点自己没有任何全局 keydown 处理，实测）。
+   * 用户把某个动作改成不带 ⌘ / Ctrl / Alt 的键时，焦点在输入框里不拦（不然打不了字）。
+   * 会离开当前文档的四个（返回、前进、刷新、回题库）在多行输入（文本框、可编辑区域，例如解析页的笔记框）里
+   * 提示先保存。笔记失焦后如果站点仍显示保存栏，也拦下导航。改绑为打字用的裸键时仍安静地交给输入框。
+   * 只认用户真的按的键（isTrusted）：页面脚本造的键盘事件不能借包装层刷新、跳走。
+   * Rust 会推设置的粉笔文档，在收到这个文档的第一次推送（page-settings.js 的 ready）之前不响应：
+   * 改键后整页重载，新文档一开始拿到的是启动时那份旧键位（WP-86 建议 2）。不推设置的文档按启动时那份。
    * ------------------------------------------------------------------ */
+
+  var LEAVES_PAGE = { back: true, forward: true, reload: true, catalog: true };
+  /* 和 settings.rs 的 push_allowed 同一条：https 的粉笔域名；诊断开关开着时另外放行回环地址上的 http 假站点
+   * （Rust 只在 debug 构建推回环地址；release 开 FENBI_DEBUG=1 时这里会一直等，已知现象见 CONTRIBUTING「排查」）。 */
+  var pushed =
+    location.protocol === "https:" ? isFenbi : DEBUG && location.protocol === "http:" && isLocalTest;
 
   function runShortcut(action) {
     if (action === "back") {
@@ -328,19 +327,37 @@
       location.reload();
     } else if (action === "catalog") {
       if (location.href !== TARGET_URL) location.assign(TARGET_URL);
-    } else if (action === "toggle") {
-      var pending = invoke("toggle_toolbar");
-      if (pending) pending.catch(function (err) { log("toolbar toggle failed", String(err)); });
+    } else if (action === "toggle" || action === "settings") {
+      var pending = invoke(action === "toggle" ? "toggle_toolbar" : "toggle_settings");
+      if (pending) pending.catch(function (err) { log("toolbar " + action + " failed", String(err)); });
     }
   }
 
   function installShortcuts() {
-    var mac = isMacPlatform();
+    var mac = keys.isMac();
     window.addEventListener(
       "keydown",
       function (e) {
-        var action = shortcutAction(e, mac);
+        if (!e.isTrusted) return;
+        if (pageSettings && pushed && !pageSettings.ready()) return;
+        var bound = keys.bindings(pageSettings ? pageSettings.get() : null, mac);
+        var action = keys.match(e, bound, "toolbar");
         if (!action) return;
+        var plainInput = keys.plain(bound[action]) && keys.typing(e);
+        var multiline = keys.multiline(e);
+        if (LEAVES_PAGE[action] && (multiline || document.querySelector("app-solution-note .solution-note-editor-footer"))) {
+          // F5 等功能键不会输入文字；字母、空格和编辑键继续让给输入框。
+          if (!plainInput || /^F\d+$/.test(e.code)) {
+            if (!multiline) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+            var pending = invoke("page_hint", { kind: "leaveBlocked", value: 0 });
+            if (pending) pending.catch(function (err) { log("leaveBlocked hint failed", String(err)); });
+          }
+          return;
+        }
+        if (plainInput) return;
         e.preventDefault();
         e.stopPropagation();
         log("shortcut: " + action);
@@ -544,15 +561,6 @@
     markRequested();
     log("open login modal", reason);
     btn.click();
-
-    if (!OPEN_QR) return;
-    setTimeout(function () {
-      var qr = document.querySelector(".qrcode-wrap");
-      if (qr) {
-        qr.click();
-        log("switched to qr login", reason);
-      }
-    }, QR_RENDER_DELAY_MS);
   }
 
   /* 应用一条决策：seq 必须严格前进，较旧/重复的结果丢弃。 */

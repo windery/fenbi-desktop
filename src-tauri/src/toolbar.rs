@@ -32,11 +32,9 @@ impl View {
         true
     }
 
-    /// 返回有没有真的切换。收起时没有齿轮，所以收起时打不开设置页面。
+    /// 返回有没有真的切换。收起时也能开（快捷键 ⌘, / Ctrl+,，WP-96）：设置页面撑满窗口，和收没收起无关；
+    /// 关掉后回到原来的收起 / 展开状态。
     fn toggle_settings(&mut self) -> bool {
-        if self.collapsed && !self.settings_open {
-            return false;
-        }
         self.revision += 1;
         self.settings_open = !self.settings_open;
         true
@@ -61,10 +59,6 @@ impl ToolbarState {
             }),
             target: target.into(),
         }
-    }
-
-    pub fn settings_open(&self) -> bool {
-        self.view.lock().is_ok_and(|view| view.settings_open)
     }
 }
 
@@ -173,9 +167,12 @@ pub async fn toolbar_action(
 
 /// 开关设置页面。开着时工具栏 WebView 撑满窗口、拿走键盘焦点（Esc 由它收），
 /// 粉笔页面挪到窗口之外；关掉时摆回原样、焦点还给粉笔页面。不碰粉笔页面的内容。
+/// 粉笔页面里按「打开 / 关闭设置」快捷键也走这里（init.js；设置页面开着时焦点在工具栏，页面收不到键）。
 #[tauri::command]
 pub async fn toggle_settings(webview: Webview, app: tauri::AppHandle) -> Result<(), String> {
-    require_toolbar(webview.label())?;
+    if !matches!(webview.label(), CONTENT | TOOLBAR) {
+        return Err("未知的 WebView".into());
+    }
     let handle = app.clone();
     app.run_on_main_thread(move || {
         let state = handle.state::<ToolbarState>();
@@ -186,10 +183,9 @@ pub async fn toggle_settings(webview: Webview, app: tauri::AppHandle) -> Result<
             }
             view.settings_open
         };
-        // 打开设置页面就算看过了新版：红点消失，出了更高的版本再亮。
-        if open {
-            handle.state::<super::update::UpdateState>().mark_seen();
-        }
+        // 打开设置页面不再直接算「看过了新版」：粉笔页面也能调这条命令（快捷键入口），
+        // 页面脚本一开一关就能把新版标成已读。改由本地工具栏在新版那一行真的显示了一会儿后
+        // 调 `mark_update_seen`（WP-96 深审 #1）。
         if let Some(window) = handle.get_window(super::WINDOW_LABEL)
             && let Err(e) = layout(&window)
         {
@@ -205,19 +201,105 @@ pub async fn toggle_settings(webview: Webview, app: tauri::AppHandle) -> Result<
     .map_err(|e| e.to_string())
 }
 
-fn action_script(action: &str, target: &str) -> Result<String, String> {
-    match action {
-        "back" => Ok("history.back()".into()),
-        "forward" => Ok("history.forward()".into()),
-        "reload" => Ok("location.reload()".into()),
-        "catalog" => {
-            let target = serde_json::to_string(target).map_err(|e| e.to_string())?;
-            Ok(format!(
-                "if (location.href !== {target}) location.assign({target})"
-            ))
-        }
-        _ => Err("未知的工具栏操作".into()),
+/// 粉笔页面里的操作在工具栏状态位上回一句话（WP-96「按下去有回应」）。只收固定的几种 `kind` 和一个小整数，
+/// 文案全在本地工具栏（`toolbar.js` 的 `HINTS`）里按当前键位拼：页面脚本（包括粉笔站点自己的脚本）
+/// 没法借这条命令往可信的工具栏上写任意文字。和 `toolbar.js` 的 `HINTS` 一一对应，测试锁住。
+pub const PAGE_HINTS: &[&str] = &[
+    // 划词标记（highlight.js）
+    "marksHidden",
+    "marksShown",
+    "penColor",
+    "markUndone",
+    "nothingToUndo",
+    "questionCleared",
+    // 题目快捷键（question-actions.js）
+    "hoverQuestion",
+    "firstQuestion",
+    "lastQuestion",
+    "collected",
+    "flagged",
+    // 写笔记时离开页面（init.js 的快捷键、工具栏按钮）
+    "leaveBlocked",
+    "leaveConfirm",
+];
+
+/// `value` 的上限：颜色序号、清掉的处数，用不到更大的。
+const HINT_VALUE_MAX: u32 = 999;
+
+fn hint_script(kind: &str, value: u32) -> Result<String, String> {
+    if !PAGE_HINTS.contains(&kind) {
+        return Err("未知的提示".into());
     }
+    let literal = serde_json::to_string(kind).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "window.__fenbiShowHint && window.__fenbiShowHint({literal}, {});",
+        value.min(HINT_VALUE_MAX)
+    ))
+}
+
+/// 在工具栏状态位上显示一种固定提示（Rust 自己也用，例如以后的站外链接提示）。
+pub fn show_hint(app: &tauri::AppHandle, kind: &str, value: u32) -> Result<(), String> {
+    let script = hint_script(kind, value)?;
+    if let Some(view) = app.get_webview(TOOLBAR) {
+        view.eval(script).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 粉笔页面：在工具栏上回一句固定提示。只认 main WebView。
+#[tauri::command]
+pub fn page_hint(
+    webview: Webview,
+    app: tauri::AppHandle,
+    kind: String,
+    value: Option<u32>,
+) -> Result<(), String> {
+    if webview.label() != CONTENT {
+        return Err("仅粉笔页面可调用此命令".into());
+    }
+    show_hint(&app, &kind, value.unwrap_or(0))
+}
+
+fn action_script(action: &str, target: &str) -> Result<String, String> {
+    if !matches!(action, "back" | "forward" | "reload" | "catalog") {
+        return Err("未知的工具栏操作".into());
+    }
+    let args = serde_json::to_string(&[action, target]).map_err(|e| e.to_string())?;
+    let script = r#"(function ([action, target]) {
+      function hasDraft(field) {
+        if (!field) return false;
+        if (field.tagName === "TEXTAREA") return field.textLength > 0;
+        if (!field.isContentEditable) return false;
+        // 空编辑器常有占位的 <br>。只看文字节点长度和媒体元素，不取正文。
+        const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          if (walker.currentNode.length) return true;
+        }
+        return !!field.querySelector("img,video,audio,hr");
+      }
+      if (action === "catalog" && location.href === target) return;
+      // 站点在编辑时才渲染保存栏，改过的笔记失焦后仍保留它。
+      const field = document.querySelector("app-solution-note .solution-note-editor-footer") ||
+        (hasDraft(document.activeElement) ? document.activeElement : null);
+      if (field) {
+        const last = window.__fenbiPendingLeave;
+        const now = performance.now();
+        if (!last || last.action !== action || last.field !== field || now >= last.until) {
+          window.__fenbiPendingLeave = { action, field, until: now + 3000 };
+          window.__TAURI_INTERNALS__?.invoke("page_hint", { kind: "leaveConfirm", value: 0 })
+            .catch(() => console.error("离开页面提示发送失败"));
+          return;
+        }
+      }
+      delete window.__fenbiPendingLeave;
+      switch (action) {
+        case "back": history.back(); break;
+        case "forward": history.forward(); break;
+        case "reload": location.reload(); break;
+        case "catalog": location.assign(target); break;
+      }
+    })"#;
+    Ok(format!("{script}({args})"))
 }
 
 fn heights(total: f64, collapsed: bool) -> (f64, f64) {
@@ -384,24 +466,141 @@ mod tests {
         assert!(state.toggle_settings());
         assert!(!state.settings_open);
         assert_eq!(state.revision, 2);
-        // 收起时没有齿轮，不能打开。
+        // 收起时也能用快捷键打开；关掉后还是收起的。
         let mut collapsed = view(true, false);
-        assert!(!collapsed.toggle_settings());
-        assert_eq!(collapsed, view(true, false));
+        assert!(collapsed.toggle_settings());
+        assert!(collapsed.settings_open && collapsed.collapsed);
+        assert!(collapsed.toggle_settings());
+        assert!(!collapsed.settings_open && collapsed.collapsed);
+        // 收起时开着设置页面，工具栏 WebView 照样撑满窗口。
+        assert_eq!(frames(880.0, view(true, true)).0, (0.0, 880.0));
+    }
+
+    #[test]
+    fn page_hints_only_accept_known_kinds_and_small_numbers() {
+        assert!(hint_script("<img onerror=alert(1)>", 0).is_err());
+        assert!(hint_script("", 0).is_err());
+        let script = hint_script("questionCleared", 5).unwrap();
+        assert_eq!(
+            script,
+            "window.__fenbiShowHint && window.__fenbiShowHint(\"questionCleared\", 5);"
+        );
+        assert!(
+            hint_script("penColor", u32::MAX)
+                .unwrap()
+                .contains(", 999);")
+        );
+    }
+
+    #[test]
+    fn page_hint_kinds_match_toolbar_texts() {
+        let toolbar = include_str!("../toolbar/toolbar.js");
+        let start = toolbar
+            .find("var HINTS = {")
+            .expect("toolbar.js 里要有 HINTS 表");
+        let end = start
+            + toolbar[start..]
+                .find("\n  };")
+                .expect("HINTS 表要以 `  };` 收尾");
+        let block = &toolbar[start..end];
+        let kinds: Vec<&str> = block
+            .lines()
+            .filter_map(|line| line.trim().split_once(':').map(|(k, _)| k.trim()))
+            .filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric()))
+            .collect();
+        assert_eq!(
+            kinds, PAGE_HINTS,
+            "toolbar.js 的 HINTS 和 PAGE_HINTS 要一一对应、顺序一致"
+        );
     }
     #[test]
-    fn catalog_action_encodes_url_as_data_and_keeps_history() {
-        let target = "https://www.fenbi.com/?q=\";alert(1)//";
-        let script = action_script("catalog", target).unwrap();
-        let literal = serde_json::to_string(target).unwrap();
+    fn toolbar_navigation_protects_drafts_and_passes_the_catalog_url_as_data() {
+        let target = "https://www.fenbi.com/?q=\"引号\\#目录";
+        let scripts: serde_json::Map<_, _> = ["back", "forward", "reload", "catalog"]
+            .map(|action| {
+                (
+                    action.to_owned(),
+                    action_script(action, target).unwrap().into(),
+                )
+            })
+            .into_iter()
+            .collect();
+        // 执行真正交给 WebView 的脚本，观察导航次数、目标和提示。编辑器只暴露长度。
+        let test = r#"
+          import assert from 'node:assert/strict';
+          import vm from 'node:vm';
+          import { bootBlurredNote } from '../tests/support/boot.mjs';
+          const [scripts, target] = JSON.parse(process.argv[1]);
+          const events = [];
+          let now = 0;
+          const field = { tagName: 'TEXTAREA', textLength: 1 };
+          const rich = { isContentEditable: true, lengths: [0, 5], querySelector: () => null };
+          const document = {
+            activeElement: field,
+            querySelector: () => null,
+            createTreeWalker(el) {
+              const nodes = el.lengths.map(length => ({ length }));
+              return { nextNode() { return this.currentNode = nodes.shift(); } };
+            },
+          };
+          const page = {
+            document, NodeFilter: { SHOW_TEXT: 4 }, performance: { now: () => now },
+            window: { __TAURI_INTERNALS__: { async invoke(command, args) {
+              events.push([command, args.kind, args.value]);
+            } } },
+            history: { back: () => events.push('back'), forward: () => events.push('forward') },
+            location: { href: 'about:blank', reload: () => events.push('reload'), assign: url => events.push(url) },
+          };
+          const confirm = ['page_hint', 'leaveConfirm', 0];
+          function click(action, expected) {
+            vm.runInNewContext(scripts[action], page);
+            assert.deepEqual(events.splice(0), [expected], action);
+          }
+          for (const [action, destination] of Object.entries({ back: 'back', forward: 'forward', reload: 'reload', catalog: target })) {
+            for (const editor of [field, rich]) {
+              document.activeElement = editor;
+              click(action, confirm);
+              now += 2999;
+              click(action, destination);
+            }
+          }
+          click('back', confirm);
+          click('reload', confirm);
+          click('back', confirm);
+          now += 3001;
+          click('back', confirm);
+          click('back', 'back');
+          for (const empty of [{ tagName: 'TEXTAREA', textLength: 0 }, { ...rich, lengths: [] },
+                               { tagName: 'INPUT', value: 'single line' }, null]) {
+            document.activeElement = empty;
+            click('reload', 'reload');
+          }
+          page.location.href = target;
+          vm.runInNewContext(scripts.catalog, page);
+          assert.deepEqual(events, []);
+
+          const { env, save } = await bootBlurredNote();
+          assert.equal(env.document.activeElement, env.document.body);
+          env.evalScript(scripts.reload);
+          assert.equal(env.reloads.length, 0, 'Esc 失焦后的第一次刷新只提示');
+          assert.deepEqual(env.calls.at(-1), { command: 'page_hint', args: { kind: 'leaveConfirm', value: 0 } });
+          env.evalScript(scripts.reload);
+          assert.equal(env.reloads.length, 1, '再点同一按钮才离开');
+          save.click();
+          env.evalScript(scripts.reload);
+          assert.equal(env.reloads.length, 2, '站点保存后一次刷新即可离开');
+        "#;
+        let output = std::process::Command::new("node")
+            .arg("--input-type=module")
+            .arg("-e")
+            .arg(test)
+            .arg(serde_json::json!([scripts, target]).to_string())
+            .output()
+            .expect("运行工具栏脚本测试需要 Node.js");
         assert!(
-            script.contains(&format!("location.assign({literal})")),
-            "{script}"
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
         );
-        assert!(
-            script.contains(&format!("location.href !== {literal}")),
-            "already at the catalog must be a no-op: {script}"
-        );
-        assert!(!script.contains("location.replace("), "{script}");
     }
 }

@@ -14,7 +14,9 @@
     "allow-feature-settings",
     "allow-save-feature-settings",
     "allow-clear-practice-marks",
+    "allow-marks-summary",
     "allow-check-update",
+    "allow-mark-update-seen",
     "allow-open-release-page"
   ]
 }

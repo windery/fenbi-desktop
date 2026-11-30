@@ -1,7 +1,8 @@
 /* 粉笔刷题 wrapper —— 做题页的划词标记
  *
  * 由 src-tauri/src/lib.rs 和 init.js 一起拼进 initialization_script，每个粉笔页面都带，
- * 但只在 spa.fenbi.com 的做题页生效：每次操作时按当前地址判断（站点是 SPA，换页不重载）。
+ * 但只在 spa.fenbi.com 的做题页（和设置里开着「解析页显示标记」时它的解析页）生效：每次操作时按当前地址判断
+ * （站点是 SPA，换页不重载）。
  *
  * 边界（AGENTS.md「包装层的边界」、docs/adr/0004）：
  *   - 只用 CSS Custom Highlight API（CSS.highlights / Highlight / Range）叠底色，
@@ -24,17 +25,27 @@
  *   - 焦点在输入框、文本框、可编辑区域里，或在站点的弹层（对话框、弹窗）里时一律不拦键、不标记；
  *     只在真的生效时 preventDefault。右键只在点中的就是那处标记所在的题目时才处理。
  *
- * 操作（键位和颜色都在设置页面里改，见 settings.rs 的 highlight）：
+ * 操作（键位在设置页面的「划词标记」一组里改，定义在 toolbar/shortcuts.js 的快捷键表；颜色在「划词标记」一组）：
  *   拖选题目文字松手          按当前笔色标记，并取消选区让底色露出来；这次拖选不再触发站点的点击（不会误选选项）。
  *                           设置成「选中后按键标记」时改成选中后按标记键（默认 H）；
  *                           那时没有选区、鼠标停在一处标记上按标记键，给这处换下一种颜色
  *   右键点一处标记            删掉这一处，不弹菜单；不在标记上的右键照常
  *   Shift+右键点一处标记      这一处换下一种颜色（3 色循环）
- *   切换笔色键（默认 C）       之后新标的用下一种颜色
- *   显示 / 隐藏键（默认 V）    隐藏全部标记（数据留着），再按恢复；隐藏时别的操作都不生效
- *   Shift+Delete / Shift+Backspace
+ *   按住 ⌥ / Alt 拖选          不标记，原生选区留着（只想选字、复制时用）
+ *   松手标记后按 ⌘C / Ctrl+C   复制刚标的那段文字（见 offerCopy）
+ *   切换标记颜色键（默认 C）       之后新标的用下一种颜色
+ *   显示 / 隐藏键（默认 V）    隐藏全部标记（数据留着），再按恢复；隐藏时又拖选松手（或按键模式下选中按标记键）
+ *                           就自动恢复显示并照常标上，别的操作在隐藏时不生效
+ *   清除本题标记键（默认 mac Shift+⌫、Windows / Linux Shift+Delete）
  *                           清掉鼠标所在那道题的全部标记；页面上找不到题目容器
  *                           （站点改版）时只清掉本页画着的，不动存档
+ *   撤销键（默认 ⌘Z / Ctrl+Z）  回到上一步：标记、右键删除、Shift+右键换色、清本题、按键换色各算一步，
+ *                           每份练习在内存里留最近 20 步（只留题号 + 偏移 + 颜色的数字记录）
+ * 按键有回应：显示 / 隐藏、换笔色、清本题、撤销经 Rust 的 page_hint 在工具栏上回一句固定提示（文案在 toolbar.js 的 HINTS）。
+ * 鼠标指着草稿纸或弹层时，清本题、标记键、撤销都不动、不拦键（草稿纸整幅盖在题干上，按键是给它的）。
+ * 解析页（/ti/exam/solution/<id>，和练习页同一个 id、同一份标记）：做题时的标记照样画出来，也能接着标、删、换色，
+ * 存回同一份练习。只在用选择题组件（app-solution-choice）画的题目里生效：选择题在两边的题号、标题和题干选项一模一样
+ * （题内偏移对得上），解析、统计都排在题干后面；别的题型两边的组件不同，偏移未必对得上，不画、不标。
  * 鼠标离开这个 WebView（移到工具栏、窗口外）或窗口失焦后，悬停类按键都不再生效。
  */
 (function () {
@@ -46,20 +57,35 @@
   var source = window.__fenbiSettings;
   if (!source) return;
   var invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+  /* 快捷键表（toolbar/shortcuts.js，lib.rs 拼在这个脚本前面）。 */
+  var KEYS = window.__fenbiKeys;
+  if (!KEYS) return;
+  var MAC = KEYS.isMac();
 
-  /* 做题页：2026-11-28 在真实页面上核实过的两种地址（spa.fenbi.com）。
+  /* 做题页：2026-11-28 在真实页面上核实过的两种地址（spa.fenbi.com），加上练习的解析页。
    *   /ti/exam/exercise/<id>   练习（从「练习历史 → 继续做题」进入）
+   *   /ti/exam/solution/<id>   这份练习的解析页：交卷后站点 navigate(["exam/solution", key])，key 和练习页同一个
+   *                            （2026-11-29 读站点脚本核实），所以算同一份练习「exercise:<id>」
    *   /ti/memorize/<id>        背题
    * 路径必须正好是一个 id（字母、数字、_、-，最长 64；允许结尾的 /，查询串不看）。/tiku 下的旧做题页没有核实，不写。
    * 这是 marks.rs 的 practice_of 同一条规则的页面侧副本（Rust 那边才是权威，按调用方地址认定练习），
    * tests/fixtures/practice-urls.json 锁住两边一致。存标记时「exercise:<id>」「memorize:<id>」分开。 */
-  var PRACTICE_PATH = /^\/ti\/(exam\/exercise|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/;
+  var PRACTICE_PATH = /^\/ti\/(exam\/exercise|exam\/solution|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/;
+  /* 解析页上划词只在选择题里生效（见文件头）。 */
+  var REVIEW_SCOPE = "app-solution-choice";
 
   /* 一道题的容器：做题页上每道题一个 <app-ti>，整页是长列表（实测 15 题 15 个）。 */
   var QUESTION_SELECTOR = "app-ti";
 
-  /* 文字颜色固定成深色，站点切到深色主题时底色上的字照样读得清。 */
-  var TEXT_COLOR = "#1f2328";
+  /* 底色上的字色按底色亮度定：浅底用深字、深底用白字（用户把标记颜色调深时字照样读得清，不跟站点主题走）。 */
+  var DARK_TEXT = "#1f2328";
+  var LIGHT_TEXT = "#ffffff";
+  /* 亮度（0.299r + 0.587g + 0.114b，0–255）低于这个就算深底。 */
+  var DARK_BACKGROUND = 145;
+  /* 每份练习在内存里留几步可撤销的快照。 */
+  var UNDO_LIMIT = 20;
+  /* 松手标记后按复制键：把刚标的那段塞回选区，最多等这么久等浏览器复制（见 offerCopy）。 */
+  var COPY_WAIT_MS = 1000;
   var HOVER_LINE = "underline 2px #e8590c";
   var NAMES = ["fenbi-mark-1", "fenbi-mark-2", "fenbi-mark-3"];
   var HOVER_NAME = "fenbi-mark-hover";
@@ -67,11 +93,9 @@
   var SHOW_TEXT = 4;
   /* 隔多久看一次：地址变了没有（站点用 pushState 换页不发事件），还有没恢复上的标记要不要再找。 */
   var WATCH_MS = 500;
-  /* 站点弹层：role / aria-modal / <dialog>，或标签名、class 带这些词（实测有 login-web-modal、
-   * fb-qrcode-login-modal、buy-member-app-popup）。焦点或点击落在里面时划词一律让路。 */
-  var LAYER_WORD = /modal|dialog|popup|overlay/i;
-
   var settings = source.get().highlight;
+  /* 当前这一页：{ practice, review }（review = 解析页），不在做题页为 null。练习相同、换了页（练习页交卷到解析页）也算换页。 */
+  var view = null;
   /* 当前页面的全部标记：{ range, origin, color, spot }。range 是活的 Range（浏览器画它、取它的矩形），
    * origin 是标记时的四个边界，用来认出站点改过节点；color 是颜色下标；
    * spot 是 { q: 第几道题, start, end: 题内文字偏移 }，存盘和站点重绘后恢复用（算不出来时为 null）。 */
@@ -105,10 +129,12 @@
   /* Rust 那边的存储代次：读回来时拿到，写入时带上；「清除全部」后 Rust 推来新代次。 */
   var generation = 0;
   var lastPath = null;
-  /* known：地址还没变时最后一次看到的题目容器（每次题目有增删、而地址还是上次那个时更新）。
+  /* known：地址还没变时最后一次看到的题目容器（每次题目有增删、而地址还是上次那个时更新，过渡中也照样更新）。
    * 换练习时其中还挂在页面上的就是上一页的（stale）。它们全部卸下、或出现了不在这里面的新题目之前，
    * 算「过渡中」（waiting）：不恢复、不标、不删改、不写。新题目出现后旧的还没卸下时，旧的不算题目。
-   * 站点在改地址的同一刻就换好了题目（换练习前没来得及看一眼）时，换上的不在 known 里，不会被当成旧的。 */
+   * 站点在改地址的同一刻就换好了题目（换练习前没来得及看一眼）时，换上的不在 known 里，不会被当成旧的。
+   * 过渡中也要记：A 换视图的过渡里 A 新视图的题目挂上了、页面还没检查，地址又先切到 B 时，
+   * 这些题目是上一页的；不记下来就会被当成 B 的，B 的存档画到它们上面，在上面清本题会删掉 B 的存档（WP-91）。 */
   var known = [];
   var stale = null;
   var waiting = false;
@@ -118,15 +144,38 @@
   /* 本次左键手势：按下时的选区边界。松手时选区和它不一样，才是这次拖出来的。 */
   var press = null;
   var suppressClick = false;
+  /* 撤销栈：每一步只记这一步实际改了哪些记录（records() 的格式，只有数字）：{ added, removed }。
+   * 不存整份快照：读档回执晚于这一步时，快照里没有读回来的旧记录，回到快照会把它们一起删掉（PR #22 第 1 轮 #1）。
+   * 只属于当前练习，换练习、清除全部时清空。 */
+  var undoStack = [];
+  /* 松手即标记时刚标上的那段（Range）：之后按系统复制键时塞回选区让浏览器原生复制。下次按下鼠标、换页、清除时忘掉。 */
+  var copyable = null;
 
-  function practiceOf(path) {
+  /* 地址 → { practice, review }；解析页在设置里关了「解析页显示标记」时不算。 */
+  function pageOf(path) {
     var match = PRACTICE_PATH.exec(path);
     if (!match) return null;
-    return (match[1] === "memorize" ? "memorize:" : "exercise:") + match[2];
+    var review = match[1] === "exam/solution";
+    if (review && !settings.review) return null;
+    return { practice: (match[1] === "memorize" ? "memorize:" : "exercise:") + match[2], review: review };
+  }
+
+  function practiceOf(path) {
+    var page = pageOf(path);
+    return page ? page.practice : null;
   }
 
   function onPracticePage() {
-    return PRACTICE_PATH.test(location.pathname);
+    return !!pageOf(location.pathname);
+  }
+
+  function samePage(a, b) {
+    return a === b || (!!a && !!b && a.practice === b.practice && a.review === b.review);
+  }
+
+  /* 这道题能不能画、能不能标：解析页上只认选择题。 */
+  function usable(question) {
+    return !view || !view.review || !!(question && question.querySelector && question.querySelector(REVIEW_SCOPE));
   }
 
   /* 换练习后还在过渡中时也不算生效：页面上的题目还是上一份练习的。 */
@@ -146,30 +195,52 @@
     }
   }
 
+  /* 在工具栏上回一句固定提示（toolbar.rs 的 PAGE_HINTS）。只是回应，失败了不影响操作本身，静默忽略。 */
+  function hint(kind, value) {
+    if (!invoke) return;
+    call("page_hint", { kind: kind, value: value || 0 }).then(null, function () {});
+  }
+
   /* ── 画 ─────────────────────────────────────────────── */
+
+  /* 隐藏（或关掉划词）时整条样式清空：几组高亮照旧登记着，只是没有样式就不画。
+   * 不能用 CSS.highlights.delete 拿掉登记：WKWebView 拿掉登记后不重画这些文字，标记一直留在屏幕上，
+   * 按 V 看起来就是「不生效」（WP-84 第 6 点的根因，2026-11-29 在应用内核里实测：登记表从 4 组变成 0 组，底色不消失；
+   * 改写这条样式立刻重画）。 */
+  function textOn(color) {
+    var hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color || "");
+    if (!hex) return DARK_TEXT;
+    var luma = 0.299 * parseInt(hex[1], 16) + 0.587 * parseInt(hex[2], 16) + 0.114 * parseInt(hex[3], 16);
+    return luma < DARK_BACKGROUND ? LIGHT_TEXT : DARK_TEXT;
+  }
 
   function paintStyle() {
     if (!style) return;
+    if (!settings.enabled || hidden) {
+      style.textContent = "";
+      return;
+    }
     var css = "";
     for (var i = 0; i < NAMES.length; i++) {
       css +=
         "::highlight(" + NAMES[i] + ") { background-color: " + settings.colors[i] +
-        "; color: " + TEXT_COLOR + "; }\n";
+        "; color: " + textOn(settings.colors[i]) + "; }\n";
     }
     css += "::highlight(" + HOVER_NAME + ") { text-decoration: " + HOVER_LINE + "; }\n";
     style.textContent = css;
   }
 
-  /* 隐藏 = 把几组高亮从登记表里拿掉（Range 还留在组里），显示时再登记回去。 */
+  /* 显示 / 隐藏只改样式（见 paintStyle）；几组高亮第一次标记时登记一次，之后一直登记着。 */
   function applyVisibility() {
     if (!groups) return;
-    var shown = settings.enabled && !hidden;
-    for (var i = 0; i < NAMES.length; i++) {
-      if (shown) CSSApi.highlights.set(NAMES[i], groups[i]);
-      else CSSApi.highlights.delete(NAMES[i]);
-    }
-    if (shown) CSSApi.highlights.set(HOVER_NAME, hoverGroup);
-    else CSSApi.highlights.delete(HOVER_NAME);
+    paintStyle();
+  }
+
+  function setHidden(value) {
+    hidden = value;
+    if (hidden) setHovered(null);
+    applyVisibility();
+    hint(hidden ? "marksHidden" : "marksShown");
   }
 
   function ensureRegistered() {
@@ -178,13 +249,14 @@
     for (var i = 0; i < NAMES.length; i++) groups.push(new Highlight());
     hoverGroup = new Highlight();
     hoverGroup.priority = 1;
+    for (var j = 0; j < NAMES.length; j++) CSSApi.highlights.set(NAMES[j], groups[j]);
+    CSSApi.highlights.set(HOVER_NAME, hoverGroup);
     try {
       style = document.createElement("style");
       style.setAttribute("data-fenbi-wrapper", "highlight");
       (document.head || document.documentElement).appendChild(style);
     } catch (e) {}
     paintStyle();
-    applyVisibility();
   }
 
   function setHovered(mark) {
@@ -353,6 +425,58 @@
     flush();
   }
 
+  function sameRecord(a, b) {
+    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+  }
+
+  /* list 里有、other 里没有的记录。 */
+  function without(list, other) {
+    return list.filter(function (record) {
+      return !other.some(function (o) {
+        return sameRecord(record, o);
+      });
+    });
+  }
+
+  /* 做一步改动（edit 返回真值才算动过），把这一步前后记录的差压进撤销栈（只留最近 UNDO_LIMIT 步）。
+   * 算不出题号的标记不在记录里，差是空的就不进栈：撤销键不会撤一步看不出变化的。 */
+  function step(edit) {
+    var before = records();
+    var changed = edit();
+    if (!changed) return changed;
+    var after = records();
+    var change = { added: without(after, before), removed: without(before, after) };
+    if (change.added.length || change.removed.length) {
+      undoStack.push(change);
+      if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+    }
+    return changed;
+  }
+
+  /* 撤掉一条记录：画着的就摘掉，还在待恢复里的就拿掉。 */
+  function dropRecord(record) {
+    for (var i = marks.length - 1; i >= 0; i--) {
+      var mark = marks[i];
+      if (sameSpot(mark.spot, record) && mark.color === record[3]) return removeMark(mark);
+    }
+    pending = pending.filter(function (p) {
+      return !sameRecord(p, record);
+    });
+  }
+
+  /* 回到上一步：只逆转这一步自己的改动——拿掉它加的、放回它删的（按偏移重新画上），照常走写盘。
+   * 这一步之外的记录（例如这一步之后才读回来的存档）原样不动。
+   * 算不出题号的标记（站点改版、页面上没有题目容器）不在记录里，撤销不动它们。 */
+  function undo() {
+    var change = undoStack.pop();
+    change.added.forEach(dropRecord);
+    change.removed.forEach(function (record) {
+      pending.push(record.slice());
+    });
+    resolvePending();
+    save();
+  }
+
   /* 把这份练习此刻的整份标记写给 Rust，带上发起时的练习键和代次。同一时间最多一笔在路上：
    * 回执到了再看还有没有没发出的改动，有就按最新整份再发一笔（中间连改几次也只发一笔，不会有回执乱序覆盖）。
    *   - 被 moved 拒（请求在路上时站点换了练习）：那一份丢掉，不留不重试；换练习时 dirty 已经清掉，
@@ -407,6 +531,10 @@
       }
       generation = reply[0];
       loaded = true;
+      /* 读档回来就清空撤销栈：读回之前做的那几步是对着「还没看到存档」的页面做的，跨过读档去撤，
+       * 和读回的存档（同一位置、关掉保存又打开后读回的本页旧写入……）对不上，可能撤掉存档里的东西、写出空列表
+       * （PR #22 审查与深审第 1、2 轮）。读档一般在进页面的几百毫秒内回来，代价只是这段时间里的改动撤不了。 */
+      undoStack = [];
       merge(reply[2]);
       resolvePending();
       flush();
@@ -417,24 +545,50 @@
 
   /* 换了练习（或离开做题页）：清掉页面上的标记，读新练习存的。
    * 地址变之前看到的题目还挂在页面上，那些是上一页的：先进入过渡，等它们卸下或新题目出现。 */
-  function switchPractice(next) {
+  /* samePath：地址没变，只是设置换了（开关「解析页显示标记」）：页面上的题目就是这一页的，不进过渡。
+   * 同一份练习换视图（练习页 ↔ 解析页，练习键不变）：页面此刻的整份标记（画着的 + 没画上的）就是这份练习最新的真相，
+   * 连同「还有没发出的改动」一起带到新视图（carry），代次不变、不重新读档——在路上那笔写的回执还没到时，
+   * 读回来的是那笔之前的旧快照，会丢掉之后新标的、复活之后删掉的（WP-87 #1）。带过来的改动照旧单飞：
+   * 等在路上那笔结算后再按这份整份写出。「清除全部」会清掉带过来的这份（见 __fenbiClearMarks），旧代次的不会再写回。
+   * 换视图前存档还没读回来时，带过来的只是读回前新标的，照旧读档合并。 */
+  /* 上一次换页还在过渡中（unsettled）又换了：这期间挂上的题目可能和地址变化落在同一个任务里，
+   * 观察器回调交付时地址已是新的，没被记进 known（WP-94）。此刻挂着的题目归属说不清，全部当上一页的，
+   * 等新题目出现再算换好——宁可晚画，也不能把这一页的存档画到、写到上一页的题目上。
+   * 没在过渡中时照旧只把 known 里的当旧的：站点改地址的同一刻换好题目是常态（见 #2 的测试）。 */
+  function switchPractice(nextView, samePath) {
+    var next = nextView ? nextView.practice : null;
+    var unsettled = waiting;
+    var carry = next && next === practice && remembering() ? { records: records(), dirty: dirty, loaded: loaded } : null;
+    if (next !== practice) undoStack = [];
+    copyable = null;
     clearLive();
     pending = [];
+    view = nextView;
     practice = next;
     dirty = false;
     loadRun++;
     loadFailed = false;
     stale = null;
     waiting = false;
-    var old = known.filter(function (el) {
-      return el.isConnected;
-    });
+    var old = samePath
+      ? []
+      : unsettled
+        ? Array.prototype.slice.call(document.querySelectorAll(QUESTION_SELECTOR))
+        : known.filter(function (el) {
+            return el.isConnected;
+          });
     if (next && old.length) {
       stale = old;
       waiting = true;
     }
     domChanged = true;
-    loaded = !(next && remembering());
+    if (carry) {
+      pending = carry.records;
+      dirty = carry.dirty;
+      loaded = carry.loaded;
+    } else {
+      loaded = !(next && remembering());
+    }
     if (!loaded) load(next);
   }
 
@@ -471,6 +625,7 @@
       var duplicate = false;
       for (var j = 0; j < marks.length && !duplicate; j++) duplicate = sameSpot(marks[j].spot, record);
       if (duplicate) continue;
+      if (root && !usable(root)) root = null;
       if (root && !index[record[0]]) index[record[0]] = textNodes(root);
       var range = root ? rangeAt(index[record[0]], record[1], record[2]) : null;
       if (range) addMark(range, record[3], { q: record[0], start: record[1], end: record[2] });
@@ -520,7 +675,7 @@
       }
       if (!relevant) return;
       domChanged = true;
-      if (location.pathname === lastPath && !waiting) rememberQuestions();
+      if (location.pathname === lastPath) rememberQuestions();
     });
     observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   }
@@ -533,8 +688,8 @@
     watchDom();
     var samePath = location.pathname === lastPath;
     lastPath = location.pathname;
-    var next = practiceOf(location.pathname);
-    if (next !== practice) switchPractice(next);
+    var next = pageOf(location.pathname);
+    if (!samePage(next, view)) switchPractice(next, samePath);
     if (!observer) domChanged = true;
     if (domChanged) settle();
     if (!waiting && (!observer || !samePath)) rememberQuestions();
@@ -577,9 +732,9 @@
    * （站点改版）时不做这道检查（这时的标记算不出题号，不存盘）。
    * 换练习后新题目已经出来、旧题目还没卸下时，旧题目不算题目（和恢复用的 questions() 同一套）：在上面拖选放行、不标、不写。 */
   function withinOneQuestion(range) {
-    if (!document.querySelector(QUESTION_SELECTOR)) return true;
+    if (!document.querySelector(QUESTION_SELECTOR)) return !(view && view.review);
     var question = closestQuestion(range.startContainer);
-    if (!question || question !== closestQuestion(range.endContainer)) return false;
+    if (!question || question !== closestQuestion(range.endContainer) || !usable(question)) return false;
     return !stale || stale.indexOf(question) < 0;
   }
 
@@ -591,8 +746,11 @@
     for (var i = 0; i < marks.length; i++) {
       if (sameRange(marks[i].range, picked.range)) existing = marks[i];
     }
-    if (!existing) addMark(picked.range.cloneRange(), pen, spotOf(picked.range));
-    else if (recolorSame) nextColor(existing);
+    step(function () {
+      if (!existing) addMark(picked.range.cloneRange(), pen, spotOf(picked.range));
+      else if (recolorSame) nextColor(existing);
+      return true;
+    });
     picked.selection.removeAllRanges();
     save();
     return true;
@@ -604,69 +762,57 @@
     if (picked) return markPicked(picked, true);
     var under = markAtPointer();
     if (!under) return false;
-    nextColor(under);
+    step(function () {
+      nextColor(under);
+      return true;
+    });
     save();
     return true;
   }
 
   /* 「当前题」= 鼠标所在的那道题（<app-ti>）。鼠标不在任何一道题上、或已经离开内容区就不动。
    * 只有指针命中具体某道题，才删这道题存着的标记。页面上一个 <app-ti> 都没有（站点改版，或题目还没画出来）时
-   * 只清掉本页画着的、不写盘：存档里的那些用户看不见，不能被一键抹掉，题目画出来后照常恢复。 */
+   * 只清掉本页画着的、不写盘：存档里的那些用户看不见，不能被一键抹掉，题目画出来后照常恢复。
+   * 返回清掉了几处（0 = 没动）。没有题目容器时清掉的标记算不出题号、不在撤销记录里，这一下不进撤销栈。 */
   function clearQuestion() {
-    if ((!marks.length && !pending.length) || !pointer) return false;
+    if ((!marks.length && !pending.length) || !pointer) return 0;
     if (!questions().length) {
-      if (!marks.length) return false;
+      var live = marks.length;
       clearLive();
-      return true;
+      return live;
     }
-    var target = document.elementFromPoint ? document.elementFromPoint(pointer.x, pointer.y) : null;
-    var question = closestQuestion(target);
-    if (!question) return false;
+    var question = closestQuestion(pointerTarget());
+    if (!question || !usable(question)) return 0;
     var q = Array.prototype.indexOf.call(questions(), question);
-    var removed = false;
-    for (var i = marks.length - 1; i >= 0; i--) {
-      if (question.contains(marks[i].range.startContainer)) {
-        removeMark(marks[i]);
-        removed = true;
+    var removed = step(function () {
+      var count = 0;
+      for (var i = marks.length - 1; i >= 0; i--) {
+        if (question.contains(marks[i].range.startContainer)) {
+          removeMark(marks[i]);
+          count++;
+        }
       }
-    }
-    var before = pending.length;
-    pending = pending.filter(function (record) {
-      return record[0] !== q;
+      var waitingCount = pending.length;
+      pending = pending.filter(function (record) {
+        return record[0] !== q;
+      });
+      return count + waitingCount - pending.length;
     });
-    removed = removed || pending.length !== before;
-    if (removed) save();
+    if (removed) {
+      copyable = null;
+      save();
+    }
     return removed;
   }
 
-  var TEXT_INPUT_TYPES = /^(text|search|email|url|tel|password|number|date|datetime-local|month|time|week)$/i;
-
-  /* 正在打字的地方：文本框、文字类输入框、可编辑区域。单选框/复选框不算——
-   * 选了答案之后焦点停在选项的 radio 上，划词照样要能用。 */
-  function isEditable(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.isContentEditable) return true;
-    var tag = el.tagName;
-    if (tag === "TEXTAREA" || tag === "SELECT") return true;
-    if (tag === "INPUT") return TEXT_INPUT_TYPES.test(el.type || "text");
-    return false;
+  /* 鼠标指着的元素。 */
+  function pointerTarget() {
+    return pointer && document.elementFromPoint ? document.elementFromPoint(pointer.x, pointer.y) : null;
   }
 
-  function typing(e) {
-    return isEditable(e.target) || isEditable(document.activeElement);
-  }
-
-  /* node 在不在站点的弹层里（对话框、弹窗）。 */
-  function inLayer(node) {
-    for (var el = node && node.nodeType === 1 ? node : node && node.parentElement; el && el.nodeType === 1; el = el.parentElement) {
-      if (el.tagName === "DIALOG" || LAYER_WORD.test(el.tagName)) return true;
-      var role = el.getAttribute ? el.getAttribute("role") : null;
-      if (role === "dialog" || role === "alertdialog") return true;
-      if (el.getAttribute && el.getAttribute("aria-modal") === "true") return true;
-      if (typeof el.className === "string" && LAYER_WORD.test(el.className)) return true;
-    }
-    return false;
-  }
+  /* 正在打字（文本框、可编辑区域）、在站点弹层里：判断和题目快捷键共用 shortcuts.js 的同一份。 */
+  var typing = KEYS.typing;
+  var inLayer = KEYS.inLayer;
 
   /* 右键真的点在这处标记所在的题目文字上：命中的元素在同一个 <app-ti> 里，且不在弹层里。
    * 只按坐标找标记的话，盖在标记上面的弹层按钮被右键时会删掉背后的标记。 */
@@ -678,57 +824,95 @@
     return !question || question.contains(target);
   }
 
-  /* 快捷键是「Ctrl+Alt+Shift+Meta+<KeyboardEvent.code>」的子集（settings.rs 的 valid_shortcut），修饰键全等匹配。 */
-  function codeOf(e) {
-    if (e.code) return e.code;
-    var key = typeof e.key === "string" ? e.key : "";
-    if (/^[a-z]$/i.test(key)) return "Key" + key.toUpperCase();
-    if (/^[0-9]$/.test(key)) return "Digit" + key;
-    return key;
+  /* 鼠标指着草稿纸或弹层：作用在「鼠标下面」的按键（清本题、标记键、撤销）让给它，不动、不拦。 */
+  function pointerInLayer() {
+    var target = pointerTarget();
+    return !!target && inLayer(target);
   }
 
-  function hits(e, shortcut) {
-    var parts = String(shortcut).split("+");
-    var code = parts.pop();
-    var mods = { Ctrl: false, Alt: false, Shift: false, Meta: false };
-    for (var i = 0; i < parts.length; i++) mods[parts[i]] = true;
-    return (
-      codeOf(e) === code &&
-      !!e.ctrlKey === mods.Ctrl &&
-      !!e.altKey === mods.Alt &&
-      !!e.shiftKey === mods.Shift &&
-      !!e.metaKey === mods.Meta
-    );
+  /* 松手即标记会立刻清掉选区（让底色露出来），于是系统复制键复制不到东西。按下系统复制键、此刻没有选区、
+   * 刚标的那段还挂在页面上时，在捕获阶段把它塞回选区、不 preventDefault，让浏览器照常复制；下一拍再清掉选区。
+   * 时序假设：系统复制键的 keydown 先到页面（捕获阶段的 window 监听最先），之后浏览器 / 系统菜单才按「此刻的选区」复制。
+   * 不读文字：只是把 Range 交还给选区，复制由浏览器自己做。 */
+  function offerCopy() {
+    var range = copyable;
+    if (!range || range.collapsed || !range.startContainer.isConnected || !range.endContainer.isConnected) return;
+    var selection = window.getSelection ? window.getSelection() : null;
+    if (!selection || (selection.rangeCount && !selection.isCollapsed)) return;
+    var placed = range.cloneRange();
+    selection.removeAllRanges();
+    selection.addRange(placed);
+    /* 什么时候把选区收回去：等浏览器真的复制了（copy 事件）再收。macOS 上 ⌘C 先进页面的 keydown，
+     * 页面没拦时 WKWebView 再把它交回菜单栏的「复制」，菜单的复制命令要绕 UI 进程一圈才回到页面，
+     * 下一拍（setTimeout 0）就收选区可能赶在它前面，复制到的是空的。没等到 copy（例如别的脚本拦了）就 1 秒后收。
+     * 只收自己放回的那个选区：等的这段时间里用户又选了别的（⌥ 拖选、双击选词），就不动它。 */
+    var done = false;
+    function release() {
+      if (done) return;
+      done = true;
+      document.removeEventListener("copy", onCopy, true);
+      clearTimeout(fallback);
+      if (selection.rangeCount === 1 && sameRange(selection.getRangeAt(0), placed)) selection.removeAllRanges();
+    }
+    function onCopy() {
+      setTimeout(release, 0);
+    }
+    document.addEventListener("copy", onCopy, true);
+    var fallback = setTimeout(release, COPY_WAIT_MS);
   }
 
-  function isShiftDelete(e) {
-    var code = codeOf(e);
-    return (
-      (code === "Delete" || code === "Backspace") &&
-      e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey
-    );
+  /* 撤销键：没得撤时回一句「没有可以撤销的标记」，但不拦键（让给页面上别的撤销）。 */
+  function onUndoKey() {
+    if (!undoStack.length) {
+      hint("nothingToUndo");
+      return false;
+    }
+    undo();
+    copyable = null;
+    hint("markUndone");
+    return true;
   }
 
+  /* 隐藏时按键模式的标记键：有选区就取消隐藏、照常标上；没有选区不动（看不见的标记不换色）。 */
+  function markWhileHidden() {
+    var picked = selectedRange();
+    if (!picked || !withinOneQuestion(picked.range)) return false;
+    setHidden(false);
+    return markPicked(picked, true);
+  }
+
+  /* 只认用户真的按的键：页面脚本造的键盘事件不能借划词去清本题、隐藏或改存档。 */
   function onKeyDown(e) {
-    if (e.defaultPrevented || e.isComposing || e.repeat) return;
+    if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.repeat) return;
     sync();
     if (!active() || typing(e) || inLayer(e.target) || inLayer(document.activeElement)) return;
+    if (KEYS.hits(e, MAC ? "Meta+KeyC" : "Ctrl+KeyC")) {
+      offerCopy();
+      return;
+    }
 
+    var keys = KEYS.bindings(source.get(), MAC);
     var done = false;
-    if (hits(e, settings.toggleKey)) {
-      hidden = !hidden;
-      if (hidden) setHovered(null);
-      applyVisibility();
+    if (KEYS.hits(e, keys.toggleMarks)) {
+      setHidden(!hidden);
       done = true;
+    } else if (settings.mode === "key" && KEYS.hits(e, keys.markKey)) {
+      if (pointerInLayer()) return;
+      done = hidden ? markWhileHidden() : markByKey();
     } else if (hidden) {
       return;
-    } else if (hits(e, settings.colorKey)) {
+    } else if (KEYS.hits(e, keys.nextColor)) {
       pen = (pen + 1) % NAMES.length;
+      hint("penColor", pen);
       done = true;
-    } else if (settings.mode === "key" && hits(e, settings.markKey)) {
-      done = markByKey();
-    } else if (isShiftDelete(e)) {
-      done = clearQuestion();
+    } else if (KEYS.hits(e, keys.clearQuestion)) {
+      if (pointerInLayer()) return;
+      var cleared = clearQuestion();
+      if (cleared) hint("questionCleared", cleared);
+      done = cleared > 0;
+    } else if (KEYS.hits(e, keys.undoMark)) {
+      if (pointerInLayer()) return;
+      done = onUndoKey();
     }
     if (done) {
       e.preventDefault();
@@ -746,6 +930,7 @@
   /* Shift+右键按在一处标记上（换色手势）：拦下这次 mousedown 的默认行为。否则 WebKit 把 Shift+按下当成
    * 「把选区延伸到这里」，从上一次单击的位置拉出一片原生选区（WKWebView 实测）。别的按下都不拦。 */
   function onMouseDown(e) {
+    copyable = null;
     if (e.button === 2) {
       if (!e.shiftKey) return;
       sync();
@@ -762,17 +947,24 @@
   /* 松手即标记：只标这次按下到松开之间拖出来的选区。按下前就有、没变过的选区（比如站点的按钮用
    * mousedown.preventDefault() 保住了旧选区）不算，那次点击照常交给站点。
    * 标上了就吞掉紧跟着的那次 click：拖选的起止点落在选项上时，
-   * 浏览器会在松手后对它们的公共祖先发 click，站点会当成点了选项。 */
+   * 浏览器会在松手后对它们的公共祖先发 click，站点会当成点了选项。
+   * 按住 ⌥ / Alt 松手：不标，原生选区留着（只想选字、复制）。标记被隐藏着时照常标上，并取消隐藏。 */
   function onMouseUp(e) {
     if (e.button !== 0) return;
     var gesture = press;
     press = null;
     sync();
-    if (settings.mode !== "release" || !active() || hidden || typing(e) || !gesture) return;
+    if (settings.mode !== "release" || !active() || e.altKey || typing(e) || !gesture) return;
     var now = boundaries();
     var before = gesture.before;
     if (!now || (before && before[0] === now[0] && before[1] === now[1] && before[2] === now[2] && before[3] === now[3])) return;
-    if (markPicked(selectedRange(), false)) suppressClick = true;
+    var picked = selectedRange();
+    var range = picked.range.cloneRange();
+    var wasHidden = hidden;
+    if (!markPicked(picked, false)) return;
+    suppressClick = true;
+    copyable = range;
+    if (wasHidden) setHidden(false);
   }
 
   function onClick(e) {
@@ -792,8 +984,11 @@
     if (!mark || !pointsAtMark(e, mark)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.shiftKey) nextColor(mark);
-    else removeMark(mark);
+    step(function () {
+      if (e.shiftKey) nextColor(mark);
+      else removeMark(mark);
+      return true;
+    });
     var selection = window.getSelection ? window.getSelection() : null;
     if (selection) selection.removeAllRanges();
     save();
@@ -847,6 +1042,8 @@
    * 清除之前发出的写入 Rust 按旧代次拒绝。 */
   window.__fenbiClearMarks = function (next) {
     clearLive();
+    undoStack = [];
+    copyable = null;
     pending = [];
     dirty = false;
     loadRun++;

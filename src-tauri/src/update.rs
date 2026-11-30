@@ -455,6 +455,18 @@ pub async fn check_update(
     Ok(found)
 }
 
+/// 本地工具栏：设置页面里「发现新版」那一行已经在屏幕上显示了一会儿（`toolbar.js` 的 SEEN_AFTER_MS），
+/// 算用户看过了这个新版，红点消失。只给工具栏：粉笔页面不能替用户把新版标成已读（WP-96 深审 #1）。
+#[tauri::command]
+pub fn mark_update_seen(
+    webview: tauri::Webview,
+    updates: tauri::State<'_, UpdateState>,
+) -> Result<(), String> {
+    require_toolbar(webview.label())?;
+    updates.mark_seen();
+    Ok(())
+}
+
 /// 「下载新版」按钮：让系统浏览器打开发布页。网址写死，界面传不进别的。
 #[tauri::command]
 pub fn open_release_page(webview: tauri::Webview) -> Result<(), String> {
@@ -472,11 +484,8 @@ pub fn spawn_startup_check(app: &tauri::AppHandle) {
         match fetch_latest(&url, &user_agent, update_proxy(&url), TIMEOUT) {
             Ok(latest) => {
                 let updates = app.state::<UpdateState>();
+                // 查完时设置页面已经开着：工具栏重读后把新版画出来，显示一会儿后自己调 mark_update_seen。
                 let found = updates.record(&current, latest);
-                // 查完时设置页面已经开着：用户马上就看到这个新版，不再亮红点。
-                if found && app.state::<super::toolbar::ToolbarState>().settings_open() {
-                    updates.mark_seen();
-                }
                 if found && let Some(view) = app.get_webview(super::toolbar::TOOLBAR) {
                     let _ = view
                         .eval("window.__fenbiRefreshToolbar && window.__fenbiRefreshToolbar();");

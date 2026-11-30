@@ -29,8 +29,10 @@ export async function bootToolbar(options = {}) {
   return boot({ toolbar: true, invoke: () => Promise.resolve([0, false]), ...options });
 }
 
+/** 按一下键。默认是用户真的按的（isTrusted: true）；页面脚本 dispatchEvent 造的事件传 { isTrusted: false }。 */
 export function press(env, partial) {
   const event = {
+    isTrusted: true,
     defaultPrevented: false,
     preventDefault() {
       event.defaultPrevented = true;
@@ -48,7 +50,8 @@ export function press(env, partial) {
 /** 和 marks.rs 的 practice_of 同一条规则（tests/fixtures/practice-urls.json 锁住三份一致）。 */
 export function practiceOfLocation(location) {
   if (location.hostname !== "spa.fenbi.com" || (location.protocol && location.protocol !== "https:") || location.port) return null;
-  const match = /^\/ti\/(exam\/exercise|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/.exec(location.pathname);
+  // 解析页 /ti/exam/solution/<id> 和练习页同一个 id、同一份标记（Rust 那边另外看「解析页显示标记」开没开）
+  const match = /^\/ti\/(exam\/exercise|exam\/solution|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/.exec(location.pathname);
   return match ? `${match[1] === "memorize" ? "memorize" : "exercise"}:${match[2]}` : null;
 }
 
@@ -106,3 +109,19 @@ export async function bootHighlight(overrides = {}) {
 }
 
 const PRACTICE_URL_FOR_HIGHLIGHT = "https://spa.fenbi.com/ti/exam/exercise/1_3e_2k95rs8?routecs=syzc";
+
+/** 粉笔只在笔记编辑中渲染保存栏。让真正的 Esc 处理器把焦点移出，保留该栏直至站点保存完成。 */
+export async function bootBlurredNote() {
+  const env = await boot({ url: "https://spa.fenbi.com/ti/exam/solution/123", html: "", platform: "MacIntel" });
+  env.evalScript(readFileSync(new URL("../../src-tauri/question-actions.js", import.meta.url), "utf8"));
+  env.applySettings(DEFAULT_SETTINGS);
+  const container = env.element("div", "solution-note-container", env.element("app-solution-note"));
+  const editor = env.element("textarea", "solution-note-editor", container);
+  editor.value = "已改过的笔记";
+  const footer = env.element("div", "solution-note-editor-footer", container);
+  const save = env.element("div", "save-button", footer);
+  save.onClick = () => env.remove(footer);
+  env.focus(editor);
+  press(env, { code: "Escape", key: "Escape", target: editor });
+  return { env, save };
+}

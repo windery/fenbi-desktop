@@ -229,6 +229,20 @@ class Element {
     return false;
   }
 
+  matches(selector) {
+    return matches(this, selector);
+  }
+
+  focus() {
+    this.focused = (this.focused ?? 0) + 1;
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
+  }
+
+  blur() {
+    this.blurred = (this.blurred ?? 0) + 1;
+    if (this.ownerDocument && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+  }
+
   closest(selector) {
     for (let at = this; at && at.nodeType === 1; at = at.parentNode) {
       if (matches(at, selector)) return at;
@@ -257,12 +271,16 @@ class Element {
 }
 
 /** MutationObserver 的替身：增删子节点时把记录交给挂在 <html> 上的观察者。
- * 真浏览器在微任务里交付；这里同步交付（划词脚本的回调只记一个标记，下一个定时器或事件才用它，结果一样）。 */
+ * 真浏览器在当前任务结束时的微任务里交付；这里默认同步交付。要模拟「同一个任务里先挂题目、再改地址，
+ * 回调交付时看到的已是新地址」，用 env.inOneTask(fn)：fn 里的增删先攒着，fn 跑完再一起交付（WP-94）。 */
+let heldMutations = null;
 function notifyMutation(target, addedNodes, removedNodes) {
   let root = target;
   while (root.parentNode) root = root.parentNode;
   for (const observer of root.observers ?? []) {
-    observer.callback([{ type: "childList", target, addedNodes, removedNodes }], observer);
+    const record = { type: "childList", target, addedNodes, removedNodes };
+    if (heldMutations) heldMutations.push([observer, record]);
+    else observer.callback([record], observer);
   }
 }
 
@@ -420,13 +438,28 @@ function parseSimpleSelector(part) {
   return { tag: tag ? tag[1].toUpperCase() : null, classes, id: id ? id[1] : null };
 }
 
+function matchesCompound(element, part) {
+  const { tag, classes, id } = parseSimpleSelector(part);
+  if (tag && element.tagName !== tag) return false;
+  if (id && element.id !== id) return false;
+  const own = element.className.split(/\s+/).filter(Boolean);
+  return classes.every((cls) => own.includes(cls));
+}
+
+/* 只认标签名、class、id，加上空格分隔的后代选择器（`a .b c.d`：最后一段是自己，前面几段依次是祖先）。 */
 function matches(element, selectorList) {
-  return selectorList.split(",").some((part) => {
-    const { tag, classes, id } = parseSimpleSelector(part);
-    if (tag && element.tagName !== tag) return false;
-    if (id && element.id !== id) return false;
-    const own = element.className.split(/\s+/).filter(Boolean);
-    return classes.every((cls) => own.includes(cls));
+  return selectorList.split(",").some((selector) => {
+    const parts = selector.trim().split(/\s+/);
+    if (!matchesCompound(element, parts.pop())) return false;
+    let at = element.parentNode;
+    while (parts.length) {
+      const want = parts[parts.length - 1];
+      while (at && at.nodeType === 1 && !matchesCompound(at, want)) at = at.parentNode;
+      if (!at || at.nodeType !== 1) return false;
+      parts.pop();
+      at = at.parentNode;
+    }
+    return true;
   });
 }
 
@@ -498,6 +531,7 @@ export function createEnv(options = {}) {
 
   function setLocation(href) {
     const next = new URL(href);
+    location.protocol = next.protocol;
     location.hostname = next.hostname;
     location.pathname = next.pathname;
     location.search = next.search;
@@ -505,6 +539,7 @@ export function createEnv(options = {}) {
   }
 
   const location = {
+    protocol: parsed.protocol,
     hostname: parsed.hostname,
     pathname: parsed.pathname,
     search: parsed.search,
@@ -548,13 +583,16 @@ export function createEnv(options = {}) {
       return pointTarget;
     },
     createElement(tag) {
-      return new Element(tag);
+      return Object.assign(new Element(tag), { ownerDocument: document });
     },
     createElementNS(_namespace, tag) {
       return new Element(tag);
     },
     addEventListener(type, fn) {
       (document.listeners[type] ??= []).push(fn);
+    },
+    removeEventListener(type, fn) {
+      document.listeners[type] = (document.listeners[type] ?? []).filter((f) => f !== fn);
     },
     dispatch(type, event = {}) {
       for (const fn of document.listeners[type] ?? []) fn({ target: document, ...event });
@@ -766,15 +804,32 @@ export function createEnv(options = {}) {
   const names = Object.keys(sandbox);
   // 用 new Function 把 init.js 的源码直接跑起来：测的是真实实现，不是副本。
   // 粉笔页面的两种脚本都和生产一样，前面先跑 page-settings.js（带 options.settings）。
+  // 粉笔页面上 shortcuts.js（快捷键表）排在 init.js / highlight.js / question-actions.js 前面，和 lib.rs 拼的顺序一样。
+  const shortcuts = readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar/shortcuts.js"), "utf8");
   const source = options.toolbar
     ? ["shortcuts.js", "feature-settings.js", "toolbar.js"].map((name) => readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar", name), "utf8")).join("\n")
     : pageSettingsSource(options.settings) + "\n" +
-      (options.highlight ? readFileSync(path.join(REPO_ROOT, "src-tauri/highlight.js"), "utf8") : initSource());
+      (options.highlight
+        ? shortcuts + "\n" + readFileSync(path.join(REPO_ROOT, "src-tauri/highlight.js"), "utf8")
+        : options.questionActions
+          ? shortcuts + "\n" + readFileSync(path.join(REPO_ROOT, "src-tauri/question-actions.js"), "utf8")
+          : initSource());
   // options.preload：在注入脚本之前先在同一个页面里跑的代码（模拟 Rust 的 eval 早于 initialization_script 到达）。
   new Function(...names, (options.preload ?? "") + "\n" + source)(...Object.values(sandbox));
 
   const env = {
     clock,
+    /** fn 里的 DOM 增删像真浏览器一样攒到 fn 结束后才交给 MutationObserver（同一个任务里的变动一起交付）。 */
+    inOneTask(fn) {
+      heldMutations = [];
+      try {
+        fn();
+      } finally {
+        const held = heldMutations;
+        heldMutations = null;
+        for (const [observer, record] of held) observer.callback([record], observer);
+      }
+    },
     location,
     window,
     document,
@@ -933,7 +988,7 @@ export function createEnv(options = {}) {
 
     /** 建一个元素挂到 parent（默认 body）下面。 */
     element(tag, className = "", parent = body) {
-      return parent.appendChild(new Element(tag, className));
+      return parent.appendChild(Object.assign(new Element(tag, className), { ownerDocument: document }));
     },
 
     /** 在 parent 下面建一个文字节点（默认 20 个字符）。 */
@@ -1068,5 +1123,7 @@ export function createEnv(options = {}) {
     },
   };
 
+  // Rust 通过 WebView::eval 追加脚本，与初始化脚本共享同一页面和时钟。
+  env.evalScript = (script) => new Function(...names, script)(...Object.values(sandbox));
   return env;
 }

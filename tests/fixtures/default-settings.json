@@ -2,16 +2,107 @@
   "highlight": {
     "enabled": true,
     "mode": "release",
-    "markKey": "KeyH",
-    "toggleKey": "KeyV",
-    "colorKey": "KeyC",
-    "colors": ["#ffd8a8", "#c3f0c8", "#ffc9de"],
+    "colors": [
+      "#ffd8a8",
+      "#c3f0c8",
+      "#ffc9de"
+    ],
     "remember": true,
-    "retentionDays": 30
+    "retentionDays": 0,
+    "review": true
   },
   "split": {
-    "enabled": true,
-    "leftPercent": 50,
-    "minWidth": 1400
+    "enabled": false,
+    "leftPercent": 64,
+    "minWidth": 1280
+  },
+  "solution": {
+    "expand": "site"
+  },
+  "shortcuts": {
+    "question": true,
+    "escape": true,
+    "keys": {
+      "answerCard": {
+        "mac": "KeyA",
+        "win": "KeyA"
+      },
+      "back": {
+        "mac": "Meta+BracketLeft",
+        "win": "Alt+ArrowLeft"
+      },
+      "catalog": {
+        "mac": "Shift+Meta+BracketLeft",
+        "win": "Ctrl+Shift+BracketLeft"
+      },
+      "clearQuestion": {
+        "mac": "Shift+Backspace",
+        "win": "Shift+Delete"
+      },
+      "closeLayer": {
+        "mac": "Escape",
+        "win": "Escape"
+      },
+      "collect": {
+        "mac": "KeyS",
+        "win": "KeyS"
+      },
+      "draft": {
+        "mac": "KeyD",
+        "win": "KeyD"
+      },
+      "flag": {
+        "mac": "KeyM",
+        "win": "KeyM"
+      },
+      "forward": {
+        "mac": "Meta+BracketRight",
+        "win": "Alt+ArrowRight"
+      },
+      "markKey": {
+        "mac": "KeyH",
+        "win": "KeyH"
+      },
+      "next": {
+        "mac": "KeyJ",
+        "win": "KeyJ"
+      },
+      "nextColor": {
+        "mac": "KeyC",
+        "win": "KeyC"
+      },
+      "note": {
+        "mac": "KeyN",
+        "win": "KeyN"
+      },
+      "prev": {
+        "mac": "KeyK",
+        "win": "KeyK"
+      },
+      "reload": {
+        "mac": "Meta+KeyR",
+        "win": "Ctrl+KeyR"
+      },
+      "settings": {
+        "mac": "Meta+Comma",
+        "win": "Ctrl+Comma"
+      },
+      "solution": {
+        "mac": "KeyE",
+        "win": "KeyE"
+      },
+      "toggle": {
+        "mac": "Shift+Meta+KeyB",
+        "win": "Ctrl+Shift+KeyB"
+      },
+      "toggleMarks": {
+        "mac": "KeyV",
+        "win": "KeyV"
+      },
+      "undoMark": {
+        "mac": "Meta+KeyZ",
+        "win": "Ctrl+KeyZ"
+      }
+    }
   }
 }

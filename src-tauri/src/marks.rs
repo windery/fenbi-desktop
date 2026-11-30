@@ -6,7 +6,8 @@
 //! - 粉笔页面只拿到两条窄命令：读、写**当前这份练习**（`allow-practice-marks`，单独一份 capability
 //!   `capabilities/practice-marks.json`，只给 `https://spa.fenbi.com` 上的 main WebView）。
 //!   练习由 Rust 从调用方 WebView 的当前地址认定（[`practice_of`]，和 highlight.js 的
-//!   PRACTICE_PATH 是同一条规则，`tests/fixtures/practice-urls.json` 锁住两边一致）。命令带上页面发起时的
+//!   PRACTICE_PATH 是同一条规则，`tests/fixtures/practice-urls.json` 锁住两边一致；解析页 `/ti/exam/solution/<id>`
+//!   和练习页同一个 id，算同一份练习，只在设置里开着「解析页显示标记」时能读写）。命令带上页面发起时的
 //!   练习键只作声明：和按地址认出来的不一致（请求在路上时站点 SPA 换了练习、或地址已不是做题页）就拒绝，
 //!   回 [`MOVED`]，绝不读写地址所指的另一份。读回值带上实际读的练习键，页面核对后才用。
 //!   写入时校验每条标记的结构、单个练习和整个文件的大小，超限直接拒绝。没有列举、删别的练习的能力。
@@ -66,24 +67,29 @@ fn valid_practice(practice: &str) -> bool {
     }
 }
 
-/// 页面地址 → 练习键；不是做题页就是 None。权威判断在这里，highlight.js 的 PRACTICE_PATH 只是同一条规则的页面侧副本。
+/// 页面地址 → 练习键；不是做题页（含它的解析页）就是 None。权威判断在这里，highlight.js 的 PRACTICE_PATH
+/// 只是同一条规则的页面侧副本。
 ///   https://spa.fenbi.com/ti/exam/exercise/<id>   练习
+///   https://spa.fenbi.com/ti/exam/solution/<id>   这份练习的解析页：同一个 id、同一份标记（复盘时显示做题时的标记）
 ///   https://spa.fenbi.com/ti/memorize/<id>        背题
+/// 解析页和练习页是同一个 id：站点交卷后 `router.navigate(["exam/solution", this.key])`，key 就是练习页地址里的那个
+/// （2026-11-29 读站点当日脚本核实，见 CONTRIBUTING「已验证的站点事实」）。
 /// id 是字母、数字、`_`、`-`，最长 64；允许结尾一个 `/`，查询串和 # 不看。
-pub fn practice_of(url: &tauri::Url) -> Option<String> {
+/// 回 (练习键, 是不是解析页)。
+pub fn practice_of(url: &tauri::Url) -> Option<(String, bool)> {
     if url.scheme() != "https" || url.host_str() != Some(PRACTICE_HOST) || url.port().is_some() {
         return None;
     }
     let path = url.path();
-    let (kind, rest) = if let Some(rest) = path.strip_prefix("/ti/exam/exercise/") {
-        ("exercise", rest)
-    } else if let Some(rest) = path.strip_prefix("/ti/memorize/") {
-        ("memorize", rest)
+    let (kind, review, rest) = if let Some(rest) = path.strip_prefix("/ti/exam/exercise/") {
+        ("exercise", false, rest)
+    } else if let Some(rest) = path.strip_prefix("/ti/exam/solution/") {
+        ("exercise", true, rest)
     } else {
-        return None;
+        ("memorize", false, path.strip_prefix("/ti/memorize/")?)
     };
     let id = rest.strip_suffix('/').unwrap_or(rest);
-    valid_id(id).then(|| format!("{kind}:{id}"))
+    valid_id(id).then(|| (format!("{kind}:{id}"), review))
 }
 
 /// 写入失败的原因。
@@ -175,11 +181,13 @@ pub struct MarksState {
     path: Option<PathBuf>,
 }
 
-/// 读写时要用的两项设置。
+/// 读写时要用的几项设置。
 #[derive(Clone, Copy)]
 pub struct Policy {
     pub remember: bool,
     pub retention_days: u32,
+    /// 「解析页显示标记」：关着时解析页读写不了标记。
+    pub review: bool,
 }
 
 impl MarksState {
@@ -197,38 +205,37 @@ impl MarksState {
             }),
             path,
         };
-        if policy.remember {
-            state.activate(policy.retention_days, now);
+        if policy.remember
+            && let Ok(mut inner) = state.inner.lock()
+        {
+            let book = state.ensure_loaded(&mut inner);
+            if prune(book, policy.retention_days, now)
+                && let Err(e) = state.persist(book)
+            {
+                eprintln!("[fenbi-wrapper] marks prune: {e:?}");
+            }
         }
         state
     }
 
-    /// 打开「记住标记」：还没读过文件就读一次，按保留天数清掉过期的（清掉了就写回去）。读过了什么都不做。
-    pub fn activate(&self, retention_days: u32, now: u64) {
+    /// 运行中打开「记住标记」：还没读过文件就读一次。**不清过期**：按保留天数删标记只在应用启动时做
+    /// （[`MarksState::open`]），设置页面改短保存期、重新打开保存时的确认写的就是「下次启动时删除」。
+    /// 运行中任何一次保存设置都不删东西，排队的保存、确认后又过了一阵才存，都不会删掉用户没看到的（PR #22 第 2 轮审查）。
+    pub fn activate(&self) {
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };
-        self.ensure_loaded(&mut inner, retention_days, now);
+        self.ensure_loaded(&mut inner);
     }
 
-    fn ensure_loaded<'a>(
-        &self,
-        inner: &'a mut Store,
-        retention_days: u32,
-        now: u64,
-    ) -> &'a mut Book {
+    fn ensure_loaded<'a>(&self, inner: &'a mut Store) -> &'a mut Book {
         if inner.book.is_none() {
-            let mut book = self
+            let book = self
                 .path
                 .as_deref()
                 .and_then(|p| store::read_capped(p, MAX_FILE_BYTES))
                 .map(|text| parse(&text))
                 .unwrap_or_default();
-            if prune(&mut book, retention_days, now)
-                && let Err(e) = self.persist(&book)
-            {
-                eprintln!("[fenbi-wrapper] marks prune: {e:?}");
-            }
             inner.book = Some(book);
         }
         inner.book.get_or_insert_with(Book::new)
@@ -247,7 +254,7 @@ impl MarksState {
     }
 
     /// 读一份练习：(当前代次, 标记)。
-    fn read(&self, practice: &str, policy: Policy, now: u64) -> (u64, Vec<Mark>) {
+    fn read(&self, practice: &str, policy: Policy, _now: u64) -> (u64, Vec<Mark>) {
         let Ok(mut inner) = self.inner.lock() else {
             return (0, Vec::new());
         };
@@ -255,7 +262,7 @@ impl MarksState {
         if !policy.remember {
             return (generation, Vec::new());
         }
-        let book = self.ensure_loaded(&mut inner, policy.retention_days, now);
+        let book = self.ensure_loaded(&mut inner);
         let marks = book
             .get(practice)
             .map(|entry| entry.marks.clone())
@@ -269,7 +276,7 @@ impl MarksState {
         practice: &str,
         generation: u64,
         marks: Vec<Mark>,
-        retention_days: u32,
+        _retention_days: u32,
         now: u64,
     ) -> Result<(), WriteError> {
         validate(&marks)?;
@@ -280,7 +287,7 @@ impl MarksState {
         if generation != inner.generation {
             return Err(WriteError::Stale);
         }
-        let book = self.ensure_loaded(&mut inner, retention_days, now);
+        let book = self.ensure_loaded(&mut inner);
         let mut next = book.clone();
         if marks.is_empty() {
             if next.remove(practice).is_none() {
@@ -301,6 +308,39 @@ impl MarksState {
     }
 
     /// 删掉文件、清空内存，代次加一；返回新代次（推给页面，页面之后的写入带它）。
+    /// 本机存了多少：(练习份数, 标记总处数, 按 `retention_days` 算已经过期、下次启动会被清掉的练习份数)。
+    /// 只数条数，不碰内容。读过文件就数内存里的；没读过（「记住标记」关着启动）就只读不存、不清过期：
+    /// 这是给设置页面看的，不能顺手把文件清了。
+    fn summary(&self, retention_days: u32, now: u64) -> (u32, u32, u32) {
+        let Ok(inner) = self.inner.lock() else {
+            return (0, 0, 0);
+        };
+        let read;
+        let book = match inner.book.as_ref() {
+            Some(book) => book,
+            None => {
+                read = self
+                    .path
+                    .as_deref()
+                    .and_then(|p| store::read_capped(p, MAX_FILE_BYTES))
+                    .map(|text| parse(&text))
+                    .unwrap_or_default();
+                &read
+            }
+        };
+        let oldest = now.saturating_sub(u64::from(retention_days) * DAY_MS);
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        (
+            count(book.len()),
+            count(book.values().map(|e| e.marks.len()).sum()),
+            count(if retention_days == 0 {
+                0
+            } else {
+                book.values().filter(|e| e.updated < oldest).count()
+            }),
+        )
+    }
+
     fn clear(&self) -> Result<u64, String> {
         let mut inner = self.inner.lock().map_err(|e| e.to_string())?;
         if let Some(path) = self.path.as_deref() {
@@ -324,15 +364,20 @@ fn require_content(label: &str) -> Result<(), String> {
     }
 }
 
-/// 调用方是 main WebView、当前地址是做题页，且就是页面声明的那份练习：返回这份练习的键。
-/// 声明的和地址所指的不一致（含地址已经不是做题页）回 [`MOVED`]。
-fn caller_practice(label: &str, url: Option<tauri::Url>, declared: &str) -> Result<String, String> {
+/// 调用方是 main WebView、当前地址是做题页（或设置里开着「解析页显示标记」时的解析页），且就是页面声明的那份练习：
+/// 返回这份练习的键。声明的和地址所指的不一致（含地址已经不是做题页）回 [`MOVED`]。
+fn caller_practice(
+    label: &str,
+    url: Option<tauri::Url>,
+    declared: &str,
+    review: bool,
+) -> Result<String, String> {
     require_content(label)?;
     if !valid_practice(declared) {
         return Err("练习键的格式不对".into());
     }
     match url.as_ref().and_then(practice_of) {
-        Some(actual) if actual == declared => Ok(actual),
+        Some((actual, on_review)) if actual == declared && (review || !on_review) => Ok(actual),
         _ => Err(MOVED.into()),
     }
 }
@@ -346,12 +391,16 @@ fn read_for_caller(
     policy: Policy,
     now: u64,
 ) -> Result<(u64, String, Vec<Mark>), String> {
-    let practice = caller_practice(label, url, declared)?;
+    let practice = caller_practice(label, url, declared, policy.review)?;
     let (generation, marks) = state.read(&practice, policy, now);
     Ok((generation, practice, marks))
 }
 
 /// 写命令的全部逻辑（不含取 WebView 地址）：先认练习、再看「记住标记」，最后写；失败时该告诉用户的交给 `notify`。
+///
+/// 解析页「只有选择题能画、能标」的题型限制**不在这里**：Rust 看不到页面结构，只校验记录是数字、容量不超。
+/// 限制由页面侧 `highlight.js` 的 `usable()`（画、标、删都过它）执行，非选择题的记录留在待恢复里原样随整份写回，
+/// 不会被解析页的偏移改写（`tests/js/highlight.test.mjs` 的「混合题型的解析页」锁住）。
 #[allow(clippy::too_many_arguments)]
 fn write_for_caller(
     state: &MarksState,
@@ -364,7 +413,7 @@ fn write_for_caller(
     now: u64,
     notify: impl FnOnce(&str),
 ) -> Result<(), String> {
-    let practice = caller_practice(label, url, declared)?;
+    let practice = caller_practice(label, url, declared, policy.review)?;
     if !policy.remember {
         return Err("「记住标记」已关闭".into());
     }
@@ -384,6 +433,7 @@ fn policy(app: &tauri::AppHandle) -> Policy {
     Policy {
         remember: h.enabled && h.remember,
         retention_days: h.retention_days,
+        review: h.review,
     }
 }
 
@@ -459,12 +509,11 @@ fn write_reporting(
         })
 }
 
-/// 设置里刚打开「记住标记」：读一次文件并清过期的（启动时关着就没读过）。
+/// 设置刚存下：「记住标记」开着而文件还没读过（启动时关着）就读一次。不清过期，见 [`MarksState::activate`]。
 pub fn on_settings_saved(app: &tauri::AppHandle) {
     let policy = policy(app);
     if policy.remember {
-        app.state::<MarksState>()
-            .activate(policy.retention_days, now_ms());
+        app.state::<MarksState>().activate();
     }
 }
 
@@ -485,6 +534,19 @@ pub fn clear_practice_marks(webview: Webview, app: tauri::AppHandle) -> Result<(
     Ok(())
 }
 
+/// 本地工具栏：本机存的标记有多少，见 [`MarksState::summary`]。`retention_days` 是设置页面上正要选的保留天数
+/// （改短之前告诉用户下次启动会清掉几份），不传按当前设置。
+#[tauri::command]
+pub fn marks_summary(
+    webview: Webview,
+    app: tauri::AppHandle,
+    retention_days: Option<u32>,
+) -> Result<(u32, u32, u32), String> {
+    require_toolbar(webview.label())?;
+    let days = retention_days.unwrap_or_else(|| policy(&app).retention_days);
+    Ok(app.state::<MarksState>().summary(days, now_ms()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,14 +555,17 @@ mod tests {
     const ON: Policy = Policy {
         remember: true,
         retention_days: 30,
+        review: true,
     };
     const OFF: Policy = Policy {
         remember: false,
         retention_days: 30,
+        review: true,
     };
     const FOREVER: Policy = Policy {
         remember: true,
         retention_days: 0,
+        review: true,
     };
 
     fn temp_path(name: &str) -> PathBuf {
@@ -526,7 +591,11 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/practice-urls.json")).unwrap();
         assert!(cases.len() > 10);
         for (address, expected) in cases {
-            assert_eq!(practice_of(&url(&address)), expected, "{address}");
+            assert_eq!(
+                practice_of(&url(&address)).map(|(practice, _)| practice),
+                expected,
+                "{address}"
+            );
         }
     }
 
@@ -534,27 +603,106 @@ mod tests {
     fn only_the_page_on_a_practice_address_can_read_and_write() {
         let page = "https://spa.fenbi.com/ti/exam/exercise/a";
         assert_eq!(
-            caller_practice(CONTENT, Some(url(page)), "exercise:a").unwrap(),
+            caller_practice(CONTENT, Some(url(page)), "exercise:a", true).unwrap(),
             "exercise:a"
         );
-        assert!(caller_practice(TOOLBAR, Some(url(page)), "exercise:a").is_err());
+        assert!(caller_practice(TOOLBAR, Some(url(page)), "exercise:a", true).is_err());
         for other in [
-            "https://spa.fenbi.com/ti/exam/solution/a",
+            "https://spa.fenbi.com/ti/exam/solution/b",
             "https://www.fenbi.com/spa/tiku/guide/catalog",
             "https://x.fenbi.com/ti/exam/exercise/a",
+            "https://spa.fenbi.com/ti/memorize/a",
         ] {
             assert_eq!(
-                caller_practice(CONTENT, Some(url(other)), "exercise:a"),
+                caller_practice(CONTENT, Some(url(other)), "exercise:a", true),
                 Err(MOVED.to_string()),
                 "{other}"
             );
         }
-        assert!(caller_practice(CONTENT, None, "exercise:a").is_err());
+        assert!(caller_practice(CONTENT, None, "exercise:a", true).is_err());
         // 声明的练习键本身不合法：不当成「换了练习」，直接拒
         for bad in ["", "exercise:", "exercise:a/b", "other:a", "a"] {
-            let result = caller_practice(CONTENT, Some(url(page)), bad);
+            let result = caller_practice(CONTENT, Some(url(page)), bad, true);
             assert!(result.is_err() && result != Err(MOVED.to_string()), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_solution_page_reads_and_writes_the_same_practice_only_while_review_is_on() {
+        // 解析页 /ti/exam/solution/<id> 和练习页 /ti/exam/exercise/<id> 是同一个 id、同一份标记。
+        let solution = "https://spa.fenbi.com/ti/exam/solution/A";
+        assert_eq!(
+            caller_practice(CONTENT, Some(url(solution)), "exercise:A", true).unwrap(),
+            "exercise:A"
+        );
+        assert_eq!(
+            caller_practice(CONTENT, Some(url(solution)), "exercise:A", false),
+            Err(MOVED.to_string()),
+            "「解析页显示标记」关着时解析页碰不到标记"
+        );
+        assert!(
+            caller_practice(
+                CONTENT,
+                Some(url("https://spa.fenbi.com/ti/exam/exercise/A")),
+                "exercise:A",
+                false
+            )
+            .is_ok(),
+            "练习页不受这个开关影响"
+        );
+
+        let path = temp_path("review");
+        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let g = generation(&state);
+        state
+            .write("exercise:A", g, vec![[2, 0, 5, 1]], 30, NOW)
+            .unwrap();
+        let off = Policy {
+            review: false,
+            ..ON
+        };
+        assert_eq!(
+            read_for_caller(&state, CONTENT, Some(url(solution)), "exercise:A", ON, NOW),
+            Ok((g, "exercise:A".to_string(), vec![[2, 0, 5, 1]])),
+            "解析页读回做题时的标记"
+        );
+        assert_eq!(
+            read_for_caller(&state, CONTENT, Some(url(solution)), "exercise:A", off, NOW),
+            Err(MOVED.to_string())
+        );
+        write_for_caller(
+            &state,
+            CONTENT,
+            Some(url(solution)),
+            "exercise:A",
+            g,
+            vec![[2, 0, 5, 1], [3, 1, 4, 0]],
+            ON,
+            NOW,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            read(&state, "exercise:A"),
+            vec![[2, 0, 5, 1], [3, 1, 4, 0]],
+            "解析页上接着标的存回同一份练习"
+        );
+        assert!(
+            write_for_caller(
+                &state,
+                CONTENT,
+                Some(url(solution)),
+                "exercise:A",
+                g,
+                vec![],
+                off,
+                NOW,
+                |_| {},
+            )
+            .is_err()
+        );
+        assert_eq!(read(&state, "exercise:A").len(), 2);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
@@ -566,6 +714,7 @@ mod tests {
             CONTENT,
             Some(url("https://spa.fenbi.com/ti/exam/exercise/A")),
             "exercise:A",
+            true,
         )
         .unwrap();
         state
@@ -864,6 +1013,7 @@ mod tests {
         let week = Policy {
             remember: true,
             retention_days: 7,
+            review: true,
         };
         let weekly = MarksState::open(Some(path.clone()), week, NOW);
         assert!(weekly.read("exercise:new", week, NOW).1.is_empty());
@@ -895,16 +1045,93 @@ mod tests {
         assert!(state.inner.lock().unwrap().book.is_none());
         assert_eq!(std::fs::read(&path).unwrap(), before);
 
-        // 重新打开：这时才读、才按保留天数清。
-        state.activate(30, NOW);
-        assert_ne!(std::fs::read(&path).unwrap(), before);
-        assert!(read(&state, "exercise:old").is_empty());
+        // 运行中重新打开：这时才读，但不清过期（只在启动时清，PR #22 第 2 轮审查）。
+        state.activate();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(read(&state, "exercise:old").len(), 1);
         assert_eq!(read(&state, "exercise:new").len(), 1);
+        // 下次启动（开着、30 天）：才按保留天数清
+        let restarted = MarksState::open(Some(path.clone()), ON, NOW);
+        assert!(read(&restarted, "exercise:old").is_empty());
+        assert_eq!(read(&restarted, "exercise:new").len(), 1);
 
         // 关着记忆时「清除全部」照常可用。
         let off_again = MarksState::open(Some(path.clone()), OFF, NOW);
         off_again.clear().unwrap();
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn summary_counts_without_touching_the_file() {
+        let path = temp_path("summary");
+        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let current = generation(&state);
+        let old = NOW - 40 * DAY_MS;
+        state
+            .write(
+                "exercise:a",
+                current,
+                vec![[0, 1, 2, 0], [1, 3, 4, 1]],
+                0,
+                old,
+            )
+            .unwrap();
+        state
+            .write("exercise:b", current, vec![[0, 1, 2, 0]], 0, NOW)
+            .unwrap();
+        assert_eq!(state.summary(0, NOW), (2, 3, 0));
+        // 改成保存 30 天：a 40 天没动过，下次启动会被清掉——这里只数，不清。
+        assert_eq!(state.summary(30, NOW), (2, 3, 1));
+        assert_eq!(read(&state, "exercise:a").len(), 2);
+
+        // 「记住标记」关着启动（没读过文件）：照样数得出来，文件一个字节不改。
+        let before = std::fs::read(&path).unwrap();
+        let off = MarksState::open(Some(path.clone()), OFF, NOW);
+        assert_eq!(off.summary(7, NOW), (2, 3, 1));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        state.clear().unwrap();
+        assert_eq!(state.summary(0, NOW), (0, 0, 0));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn saving_settings_never_deletes_marks_only_the_next_startup_does() {
+        // 设置页面确认的是「下次启动时删除」：运行中改短保存期、重新打开保存，都不删；排队的保存、
+        // 确认后又过了几天才存也一样。下次启动才按当时的保留天数清。
+        let path = temp_path("retention-startup");
+        let state = MarksState::open(Some(path.clone()), FOREVER, NOW);
+        let current = generation(&state);
+        state
+            .write(
+                "exercise:old",
+                current,
+                vec![[0, 1, 2, 0]],
+                0,
+                NOW - 40 * DAY_MS,
+            )
+            .unwrap();
+        state
+            .write("exercise:new", current, vec![[0, 1, 2, 0]], 30, NOW)
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        state.activate();
+        assert_eq!(
+            state.summary(30, NOW),
+            (2, 2, 1),
+            "预览：改成 30 天会删 1 份"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before, "运行中一个字节不删");
+        assert_eq!(state.summary(0, NOW), (2, 2, 0));
+
+        let restarted = MarksState::open(Some(path.clone()), ON, NOW);
+        assert_eq!(
+            restarted.summary(0, NOW),
+            (1, 1, 0),
+            "下次启动按 30 天清掉旧的"
+        );
+        restarted.clear().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

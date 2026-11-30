@@ -297,19 +297,25 @@ fn build_window(
     // 跳转目标用 JSON 序列化嵌进脚本，而不是手工转义引号——
     // 序列化器负责所有转义，目标里出现换行或引号也逃不出字符串字面量。
     let target_literal = serde_json::to_string(parsed_target.as_str())?;
-    // page-settings.js 带着启动时的功能设置排在最前面，init.js（分栏）和 highlight.js 从它读。
-    // highlight.js 是做题页的划词标记（docs/adr/0004），独立成文件、自己判断做题页。
+    // page-settings.js 带着启动时的功能设置排在最前面，init.js（分栏、工具栏快捷键）、highlight.js、question-actions.js 从它读；
+    // shortcuts.js 是快捷键表（匹配、键位都从它来），排在用它的三个脚本前面。
+    // highlight.js 是做题页的划词标记（docs/adr/0004），question-actions.js 是题目快捷键、Esc 关弹层、
+    // 解析默认展开 / 折叠（替用户点粉笔页面上已有的按钮，docs/adr/0005），都独立成文件、自己判断页面。
     let page_settings = load_script("page-settings.js", include_str!("../page-settings.js"))
         .replace(
             "__FENBI_SETTINGS__",
             &app.state::<settings::SettingsState>().current().to_js(),
         );
     let script = format!(
-        "{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}",
         page_settings,
         load_script("shortcuts.js", include_str!("../toolbar/shortcuts.js")),
         load_script("init.js", include_str!("../init.js")),
         load_script("highlight.js", include_str!("../highlight.js")),
+        load_script(
+            "question-actions.js",
+            include_str!("../question-actions.js")
+        ),
         debug_hook
     )
     .replace("__TARGET_URL__", &target_literal)
@@ -592,13 +598,16 @@ pub fn run() {
             toolbar::toolbar_state,
             toolbar::toggle_toolbar,
             toolbar::toggle_settings,
+            toolbar::page_hint,
             update::settings_info,
             settings::feature_settings,
             settings::save_feature_settings,
             marks::read_practice_marks,
             marks::write_practice_marks,
             marks::clear_practice_marks,
+            marks::marks_summary,
             update::check_update,
+            update::mark_update_seen,
             update::open_release_page,
             #[cfg(debug_assertions)]
             debug_request_logout,
@@ -617,6 +626,7 @@ pub fn run() {
                 marks::Policy {
                     remember: highlight.enabled && highlight.remember,
                     retention_days: highlight.retention_days,
+                    review: highlight.review,
                 },
             ));
             build_window(app.handle(), &target, &parsed_target, parsed_entry, shared)?;

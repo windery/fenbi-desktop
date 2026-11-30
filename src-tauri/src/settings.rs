@@ -1,8 +1,11 @@
-//! 功能设置：做题页划词标记、解析页左右分栏的开关和参数。
+//! 功能设置：划词标记、解析页左右分栏、答案展开方式、快捷键（工具栏、划词、题目快捷键、Esc 关弹层）的开关和参数。
 //!
 //! - 存在数据目录（store.rs，debug 构建在 `dev/` 下）的 `feature-settings.json`，先写临时文件再改名，写一半断电也不会留下半个文件。
-//! - 文件读不出、不是 JSON、任何一个字段非法（含快捷键占了工具栏或系统的键）：整份回落默认值（不逐字段拼凑）。
-//!   缺的字段按默认值补上，以后加设置项时老文件照样能读。
+//! - 文件读不出、不是 JSON、任何一个字段非法（含快捷键重复或占了系统的键）：整份回落默认值（不逐字段拼凑）。
+//!   缺的字段按默认值补上，以后加设置项时老文件照样能读；快捷键缺的动作按 shortcuts.js 的快捷键表补默认。
+//!   第二版（WP-68）文件里自定义的划词三个键沿用，和它撞上的新动作置为「未设置」（见 [`Settings::adopt_v2_keys`]）。
+//! - 键位是空串表示「未设置」：不响应任何按键、不占键位，设置页面显示「未设置」，点开可以录。
+//! - 快捷键只有一处定义：`toolbar/shortcuts.js` 的快捷键表（这里 include_str! 解析），默认值、认得的动作、校验都从它来。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
 //! - 粉笔页面拿设置只有两条路，都是 Rust 主动推：启动时拼进 initialization_script
 //!   （`page-settings.js` 的 `__FENBI_SETTINGS__`），之后保存时、每个文档提交时（Started）和加载完成时 `eval` 推一次新值。
@@ -24,22 +27,23 @@ const MAX_FILE_BYTES: usize = 64 * 1024;
 pub struct Settings {
     pub highlight: Highlight,
     pub split: Split,
+    pub solution: Solution,
+    pub shortcuts: Shortcuts,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Highlight {
     pub enabled: bool,
-    /// `release`：拖选松手即标记；`key`：选中后按 `mark_key` 标记。
+    /// `release`：拖选松手即标记；`key`：选中后按标记键（快捷键表的 `markKey`）标记。
     pub mode: String,
-    pub mark_key: String,
-    pub toggle_key: String,
-    pub color_key: String,
     pub colors: Vec<String>,
     /// 按练习记住标记（存在 app_data_dir，见 marks.rs）。
     pub remember: bool,
     /// 标记保留多少天（按练习最后一次修改算），读标记文件时（启动或刚打开「记住标记」）清过期的；0 表示永久。
     pub retention_days: u32,
+    /// 查看答案和解析时（`/ti/exam/solution/<id>`）显示做题时的标记，也能接着标、删，存回同一份练习。
+    pub review: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,27 +56,52 @@ pub struct Split {
     pub min_width: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Solution {
+    /// 进入解析页、出现新题时解析默认展开还是折叠：`site` 跟随粉笔（不动）、`expand` 全部展开、`collapse` 全部折叠。
+    pub expand: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shortcuts {
+    /// 题目快捷键（收藏、草稿、笔记…，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）总开关。
+    pub question: bool,
+    /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
+    pub escape: bool,
+    /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
+    pub keys: BTreeMap<String, Keys>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keys {
+    pub mac: String,
+    pub win: String,
+}
+
 pub const DEFAULT_COLORS: [&str; 3] = ["#ffd8a8", "#c3f0c8", "#ffc9de"];
 pub const LEFT_PERCENT: (u32, u32) = (30, 70);
 pub const MIN_WIDTH: (u32, u32) = (960, 2560);
 const MODES: [&str; 2] = ["release", "key"];
+const EXPANDS: [&str; 3] = ["site", "expand", "collapse"];
 pub const RETENTION_DAYS: [u32; 4] = [7, 30, 90, 0];
 /// 快捷键里修饰键的固定顺序；录入框按这个顺序拼字符串，这里按它校验。
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
+const PLATFORMS: [&str; 2] = ["mac", "win"];
+const GROUPS: [&str; 4] = ["toolbar", "highlight", "question", "page"];
 
 impl Default for Highlight {
     fn default() -> Self {
         Self {
             enabled: true,
             mode: "release".into(),
-            mark_key: "KeyH".into(),
-            // V / C 不带修饰键：shortcuts.js 的五个键位全带 ⌘ / Ctrl / Alt，mac 系统快捷键也都带 ⌘，
-            // 粉笔站点没有全局按键处理（init.js「键盘快捷键」一节的实测）；打字时由 highlight.js 放行。
-            toggle_key: "KeyV".into(),
-            color_key: "KeyC".into(),
             colors: DEFAULT_COLORS.iter().map(|c| c.to_string()).collect(),
             remember: true,
-            retention_days: 30,
+            // 用户要的是「标记长期保留，不删除」（WP-84）：默认永久，想自动清的自己在设置里选天数。
+            retention_days: 0,
+            review: true,
         }
     }
 }
@@ -80,16 +109,53 @@ impl Default for Highlight {
 impl Default for Split {
     fn default() -> Self {
         Self {
-            enabled: true,
-            left_percent: 50,
-            min_width: 1400,
+            // WP-84：默认关闭、左栏 64%；WP-96：所需宽度 1400 → 1280（1080p 150% 缩放的笔记本正好 1280，
+            // 实测视口 1280 时内容区 1140 宽，比 1400 时的 1100 还宽）。已经存过设置的照存的走，不迁移。
+            enabled: false,
+            left_percent: 64,
+            min_width: 1280,
         }
     }
 }
 
-/// `Ctrl+Alt+Shift+Meta+<code>` 的子集，修饰键按固定顺序、不重复；
-/// 键用 KeyboardEvent.code：字母 `KeyA`–`KeyZ`、数字 `Digit0`–`Digit9`、`F1`–`F12`。
+impl Default for Solution {
+    fn default() -> Self {
+        Self {
+            expand: "site".into(),
+        }
+    }
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self {
+            question: true,
+            escape: true,
+            keys: TABLE
+                .entries
+                .iter()
+                .map(|e| {
+                    (
+                        e.id.clone(),
+                        Keys {
+                            mac: e.mac.clone(),
+                            win: e.win.clone(),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+/// `Ctrl+Alt+Shift+Meta+<code>` 的子集，修饰键按固定顺序、不重复；可以不带修饰键。
+/// 键用 KeyboardEvent.code：字母 `KeyA`–`KeyZ`、数字 `Digit0`–`Digit9`、`F1`–`F12`，
+/// 以及 shortcuts.js「可用的特殊键」里列的那些。
 pub fn valid_shortcut(shortcut: &str) -> bool {
+    valid_shortcut_with(shortcut, &TABLE.named)
+}
+
+fn valid_shortcut_with(shortcut: &str, named: &[String]) -> bool {
     let mut parts: Vec<&str> = shortcut.split('+').collect();
     let Some(code) = parts.pop() else {
         return false;
@@ -116,6 +182,7 @@ pub fn valid_shortcut(shortcut: &str) -> bool {
             .strip_prefix('F')
             .and_then(|n| n.parse::<u32>().ok())
             .is_some_and(|n| (1..=12).contains(&n) && code == format!("F{n}"))
+        || named.iter().any(|n| n == code)
 }
 
 /// shortcuts.js 里夹在「/* <name> JSON 开始 */」「/* <name> JSON 结束 */」之间的那段 JSON。
@@ -127,107 +194,116 @@ fn json_block<'a>(source: &'a str, name: &str) -> Option<&'a str> {
     Some(&source[from..to])
 }
 
+fn block<T: serde::de::DeserializeOwned>(source: &str, name: &str) -> Result<T, String> {
+    let text = json_block(source, name)
+        .ok_or_else(|| format!("shortcuts.js 里切不出「{name} JSON」那一段"))?;
+    serde_json::from_str(text).map_err(|e| format!("{name}不是纯 JSON：{e}"))
+}
+
+/// 快捷键表的一行。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Binding {
-    #[serde(default)]
-    ctrl: u8,
-    #[serde(default)]
-    alt: u8,
-    #[serde(default)]
-    shift: u8,
-    #[serde(default)]
-    meta: u8,
-    key: String,
+struct Entry {
+    id: String,
+    group: String,
+    name: String,
+    mac: String,
+    win: String,
 }
 
-impl Binding {
-    /// 工具栏键位 → 「Ctrl+Alt+Shift+Meta+<code>」写法。
-    fn shortcut(&self) -> Option<String> {
-        let code = match self.key.as_str() {
-            "[" => "BracketLeft".to_string(),
-            "]" => "BracketRight".to_string(),
-            "left" => "ArrowLeft".to_string(),
-            "right" => "ArrowRight".to_string(),
-            k if k.len() == 1 && k.chars().all(|c| c.is_ascii_lowercase()) => {
-                format!("Key{}", k.to_ascii_uppercase())
-            }
-            _ => return None,
-        };
-        let flags = [self.ctrl, self.alt, self.shift, self.meta];
-        let mut parts: Vec<String> = MODIFIERS
+impl Entry {
+    fn default_on(&self, mac: bool) -> &str {
+        if mac { &self.mac } else { &self.win }
+    }
+}
+
+/// shortcuts.js 的三段 JSON：快捷键表、可用的特殊键、系统快捷键 (mac, Windows / Linux)。
+struct Table {
+    entries: Vec<Entry>,
+    named: Vec<String>,
+    system: (Vec<String>, Vec<String>),
+}
+
+impl Table {
+    fn system(&self, mac: bool) -> &[String] {
+        if mac { &self.system.0 } else { &self.system.1 }
+    }
+
+    fn name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.entries
             .iter()
-            .zip(flags)
-            .filter(|(_, on)| *on != 0)
-            .map(|(m, _)| m.to_string())
-            .collect();
-        parts.push(code);
-        Some(parts.join("+"))
+            .find(|e| e.id == id)
+            .map_or(id, |e| e.name.as_str())
     }
 }
 
-const PLATFORMS: [&str; 2] = ["mac", "win"];
-
-/// 解析 shortcuts.js 的工具栏键位表和系统快捷键表：(mac, Windows / Linux)。
-/// 任何一段切不出来、不是 JSON、缺平台、多了不认识的字段或平台、键名映射不出 code、系统键写法不对，都返回原因。
-/// 测试 `the_reserved_tables_in_shortcuts_js_parse_completely` 锁住当前文件一条不漏。
-fn parse_reserved(source: &str) -> Result<(Vec<String>, Vec<String>), String> {
-    let bindings: BTreeMap<String, BTreeMap<String, Binding>> = json_block(source, "键位表")
-        .ok_or_else(|| "shortcuts.js 里切不出「键位表 JSON」那一段".to_string())
-        .and_then(|text| {
-            serde_json::from_str(text).map_err(|e| format!("键位表不是纯 JSON：{e}"))
-        })?;
-    let system: BTreeMap<String, Vec<String>> = json_block(source, "系统快捷键")
-        .ok_or_else(|| "shortcuts.js 里切不出「系统快捷键 JSON」那一段".to_string())
-        .and_then(|text| {
-            serde_json::from_str(text).map_err(|e| format!("系统快捷键表不是纯 JSON：{e}"))
-        })?;
-    if bindings.is_empty() {
-        return Err("键位表是空的".into());
+/// 解析 shortcuts.js。任何一段切不出来、不是 JSON、多了不认识的字段或平台、动作重名、分组不认识、
+/// 默认键位写法不对，都返回原因。测试 `the_tables_in_shortcuts_js_parse_completely` 锁住当前文件一条不漏。
+fn parse_table(source: &str) -> Result<Table, String> {
+    let entries: Vec<Entry> = block(source, "快捷键表")?;
+    let named: Vec<String> = block(source, "可用的特殊键")?;
+    let system: BTreeMap<String, Vec<String>> = block(source, "系统快捷键")?;
+    if entries.is_empty() {
+        return Err("快捷键表是空的".into());
     }
-    let mut out = Vec::new();
-    for platform in PLATFORMS {
-        let mut keys = Vec::new();
-        for (action, per) in &bindings {
-            if let Some(extra) = per.keys().find(|p| !PLATFORMS.contains(&p.as_str())) {
-                return Err(format!("键位表「{action}」里有不认识的平台 {extra}"));
+    if let Some(bad) = named
+        .iter()
+        .find(|n| n.is_empty() || !n.chars().all(|c| c.is_ascii_alphanumeric()))
+    {
+        return Err(format!(
+            "可用的特殊键里的 {bad:?} 不是 KeyboardEvent.code 写法"
+        ));
+    }
+    for (i, e) in entries.iter().enumerate() {
+        if e.id.is_empty() || !e.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(format!("快捷键表里的动作名 {:?} 只能是字母和数字", e.id));
+        }
+        if entries[..i].iter().any(|other| other.id == e.id) {
+            return Err(format!("快捷键表里的动作「{}」重复了", e.id));
+        }
+        if !GROUPS.contains(&e.group.as_str()) {
+            return Err(format!("快捷键表「{}」的分组 {} 不认识", e.id, e.group));
+        }
+        if e.name.is_empty() {
+            return Err(format!("快捷键表「{}」没写名称", e.id));
+        }
+        for platform in [&e.mac, &e.win] {
+            if !valid_shortcut_with(platform, &named) {
+                return Err(format!("快捷键表「{}」的默认键 {platform} 写法不对", e.id));
             }
-            let binding = per
-                .get(platform)
-                .ok_or_else(|| format!("键位表「{action}」缺 {platform}"))?;
-            keys.push(binding.shortcut().ok_or_else(|| {
-                format!(
-                    "键位表「{action}」的 {platform} 键 {:?} 映射不出 code：在 settings.rs 的 Binding::shortcut 里补上",
-                    binding.key
-                )
-            })?);
         }
-        let listed = system
-            .get(platform)
-            .ok_or_else(|| format!("系统快捷键表缺 {platform}"))?;
-        if let Some(bad) = listed.iter().find(|k| !valid_shortcut(k)) {
-            return Err(format!("系统快捷键表 {platform} 里的 {bad} 写法不对"));
-        }
-        keys.extend(listed.iter().cloned());
-        out.push(keys);
     }
     if let Some(extra) = system.keys().find(|p| !PLATFORMS.contains(&p.as_str())) {
         return Err(format!("系统快捷键表里有不认识的平台 {extra}"));
     }
-    let win = out.pop().unwrap_or_default();
-    let mac = out.pop().unwrap_or_default();
-    Ok((mac, win))
+    let mut lists = Vec::new();
+    for platform in PLATFORMS {
+        let listed = system
+            .get(platform)
+            .ok_or_else(|| format!("系统快捷键表缺 {platform}"))?;
+        if let Some(bad) = listed.iter().find(|k| !valid_shortcut_with(k, &named)) {
+            return Err(format!("系统快捷键表 {platform} 里的 {bad} 写法不对"));
+        }
+        lists.push(listed.clone());
+    }
+    let win = lists.pop().unwrap_or_default();
+    let mac = lists.pop().unwrap_or_default();
+    Ok(Table {
+        entries,
+        named,
+        system: (mac, win),
+    })
 }
 
-/// 划词快捷键不能占的键：(mac, Windows / Linux)。和设置页面录入框查的是同一份定义——
-/// shortcuts.js 的工具栏键位表和系统快捷键表（两段纯 JSON），这里 include_str! 进来解析。
-/// 解析失败由测试拦在合并前（见 [`parse_reserved`]）。
-static RESERVED: LazyLock<(Vec<String>, Vec<String>)> =
-    LazyLock::new(|| parse_reserved(include_str!("../toolbar/shortcuts.js")).unwrap_or_default());
-
-fn reserved_shortcuts(mac: bool) -> &'static [String] {
-    if mac { &RESERVED.0 } else { &RESERVED.1 }
-}
+/// 设置页面录入框、粉笔页面匹配用的是同一份 shortcuts.js（工具栏和页面都加载它），这里 include_str! 进来解析，
+/// 默认键位、认得的动作、落盘校验都从它来。解析失败由测试拦在合并前（见 [`parse_table`]）。
+static TABLE: LazyLock<Table> = LazyLock::new(|| {
+    parse_table(include_str!("../toolbar/shortcuts.js")).unwrap_or(Table {
+        entries: Vec::new(),
+        named: Vec::new(),
+        system: (Vec::new(), Vec::new()),
+    })
+});
 
 fn valid_color(color: &str) -> bool {
     color.len() == 7
@@ -238,32 +314,17 @@ fn valid_color(color: &str) -> bool {
 }
 
 impl Settings {
-    /// 返回第一条不合法的原因（给设置页面看的人话）。按当前平台查保留键。
+    /// 返回第一条不合法的原因（给设置页面看的人话）。
     pub fn validate(&self) -> Result<(), String> {
-        self.validate_on(cfg!(target_os = "macos"))
-    }
-
-    fn validate_on(&self, mac: bool) -> Result<(), String> {
         let h = &self.highlight;
         if !MODES.contains(&h.mode.as_str()) {
             return Err("标记方式只能是「松手即标记」或「选中后按键标记」".into());
-        }
-        let keys = [&h.mark_key, &h.toggle_key, &h.color_key];
-        if !keys.iter().all(|k| valid_shortcut(k)) {
-            return Err("快捷键请用字母、数字或 F1–F12（可搭配修饰键）".into());
-        }
-        if keys[0] == keys[1] || keys[0] == keys[2] || keys[1] == keys[2] {
-            return Err("划词标记的几个快捷键不能重复".into());
-        }
-        let reserved = reserved_shortcuts(mac);
-        if let Some(key) = keys.iter().find(|k| reserved.contains(k)) {
-            return Err(format!("{key} 已用于工具栏或系统，请换一个"));
         }
         if h.colors.len() != DEFAULT_COLORS.len() || !h.colors.iter().all(|c| valid_color(c)) {
             return Err("颜色要写成 #rrggbb，共 3 种".into());
         }
         if !RETENTION_DAYS.contains(&h.retention_days) {
-            return Err("标记保留时长只能是 7、30、90 天或永久保留".into());
+            return Err("保存标记只能选 7、30、90 天或一直保存".into());
         }
         let s = &self.split;
         if !(LEFT_PERCENT.0..=LEFT_PERCENT.1).contains(&s.left_percent) {
@@ -278,13 +339,142 @@ impl Settings {
                 MIN_WIDTH.0, MIN_WIDTH.1
             ));
         }
+        if !EXPANDS.contains(&self.solution.expand.as_str()) {
+            return Err("答案展开方式只能是跟随粉笔、全部展开或全部折叠".into());
+        }
+        self.validate_keys()
+    }
+
+    /// 两个平台各自查：键位写法、和系统常用键撞没撞、动作之间有没有重复。快捷键表里每个动作都要有。
+    fn validate_keys(&self) -> Result<(), String> {
+        let keys = &self.shortcuts.keys;
+        if TABLE.entries.is_empty() || keys.len() != TABLE.entries.len() {
+            return Err("快捷键不完整".into());
+        }
+        for mac in [true, false] {
+            let mut taken: Vec<(&str, &str)> = Vec::new();
+            for entry in &TABLE.entries {
+                let Some(pair) = keys.get(&entry.id) else {
+                    return Err(format!("缺「{}」的快捷键", entry.name));
+                };
+                let key = if mac { &pair.mac } else { &pair.win };
+                if key.is_empty() {
+                    continue;
+                }
+                if !valid_shortcut(key) {
+                    return Err(format!(
+                        "「{}」的快捷键请用字母、数字、F1–F12 或常用符号键（可搭配修饰键）",
+                        entry.name
+                    ));
+                }
+                // 动作自己的默认键是系统常用键时放行（「撤销上一步划词标记」默认 ⌘Z / Ctrl+Z），shortcuts.js 的 isSystem 同一条。
+                if TABLE.system(mac).contains(key) && key != entry.default_on(mac) {
+                    return Err(format!(
+                        "「{}」的 {key} 是系统常用快捷键，请换一个",
+                        entry.name
+                    ));
+                }
+                if let Some((_, other)) = taken.iter().find(|(k, _)| k == key) {
+                    return Err(format!(
+                        "「{}」和「{}」的快捷键重复了",
+                        TABLE.name(other),
+                        entry.name
+                    ));
+                }
+                taken.push((key, &entry.id));
+            }
+        }
         Ok(())
     }
 
-    /// 文件内容 → 设置。读不懂或有任何非法字段就整份用默认值。
+    /// 快捷键表里有、设置里没有的动作补上默认键位；表里没有的动作丢掉（以后删了动作，老文件照样能读）。
+    /// 补上的默认键已经被文件里存着的别的动作占了（例如用户早把 ⌘, 绑给了别的动作，新版又加了「打开 / 关闭设置」），
+    /// 新动作在那个平台置为未设置（空串）：不然整份校验不过、回落默认，用户改过的键全没了（WP-96）。
+    pub fn normalized(mut self) -> Self {
+        let keys = std::mem::take(&mut self.shortcuts.keys);
+        let taken = |mac: bool, key: &str| {
+            TABLE.entries.iter().any(|e| {
+                keys.get(&e.id)
+                    .is_some_and(|pair| (if mac { &pair.mac } else { &pair.win }) == key)
+            })
+        };
+        let fill = |e: &Entry, mac: bool| {
+            let key = e.default_on(mac);
+            if taken(mac, key) {
+                String::new()
+            } else {
+                key.into()
+            }
+        };
+        self.shortcuts.keys = TABLE
+            .entries
+            .iter()
+            .map(|e| {
+                let pair = keys.get(&e.id).cloned().unwrap_or_else(|| Keys {
+                    mac: fill(e, true),
+                    win: fill(e, false),
+                });
+                (e.id.clone(), pair)
+            })
+            .collect();
+        self
+    }
+
+    /// 第二版文件里自定义过的划词键沿用（WP-86 #1，组长定「旧键优先」）：用户按了几个月的键，升级后不能悄悄换成别的，
+    /// 更不能让第三版新加的动作占了它——旧 `S` 一升级就变成收藏，指着题按习惯的 `S` 会收藏 / 取消收藏。
+    /// - 旧键写进对应动作的两个平台；第三版新加进系统常用键表的（例如 mac 上的 ⇧⌘Z）在那个平台用默认值。
+    /// - 别的动作（默认键或沿用不了旧键时的默认键）和沿用的旧键撞上：那个动作置为未设置（空串），设置页面显示「未设置」。
+    /// - 文件里已经有第三版 `shortcuts.keys` 的那个动作：以第三版为准（存过一次就不再有旧字段）。
+    /// - 旧键写法不对：`None`，整份回落默认（第二版读到它也是整份回落）。
+    fn adopt_v2_keys(mut self, file: &V2File) -> Option<Self> {
+        let (old, saved) = (&file.highlight, &file.shortcuts.keys);
+        let mut kept: Vec<(&str, bool, &str)> = Vec::new();
+        for (id, key) in old.pairs() {
+            let Some(key) = key else { continue };
+            if saved.contains_key(id) {
+                continue;
+            }
+            if !valid_shortcut(key) {
+                return None;
+            }
+            let Some(pair) = self.shortcuts.keys.get_mut(id) else {
+                continue;
+            };
+            for mac in [true, false] {
+                if TABLE.system(mac).iter().any(|k| k == key) {
+                    continue;
+                }
+                if mac {
+                    pair.mac = key.to_string();
+                } else {
+                    pair.win = key.to_string();
+                }
+                kept.push((id, mac, key));
+            }
+        }
+        for (id, pair) in self.shortcuts.keys.iter_mut() {
+            for mac in [true, false] {
+                if kept.iter().any(|(o, m, _)| o == id && *m == mac) {
+                    continue;
+                }
+                let slot = if mac { &mut pair.mac } else { &mut pair.win };
+                if kept.iter().any(|(_, m, k)| *m == mac && slot == k) {
+                    slot.clear();
+                }
+            }
+        }
+        Some(self)
+    }
+
+    /// 文件内容 → 设置。读不懂或有任何非法字段就整份用默认值。第二版的划词键见 [`Settings::adopt_v2_keys`]。
     pub fn parse(text: &str) -> Self {
-        match serde_json::from_str::<Settings>(text) {
-            Ok(settings) if settings.validate().is_ok() => settings,
+        let read = || {
+            let raw = serde_json::from_str::<Settings>(text).ok()?;
+            let file = serde_json::from_str::<V2File>(text).ok()?;
+            raw.normalized().adopt_v2_keys(&file)
+        };
+        match read() {
+            Some(settings) if settings.validate().is_ok() => settings,
             _ => Settings::default(),
         }
     }
@@ -298,6 +488,40 @@ impl Settings {
     /// 拼进 JS 的字面量。字段都过了校验（只有布尔、数字和受限字符），JSON 本身就是合法的 JS 表达式。
     pub fn to_js(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+/// 第二版（WP-68）设置文件里的划词三个键：存在 `highlight` 里，两个平台共用一份。第三版挪进 `shortcuts.keys`。
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct V2File {
+    highlight: V2Keys,
+    /// 文件里真写着的第三版键位（只看有哪些动作；`Settings` 那边缺了会补默认，看不出写没写）。
+    shortcuts: SavedKeys,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SavedKeys {
+    keys: BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct V2Keys {
+    toggle_key: Option<String>,
+    color_key: Option<String>,
+    mark_key: Option<String>,
+}
+
+impl V2Keys {
+    /// (第三版的动作, 第二版存的键)。
+    fn pairs(&self) -> [(&'static str, Option<&str>); 3] {
+        [
+            ("toggleMarks", self.toggle_key.as_deref()),
+            ("nextColor", self.color_key.as_deref()),
+            ("markKey", self.mark_key.as_deref()),
+        ]
     }
 }
 
@@ -325,6 +549,7 @@ impl SettingsState {
     }
 
     fn save(&self, next: Settings) -> Result<Settings, String> {
+        let next = next.normalized();
         next.validate()?;
         let path = self.path.as_deref().ok_or("找不到应用数据目录")?;
         let mut current = self.current.lock().map_err(|e| e.to_string())?;
@@ -388,6 +613,16 @@ pub fn save_feature_settings(
 mod tests {
     use super::*;
 
+    fn set_key(settings: &mut Settings, id: &str, mac: &str, win: &str) {
+        settings.shortcuts.keys.insert(
+            id.into(),
+            Keys {
+                mac: mac.into(),
+                win: win.into(),
+            },
+        );
+    }
+
     #[test]
     fn settings_are_pushed_only_to_fenbi_documents() {
         let allowed = |url: &str| push_allowed(&tauri::Url::parse(url).unwrap());
@@ -429,13 +664,175 @@ mod tests {
     }
 
     #[test]
+    fn the_wp84_defaults_are_split_off_at_64_percent_and_marks_kept_forever() {
+        let d = Settings::default();
+        assert!(!d.split.enabled, "分栏默认关闭");
+        assert_eq!(d.split.left_percent, 64);
+        assert_eq!(d.highlight.retention_days, 0, "0 = 永久保留");
+        assert!(RETENTION_DAYS.contains(&0));
+        assert!(d.highlight.review, "解析页显示标记默认开");
+        assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
+        assert!(d.shortcuts.question && d.shortcuts.escape);
+        // 已经存过设置的老用户不迁移：文件里写着的照用
+        let old = Settings::parse(
+            r#"{"split":{"enabled":true,"leftPercent":50},"highlight":{"retentionDays":30}}"#,
+        );
+        assert!(old.split.enabled);
+        assert_eq!(old.split.left_percent, 50);
+        assert_eq!(old.highlight.retention_days, 30);
+    }
+
+    /// WP-86 #1：第二版真实格式的文件（`to_vec_pretty` 写出来的，划词三个键在 highlight 里）。
+    const V2_CUSTOM: &str = include_str!("../../tests/fixtures/v2-settings-custom-keys.json");
+
+    #[test]
+    fn wp86_v2_custom_highlight_keys_survive_the_upgrade_and_the_clashing_new_action_is_unset() {
+        let settings = Settings::parse(V2_CUSTOM);
+        let keys = &settings.shortcuts.keys;
+        for (id, key) in [
+            ("toggleMarks", "KeyS"),
+            ("nextColor", "KeyY"),
+            ("markKey", "KeyP"),
+        ] {
+            assert_eq!(
+                (keys[id].mac.as_str(), keys[id].win.as_str()),
+                (key, key),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            (keys["collect"].mac.as_str(), keys["collect"].win.as_str()),
+            ("", ""),
+            "旧 S 优先：收藏置为未设置"
+        );
+        let d = Settings::default();
+        for id in ["back", "clearQuestion", "draft", "flag", "closeLayer"] {
+            assert_eq!(keys[id], d.shortcuts.keys[id], "{id}：没撞上的照默认");
+        }
+        // 其余设置一条不丢
+        assert_eq!(settings.highlight.mode, "key");
+        assert_eq!(settings.highlight.retention_days, 90);
+        assert!(settings.split.enabled);
+        assert_eq!(settings.split.left_percent, 55);
+        assert!(settings.validate().is_ok());
+        // JS 测试（question-actions / highlight）拿这份迁移结果当 Rust 推来的设置，断言按 S 不收藏、是显示 / 隐藏
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/v2-settings-migrated.json"
+        ))
+        .unwrap();
+        assert_eq!(serde_json::to_value(&settings).unwrap(), fixture);
+        // 存一次就是第三版格式，读回来一样，旧字段不再出现
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert!(!saved.contains("toggleKey"));
+        assert_eq!(Settings::parse(&saved), settings);
+    }
+
+    #[test]
+    fn wp86_v2_keys_edge_cases() {
+        // 旧键在第三版新列进系统常用键的平台上用默认；撞上它的别的动作照样置为未设置
+        let s = Settings::parse(
+            r#"{"highlight":{"toggleKey":"Ctrl+KeyY","colorKey":"KeyV","markKey":"KeyH"}}"#,
+        );
+        let keys = &s.shortcuts.keys;
+        assert_eq!(
+            keys["toggleMarks"].mac, "Ctrl+KeyY",
+            "mac 上 Ctrl+Y 不是系统键，沿用"
+        );
+        assert_eq!(
+            keys["toggleMarks"].win, "",
+            "Windows 上 Ctrl+Y 是重做：用默认 V，又和沿用的 colorKey=V 撞上，置为未设置"
+        );
+        assert_eq!(keys["nextColor"].win, "KeyV");
+        assert!(s.validate().is_ok());
+        // 第二版默认值（V / C / H）：和第三版默认一样，什么都不动
+        let plain = Settings::parse(
+            r#"{"highlight":{"toggleKey":"KeyV","colorKey":"KeyC","markKey":"KeyH"}}"#,
+        );
+        assert_eq!(plain.shortcuts, Settings::default().shortcuts);
+        // 文件里已经有第三版 keys 的那个动作：以第三版为准
+        let newer = Settings::parse(
+            r#"{"highlight":{"toggleKey":"KeyS"},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyZ","win":"KeyZ"}}}}"#,
+        );
+        assert_eq!(newer.shortcuts.keys["toggleMarks"].mac, "KeyZ");
+        assert_eq!(newer.shortcuts.keys["collect"].mac, "KeyS");
+        // 旧键写法不对：整份回落默认（第二版也是）
+        for bad in [
+            r#"{"split":{"leftPercent":40},"highlight":{"toggleKey":"S"}}"#,
+            r#"{"split":{"leftPercent":40},"highlight":{"toggleKey":3}}"#,
+        ] {
+            assert_eq!(Settings::parse(bad), Settings::default(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_unset_key_is_allowed_and_takes_no_slot() {
+        let mut s = Settings::default();
+        set_key(&mut s, "collect", "", "");
+        set_key(&mut s, "draft", "", "");
+        assert!(s.validate().is_ok(), "两个未设置不算重复");
+        set_key(&mut s, "toggleMarks", "KeyS", "KeyS");
+        assert!(s.validate().is_ok(), "收藏未设置后 S 可以给别的动作");
+    }
+
+    #[test]
+    fn wp86_redo_keys_are_reserved_on_both_platforms() {
+        for (mac, win) in [
+            ("Shift+Meta+KeyZ", "KeyR"),
+            ("KeyR", "Ctrl+KeyY"),
+            ("KeyR", "Ctrl+Shift+KeyZ"),
+        ] {
+            let mut s = Settings::default();
+            set_key(&mut s, "reload", mac, win);
+            let reason = s.validate().unwrap_err();
+            assert!(reason.contains("系统"), "{mac} / {win}：{reason}");
+        }
+    }
+
+    #[test]
+    fn wp87_shortcut_serialization_boundaries() {
+        // 引号、</script>、超长、带特殊字符的未知动作名：要么整份回落默认，要么剔掉，应用脚本只带规范化后的设置
+        let long = "Key".to_string() + &"A".repeat(5000);
+        for text in [
+            r#"{"shortcuts":{"keys":{"collect":{"mac":"Key\"S","win":"KeyS"}}}}"#.to_string(),
+            r#"{"shortcuts":{"keys":{"collect":{"mac":"';alert(1)//","win":"KeyS"}}}}"#.to_string(),
+            r#"{"shortcuts":{"keys":{"collect":{"mac":"Shift+</script><script>x","win":"KeyS"}}}}"#
+                .to_string(),
+            format!(r#"{{"shortcuts":{{"keys":{{"collect":{{"mac":"{long}","win":"KeyS"}}}}}}}}"#),
+        ] {
+            assert!(
+                serde_json::from_str::<serde_json::Value>(&text).is_ok(),
+                "用例本身得是合法 JSON，才测得到键位校验"
+            );
+            assert_eq!(
+                Settings::parse(&text),
+                Settings::default(),
+                "{}",
+                &text[..text.len().min(80)]
+            );
+        }
+        let odd_text = r#"{"shortcuts":{"keys":{"</script>\"'x":{"mac":"KeyZ","win":"KeyZ"},"a b":{"mac":"KeyZ","win":"KeyZ"}}}}"#;
+        assert!(serde_json::from_str::<serde_json::Value>(odd_text).is_ok());
+        let odd = Settings::parse(odd_text);
+        assert_eq!(odd, Settings::default(), "未知动作名在规范化时剔掉");
+        let script = apply_script(&odd);
+        for needle in ["</script>", "a b", "\"'x"] {
+            assert!(!script.contains(needle), "{needle}");
+        }
+        assert_eq!(script, apply_script(&Settings::default()));
+    }
+
+    #[test]
     fn a_saved_file_reads_back_the_same() {
         let dir = store::temp_dir("settings");
         let path = dir.join("feature-settings.json");
         let mut settings = Settings::default();
         settings.highlight.mode = "key".into();
         settings.highlight.colors[1] = "#123abc".into();
-        settings.split.left_percent = 40;
+        settings.highlight.review = false;
+        settings.split.left_percent = 41;
+        settings.solution.expand = "collapse".into();
+        settings.shortcuts.escape = false;
+        set_key(&mut settings, "collect", "Shift+KeyS", "Alt+KeyS");
         write_atomically(&path, &settings).unwrap();
         assert_eq!(Settings::load(Some(&path)), settings);
         assert_eq!(
@@ -459,6 +856,9 @@ mod tests {
             "[]",
             "{\"split\": 3}",
             "{\"highlight\": {\"enabled\": \"yes\"}}",
+            "{\"shortcuts\": {\"keys\": {\"back\": \"Meta+KeyB\"}}}",
+            "{\"shortcuts\": {\"keys\": {\"back\": {\"mac\": \"Meta+KeyB\"}}}}",
+            "{\"shortcuts\": {\"keys\": {\"back\": {\"mac\": \"Meta+KeyB\", \"win\": \"Ctrl+KeyB\", \"linux\": \"x\"}}}}",
         ] {
             assert_eq!(Settings::parse(text), Settings::default(), "{text}");
         }
@@ -474,10 +874,12 @@ mod tests {
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#fff","#000000","#111111"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#ffffff"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#FFFFFF","#000000","#111111"]}}"##,
-            r##"{"split":{"leftPercent":40},"highlight":{"toggleKey":"KeyC"}}"##,
-            r##"{"split":{"leftPercent":40},"highlight":{"toggleKey":"Escape"}}"##,
-            r##"{"split":{"leftPercent":40},"highlight":{"toggleKey":"</script>"}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"retentionDays":14}}"##,
+            r##"{"split":{"leftPercent":40},"solution":{"expand":"half"}}"##,
+            r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyC","win":"KeyV"},"nextColor":{"mac":"KeyC","win":"KeyC"}}}}"##,
+            r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"Space","win":"KeyV"}}}}"##,
+            r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"</script>","win":"KeyV"}}}}"##,
+            r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"collect":{"mac":"KeyS","win":"Ctrl+KeyC"}}}}"##,
         ];
         for text in invalid {
             assert_eq!(Settings::parse(text), Settings::default(), "{text}");
@@ -485,91 +887,161 @@ mod tests {
     }
 
     #[test]
-    fn a_key_taken_by_the_toolbar_or_the_system_resets_the_whole_file() {
-        // 和录入框同一份定义（shortcuts.js 的两张表）：这里核对解析出来的内容，免得 JSON 被改坏后悄悄变空。
-        let mac = reserved_shortcuts(true);
-        let win = reserved_shortcuts(false);
-        for key in [
-            "Meta+BracketLeft",
-            "Meta+KeyR",
-            "Shift+Meta+KeyB",
-            "Meta+KeyC",
-            "Meta+KeyV",
-        ] {
-            assert!(mac.iter().any(|k| k == key), "mac {key}");
-        }
-        for key in [
-            "Alt+ArrowLeft",
-            "Ctrl+KeyR",
-            "Ctrl+Shift+KeyB",
-            "Ctrl+KeyV",
-            "Alt+F4",
-        ] {
-            assert!(win.iter().any(|k| k == key), "win {key}");
-        }
-        for (mac, key) in [
-            (true, "Meta+KeyR"),
-            (true, "Shift+Meta+KeyB"),
-            (true, "Meta+KeyC"),
-            (false, "Ctrl+KeyR"),
-            (false, "Alt+F4"),
-        ] {
-            let mut settings = Settings::default();
-            settings.split.left_percent = 40;
-            settings.highlight.toggle_key = key.into();
-            assert!(settings.validate_on(mac).is_err(), "{mac} {key}");
-        }
-        let mut fine = Settings::default();
-        fine.highlight.toggle_key = "Meta+KeyR".into();
+    fn a_key_taken_by_another_action_or_the_system_is_rejected_on_both_platforms() {
+        // 和别的动作重复（含工具栏的键），按动作名说清楚
+        let mut taken = Settings::default();
+        set_key(&mut taken, "collect", "Meta+KeyR", "KeyS");
+        let reason = taken.validate().unwrap_err();
         assert!(
-            fine.validate_on(false).is_ok(),
-            "mac 的键在 Windows 上不算占用"
+            reason.contains("刷新") && reason.contains("收藏"),
+            "{reason}"
         );
-        let text = format!(
-            r#"{{"split":{{"leftPercent":40}},"highlight":{{"toggleKey":"{}"}}}}"#,
-            if cfg!(target_os = "macos") {
-                "Meta+KeyR"
-            } else {
-                "Ctrl+KeyR"
-            }
-        );
-        assert_eq!(
-            Settings::parse(&text),
-            Settings::default(),
-            "一项冲突整份回落"
-        );
+        // 系统常用键：mac 的 ⌘V、Windows 的 Alt+F4
+        let mut system = Settings::default();
+        set_key(&mut system, "draft", "Meta+KeyV", "KeyD");
+        assert!(system.validate().unwrap_err().contains("系统"));
+        let mut system = Settings::default();
+        set_key(&mut system, "draft", "KeyD", "Alt+F4");
+        assert!(system.validate().is_err());
+        // mac 的系统键在 Windows 那份里不算占用
+        let mut fine = Settings::default();
+        set_key(&mut fine, "draft", "KeyD", "Meta+KeyV");
+        assert!(fine.validate().is_ok());
+        // 换成没人用的键、带修饰键的符号键、F 键都行
+        let mut fine = Settings::default();
+        set_key(&mut fine, "back", "Alt+ArrowLeft", "Alt+BracketLeft");
+        set_key(&mut fine, "next", "Period", "F9");
+        assert!(fine.validate().is_ok());
     }
 
     #[test]
-    fn the_reserved_tables_in_shortcuts_js_parse_completely() {
+    fn only_the_undo_action_may_keep_the_system_undo_key_as_its_default() {
+        // 默认就是 ⌘Z / Ctrl+Z，校验通过
+        assert!(Settings::default().validate().is_ok());
+        assert_eq!(
+            Settings::default().shortcuts.keys["undoMark"].mac,
+            "Meta+KeyZ"
+        );
+        // 别的动作占系统撤销键：照样拒绝
+        let mut taken = Settings::default();
+        set_key(&mut taken, "undoMark", "KeyU", "KeyU");
+        set_key(&mut taken, "reload", "Meta+KeyZ", "Ctrl+KeyR");
+        assert!(taken.validate().unwrap_err().contains("系统"));
+        // 撤销动作也不能拿别的系统键（⌘⇧Z 重做）
+        let mut redo = Settings::default();
+        set_key(&mut redo, "undoMark", "Shift+Meta+KeyZ", "Ctrl+KeyZ");
+        assert!(redo.validate().unwrap_err().contains("系统"));
+    }
+
+    #[test]
+    fn a_new_action_whose_default_is_already_taken_by_a_saved_key_starts_unset() {
+        // 第三版的文件：用户早把 ⌘, 绑给了「回题库」，还没有「打开 / 关闭设置」这一项
+        let mut v3 = serde_json::to_value(Settings::default()).unwrap();
+        let keys = v3["shortcuts"]["keys"].as_object_mut().unwrap();
+        keys.remove("settings");
+        keys.remove("undoMark");
+        keys["catalog"]["mac"] = "Meta+Comma".into();
+        let settings = Settings::parse(&v3.to_string());
+        assert_eq!(
+            settings.shortcuts.keys["catalog"].mac, "Meta+Comma",
+            "用户改过的键留着"
+        );
+        assert_eq!(
+            settings.shortcuts.keys["settings"].mac, "",
+            "撞上的新动作在这个平台未设置"
+        );
+        assert_eq!(
+            settings.shortcuts.keys["settings"].win, "Ctrl+Comma",
+            "没撞上的平台照常用默认"
+        );
+        assert_eq!(settings.shortcuts.keys["undoMark"].mac, "Meta+KeyZ");
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn missing_actions_take_default_keys_and_unknown_actions_are_dropped() {
+        let settings = Settings::parse(
+            r#"{"shortcuts":{"keys":{"collect":{"mac":"Shift+KeyS","win":"Shift+KeyS"},"later":{"mac":"KeyZ","win":"KeyZ"}}}}"#,
+        );
+        assert_eq!(settings.shortcuts.keys["collect"].mac, "Shift+KeyS");
+        assert!(!settings.shortcuts.keys.contains_key("later"));
+        assert_eq!(
+            settings.shortcuts.keys["back"],
+            Settings::default().shortcuts.keys["back"]
+        );
+        assert_eq!(settings.shortcuts.keys.len(), TABLE.entries.len());
+    }
+
+    #[test]
+    fn the_tables_in_shortcuts_js_parse_completely() {
         let source = include_str!("../toolbar/shortcuts.js");
-        let (mac, win) = parse_reserved(source).unwrap_or_else(|e| panic!("{e}"));
-        // 5 个工具栏动作 + 系统表：一条都不能丢
-        assert_eq!(mac.len(), 5 + 11, "{mac:?}");
-        assert_eq!(win.len(), 5 + 12, "{win:?}");
+        let table = parse_table(source).unwrap_or_else(|e| panic!("{e}"));
+        let ids: Vec<&str> = table.entries.iter().map(|e| e.id.as_str()).collect();
+        // 工具栏 5 个、划词 4 个、题目 8 个、弹层 1 个：一个都不能丢
+        for id in [
+            "back",
+            "forward",
+            "reload",
+            "catalog",
+            "toggle",
+            "toggleMarks",
+            "nextColor",
+            "markKey",
+            "clearQuestion",
+            "undoMark",
+            "settings",
+            "collect",
+            "note",
+            "draft",
+            "flag",
+            "solution",
+            "prev",
+            "next",
+            "answerCard",
+            "closeLayer",
+        ] {
+            assert!(ids.contains(&id), "{id}");
+        }
+        assert_eq!(ids.len(), 20, "{ids:?}");
+        assert_eq!(table.system.0.len(), 12);
+        assert_eq!(table.system.1.len(), 14);
+        assert!(table.named.iter().any(|n| n == "Escape"));
+        let back = &table.entries[0];
+        assert_eq!(
+            (back.mac.as_str(), back.win.as_str()),
+            ("Meta+BracketLeft", "Alt+ArrowLeft")
+        );
 
         // 将来改坏了也要变红，不能悄悄变成空表
         let broken = [
-            ("切不出那一段", source.replace("/* 键位表 JSON 结束 */", "")),
+            (
+                "切不出那一段",
+                source.replace("/* 快捷键表 JSON 结束 */", ""),
+            ),
             (
                 "合法 JS 但不是 JSON",
-                source.replace(r#""back": {"#, r#"back: {"#),
+                source.replace(r#"{ "id": "back","#, r#"{ id: "back","#),
             ),
             (
-                "键名映射不出 code",
-                source.replace(r#""key": "r" }, "win""#, r#""key": "up" }, "win""#),
+                "默认键写法不对",
+                source.replace(r#""mac": "Meta+KeyR""#, r#""mac": "Cmd+R""#),
             ),
             (
-                "不认识的修饰键字段",
-                source.replace(r#"{ "meta": 1, "key": "r" }"#, r#"{ "cmd": 1, "key": "r" }"#),
+                "不认识的字段",
+                source.replace(r#""id": "reload","#, r#""id": "reload", "hint": 1,"#),
             ),
             (
-                "缺一个平台",
+                "动作重名",
+                source.replace(r#""id": "forward""#, r#""id": "back""#),
+            ),
+            (
+                "分组不认识",
                 source.replace(
-                    r#""reload": { "mac": { "meta": 1, "key": "r" }, "win": { "ctrl": 1, "key": "r" } },"#,
-                    r#""reload": { "mac": { "meta": 1, "key": "r" } },"#,
+                    r#""id": "draft", "group": "question""#,
+                    r#""id": "draft", "group": "other""#,
                 ),
             ),
+            ("缺一个平台", source.replace(r#", "win": "Ctrl+KeyR""#, "")),
             (
                 "系统键写法不对",
                 source.replace(r#""Meta+KeyA""#, r#""Cmd+A""#),
@@ -577,16 +1049,8 @@ mod tests {
         ];
         for (what, text) in broken {
             assert_ne!(text, source, "{what}：替换没生效，测试本身要改");
-            assert!(parse_reserved(&text).is_err(), "{what}");
+            assert!(parse_table(&text).is_err(), "{what}");
         }
-    }
-
-    #[test]
-    fn missing_fields_take_defaults_and_unknown_ones_are_ignored() {
-        let settings = Settings::parse(r#"{"split":{"leftPercent":40},"later":1}"#);
-        assert_eq!(settings.split.left_percent, 40);
-        assert_eq!(settings.split.min_width, 1400);
-        assert_eq!(settings.highlight, Highlight::default());
     }
 
     #[test]
@@ -598,6 +1062,11 @@ mod tests {
             "Alt+Digit3",
             "F1",
             "Meta+F12",
+            "Escape",
+            "Shift+Backspace",
+            "Meta+BracketLeft",
+            "Alt+ArrowLeft",
+            "Period",
         ] {
             assert!(valid_shortcut(ok), "{ok}");
         }
@@ -613,7 +1082,9 @@ mod tests {
             "F13",
             "F01",
             "Digit10",
-            "Escape",
+            "Space",
+            "Tab",
+            "Enter",
             "Cmd+KeyV",
             "Shift+",
         ] {
@@ -627,7 +1098,8 @@ mod tests {
         assert!(
             script.starts_with("if (window.__fenbiApplySettings) window.__fenbiApplySettings({")
         );
-        assert!(script.contains("\"leftPercent\":50"));
+        assert!(script.contains("\"leftPercent\":64"));
+        assert!(script.contains("\"toggleMarks\":{\"mac\":\"KeyV\",\"win\":\"KeyV\"}"));
         assert!(
             script.contains("else window.__fenbiLatestSettings = {"),
             "早于 page-settings.js 执行时把值留给它"

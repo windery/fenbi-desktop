@@ -1,3 +1,8 @@
+/* 「此刻没用的就不出现」：藏起来的行和按钮。压过 .fenbi-card-row 这类的 display: flex。 */
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -21,6 +26,12 @@ html, body {
 [data-fenbi-toolbar='collapsed'] .fenbi-toolbar {
   height: 24px;
   background: #f8fafc;
+}
+
+/* 设置页面开着时顶栏只有齿轮，收起时打开的也按展开的高度画（设置页面从 36px 往下排）。 */
+[data-fenbi-settings] .fenbi-toolbar {
+  height: 36px;
+  background: #fff;
 }
 
 [data-fenbi-toolbar='loading'] .fenbi-toolbar,
@@ -86,13 +97,6 @@ html, body {
   outline-offset: -2px;
 }
 
-.fenbi-toolbar-btn[disabled],
-.fenbi-toolbar-toggle[disabled] {
-  background: transparent;
-  color: #c5ccd6;
-  cursor: default;
-}
-
 .fenbi-toolbar-settings[aria-pressed='true'] {
   background: #dbe8ff;
   color: #2457a3;
@@ -117,6 +121,22 @@ html, body {
 
 .fenbi-toolbar-status[data-kind='error'] {
   color: #a4262c;
+}
+
+/* 页面操作的回应（page_hint）：安静的深灰，和悬停提示的浅灰区分开，不用颜色喊。 */
+.fenbi-toolbar-status[data-kind='notice'] {
+  color: #1d2939;
+}
+
+/* 换笔颜色的回应前面那颗颜色圆点。 */
+.fenbi-toolbar-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(24, 24, 27, .18);
+  vertical-align: 0;
 }
 
 .fenbi-toolbar-settings {
@@ -165,6 +185,10 @@ html, body {
 
 .fenbi-toolbar-toggle-label {
   font-size: 11px;
+}
+
+.fenbi-toolbar-toggle-label[data-kind='error'] {
+  color: #a4262c;
 }
 
 .fenbi-toolbar-loading,
@@ -359,6 +383,17 @@ html, body {
   background: #2457a3;
 }
 
+/* 危险按钮：清掉数据、整份恢复默认的确认（「确认清除」「确认恢复」），和蓝色主按钮区分。 */
+.fenbi-btn-danger {
+  background: #dc2626;
+  box-shadow: none;
+  color: #fff;
+}
+
+.fenbi-btn-danger:hover {
+  background: #b91c1c;
+}
+
 .fenbi-btn[aria-disabled="true"] {
   background: #f4f4f5;
   color: #52525b;
@@ -396,9 +431,13 @@ html, body {
   border-top: 1px solid #ececee;
 }
 
+.fenbi-setting-main,
+.fenbi-card > .fenbi-setting:first-child {
+  border-top: 0;
+}
+
 .fenbi-setting-main {
   min-height: 72px;
-  border-top: 0;
 }
 
 .fenbi-setting-name {
@@ -410,23 +449,9 @@ html, body {
   font-weight: 600;
 }
 
-.fenbi-setting[data-disabled] .fenbi-card-text,
-.fenbi-setting[data-disabled] .fenbi-setting-value,
-.fenbi-setting[data-disabled] .fenbi-setting-unit,
-.fenbi-setting-help[data-disabled] {
-  color: #a1a1aa;
-}
-
-.fenbi-setting[data-disabled] .fenbi-setting-name,
-.fenbi-setting[data-disabled] .fenbi-card-sub {
-  color: #a1a1aa;
-}
-
-/* 怎么用的一行：副文字的样子，上下留白跟着字数长。 */
-.fenbi-setting-help {
-  padding-top: 12px;
-  padding-bottom: 12px;
-  color: #52525b;
+/* 主行的副文字可能折成两行（划词的用法说明）：上下留白，行跟着长高。 */
+.fenbi-setting-main .fenbi-card-text {
+  padding: 12px 0;
 }
 
 /* 开关：原生复选框（role="switch"）画成 36×20 的拨钮；圆钮用渐变画，不靠伪元素。 */
@@ -494,7 +519,7 @@ html, body {
 .fenbi-number[disabled],
 .fenbi-btn[disabled] {
   background-color: #f4f4f5;
-  color: #a1a1aa;
+  color: #71717a;
   cursor: default;
 }
 
@@ -513,6 +538,13 @@ html, body {
 .fenbi-colors {
   display: flex;
   gap: 8px;
+}
+
+/* 快捷键一行右边：这一项的「恢复默认」（改过才有）+ 贴右的录入框。 */
+.fenbi-key-controls {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .fenbi-color {
@@ -535,11 +567,6 @@ html, body {
 .fenbi-color::-webkit-color-swatch {
   border: 0;
   border-radius: 8px;
-}
-
-.fenbi-color[disabled] {
-  opacity: .5;
-  cursor: default;
 }
 
 .fenbi-range {
