@@ -59,6 +59,7 @@ fn main() {
                 "toggle_toolbar",
                 "toggle_settings",
                 "page_hint",
+                "practice_page_changed",
                 "settings_info",
                 "feature_settings",
                 "save_feature_settings",

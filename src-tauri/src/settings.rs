@@ -78,6 +78,8 @@ pub struct Shortcuts {
     pub current_box: bool,
     /// 当前题那个框的颜色，只能是 [`CURRENT_COLORS`] 里的一种（拼进页面样式，不收别的写法）。
     pub current_color: String,
+    /// 练习、背题时收起提示中的快捷键，保留操作结果。
+    pub hide_practice_key_hints: bool,
     /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
     pub escape: bool,
     /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
@@ -156,6 +158,7 @@ impl Default for Shortcuts {
             question: true,
             current_box: true,
             current_color: CURRENT_COLORS[0].into(),
+            hide_practice_key_hints: true,
             escape: true,
             keys: TABLE
                 .entries
@@ -369,7 +372,7 @@ impl Settings {
             return Err("答案展开方式只能是跟随粉笔、全部展开或全部折叠".into());
         }
         if !CURRENT_COLORS.contains(&self.shortcuts.current_color.as_str()) {
-            return Err("当前题的框只能选蓝、绿、橙、紫".into());
+            return Err("当前题颜色只能选蓝、绿、橙、紫".into());
         }
         self.validate_keys()
     }
@@ -758,8 +761,31 @@ mod tests {
         ] {
             let mut s = Settings::default();
             s.shortcuts.current_color = bad.into();
-            assert!(s.validate().is_err(), "{bad:?} 不能拼进页面样式");
+            assert_eq!(s.validate().unwrap_err(), "当前题颜色只能选蓝、绿、橙、紫");
         }
+    }
+
+    #[test]
+    fn old_settings_default_to_quiet_practice_hints_and_preserve_customizations() {
+        let dir = store::temp_dir("settings-practice-hints");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        let mut expected = Settings::default();
+        assert!(expected.shortcuts.hide_practice_key_hints);
+        expected.shortcuts.question = false;
+        expected.shortcuts.current_color = CURRENT_COLORS[3].into();
+        set_key(&mut expected, "collect", "Shift+KeyS", "Alt+KeyS");
+        let mut old = serde_json::to_value(&expected).unwrap();
+        old["shortcuts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("hidePracticeKeyHints");
+        std::fs::write(&path, old.to_string()).unwrap();
+        assert_eq!(Settings::load(&path), expected);
+        expected.shortcuts.hide_practice_key_hints = false;
+        write_atomically(&path, &expected).unwrap();
+        assert_eq!(Settings::load(&path), expected);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

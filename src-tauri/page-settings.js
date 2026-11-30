@@ -25,7 +25,24 @@
   try {
     delete window.__fenbiLatestSettings;
   } catch (e) {}
+  /* 做题页：2026-11-28 在真实页面上核实过的两种地址（spa.fenbi.com），加上练习的解析页。
+   *   /ti/exam/exercise/<id>   练习（从「练习历史 → 继续做题」进入）
+   *   /ti/exam/solution/<id>   这份练习的解析页：交卷后站点 navigate(["exam/solution", key])，key 和练习页同一个
+   *                            （2026-11-29 读站点脚本核实），所以算同一份练习「exercise:<id>」
+   *   /ti/memorize/<id>        背题
+   * 路径必须正好是一个 id（字母、数字、_、-，最长 64；允许结尾的 /，查询串不看）。/tiku 下的旧做题页没有核实，不写。
+   * 这是 marks.rs 的 practice_of 同一条规则的页面侧副本（Rust 那边才是权威，按调用方地址认定练习），
+   * tests/fixtures/practice-urls.json 锁住两边一致。存标记时「exercise:<id>」「memorize:<id>」分开。 */
+  var PRACTICE_PATH = /^\/ti\/(exam\/exercise|exam\/solution|memorize)\/([A-Za-z0-9_-]{1,64})\/?$/;
+  function practicePage(path) {
+    var match = PRACTICE_PATH.exec(path);
+    if (!match) return null;
+    var review = match[1] === "exam/solution";
+    return { practice: (match[1] === "memorize" ? "memorize:" : "exercise:") + match[2], review: review };
+  }
+
   window.__fenbiSettings = {
+    practicePage: practicePage,
     get: function () {
       return current;
     },
@@ -45,4 +62,32 @@
       } catch (e) {}
     }
   };
+
+  // 整页导航由 on_page_load 通知。SPA 只在进出做题页时让工具栏重读，IPC 不带地址或练习 ID。
+  if (location.hostname !== "spa.fenbi.com" || location.protocol !== "https:" || location.port) return;
+  function doingQuestions() {
+    var page = practicePage(location.pathname);
+    return !!page && !page.review;
+  }
+  var wasPractice = doingQuestions();
+  function routeChanged() {
+    var practice = doingQuestions();
+    if (wasPractice === practice) return;
+    wasPractice = practice;
+    var ipc = window.__TAURI_INTERNALS__;
+    if (ipc) ipc.invoke("practice_page_changed").catch(function (error) {
+      console.error("工具栏页面状态更新失败", error);
+    });
+  }
+  // 粉笔通过 History API 切页。pushState / replaceState 不触发 popstate。
+  ["pushState", "replaceState"].forEach(function (method) {
+    var original = history[method];
+    history[method] = function () {
+      var result = original.apply(this, arguments);
+      routeChanged();
+      return result;
+    };
+  });
+  // WebKit 分发 popstate 时原生 WKWebView.URL 还可能指向前一页；等这次遍历提交后再通知 Rust。
+  window.addEventListener("popstate", function () { setTimeout(routeChanged, 0); });
 })();

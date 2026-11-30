@@ -388,6 +388,9 @@ fn build_window(
                     let current = w.state::<settings::SettingsState>().current();
                     let _ = w.eval(settings::apply_script(&current));
                 }
+                if let Err(error) = toolbar::refresh_practice_page(&w) {
+                    eprintln!("[fenbi-wrapper] refresh toolbar: {error}");
+                }
                 // Started 后立刻在锁外喊一次，让还在旧文档里的轮询重读 pending。
                 handle_page_event(&shared, payload.event(), shared.now_ms(), || {
                     refresh_page_decision(&w)
@@ -599,6 +602,7 @@ pub fn run() {
             toolbar::toggle_toolbar,
             toolbar::toggle_settings,
             toolbar::page_hint,
+            toolbar::practice_page_changed,
             update::settings_info,
             settings::feature_settings,
             settings::save_feature_settings,

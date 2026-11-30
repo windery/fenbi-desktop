@@ -692,3 +692,120 @@ test("设置里改了工具栏快捷键：按钮上的提示和工具栏里按�
   assert.equal(event.defaultPrevented, true);
   assert.deepEqual(env.calls.at(-1), { command: "toolbar_action", args: { action: "back" } });
 });
+
+test("目录进练习、交卷进解析以及浏览器前进后退，立即更新提示；同类页面切换不通知", async () => {
+  let revision = 0;
+  let practice = false;
+  const toolbar = await bootToolbar({
+    invoke(command) {
+      if (command === "toolbar_state") return Promise.resolve([revision, false, false, false, practice]);
+      if (command === "feature_settings") return Promise.resolve([DEFAULT_SETTINGS, DEFAULT_SETTINGS]);
+      return Promise.resolve(null);
+    },
+  });
+  const calls = [];
+  const page = await boot({
+    url: "https://spa.fenbi.com/tiku",
+    // WKWebView 可能暴露 navigation 却不为站点的 pushState 发 currententrychange。
+    preload: "window.navigation = new EventTarget();",
+    invoke(command, args, { location }) {
+      if (command === "practice_page_changed") {
+        calls.push(location.pathname);
+        assert.equal(args, undefined);
+        practice = ["/ti/exam/exercise/123", "/ti/memorize/123"].includes(location.pathname);
+        revision++;
+        toolbar.window.__fenbiApplyToolbarState([revision, false, false, false, practice]);
+        return Promise.resolve();
+      }
+      return Promise.resolve([0, "pending"]);
+    },
+  });
+  const back = () => toolbar.toolbarButton("back").getAttribute("title");
+  assert.equal(back(), "返回上一页 (⌘[)");
+  toolbar.toolbarButton("back").dispatch("mouseenter");
+  toolbar.window.__fenbiShowHint("collected", 0);
+  page.history.pushState(null, "", "/ti/exam/exercise/123");
+  await settle();
+  assert.equal(back(), "返回上一页");
+  assert.equal(toolbar.document.querySelector(".fenbi-toolbar-status").textContent, "已点本题的收藏");
+  toolbar.advance(3000);
+  assert.equal(toolbar.document.querySelector(".fenbi-toolbar-status").textContent, "返回上一页");
+  page.history.replaceState(null, "", "/ti/memorize/123");
+  page.history.pushState(null, "", "/ti/exam/solution/123");
+  await settle();
+  assert.equal(back(), "返回上一页 (⌘[)");
+  page.history.back();
+  assert.equal(calls.length, 2, "popstate 监听中原生 URL 仍可能停在解析页");
+  page.advance(0);
+  await settle();
+  assert.equal(back(), "返回上一页");
+  page.history.forward();
+  page.advance(0);
+  await settle();
+  assert.equal(back(), "返回上一页 (⌘[)");
+  page.history.replaceState(null, "", "/ti/exam/report/123");
+  assert.deepEqual(calls, ["/ti/exam/exercise/123", "/ti/exam/solution/123", "/ti/memorize/123", "/ti/exam/solution/123"]);
+});
+
+test("5 类键位提示随页面、开关和实际绑定切换，未保存提醒在每种组合都可见", async () => {
+  const messages = [
+    ["marksHidden", 0, "划词标记已隐藏", "，按 V 显示"],
+    ["questionCleared", 3, "已清除本题 3 处标记", "，按 ⌘Z 撤销"],
+    ["collected", 0, "已点本题的收藏", "，再按 S 撤回"],
+    ["flagged", 0, "已点本题的标记", "，再按 M 撤回"],
+    ["solutionToggled", 1, "已展开当前题的解析", "，再按 E 收起"],
+    ["solutionToggled", 0, "已收起当前题的解析", "，再按 E 展开"],
+    ["leaveBlocked", 0, "笔记还没保存，先保存或取消再离开", ""],
+    ["leaveConfirm", 0, "笔记还没保存，再点一次就离开本页", ""],
+  ];
+  for (const practice of [true, false]) {
+    for (const hide of [true, false]) {
+      for (const unbound of [true, false]) {
+        const saved = structuredClone(DEFAULT_SETTINGS);
+        saved.shortcuts.hidePracticeKeyHints = hide;
+        if (unbound) {
+          for (const pair of Object.values(saved.shortcuts.keys)) pair.mac = "";
+        }
+        const env = await bootToolbar({ invoke(command) {
+          return Promise.resolve(command === "toolbar_state"
+            ? [1, false, false, false, practice] : [saved, DEFAULT_SETTINGS]);
+        } });
+        const status = env.document.querySelector(".fenbi-toolbar-status");
+        for (const [kind, value, text, suffix] of messages) {
+          env.window.__fenbiShowHint(kind, value);
+          assert.equal(status.textContent, text + (unbound || (practice && hide) ? "" : suffix), kind);
+        }
+      }
+    }
+  }
+});
+
+test("做题时每个按钮的悬停、焦点和读屏名称均省略键位，包括有新版的展开把手", async () => {
+  for (const platform of ["MacIntel", "Win32"]) {
+    let collapsed = false;
+    const env = await bootToolbar({ platform, invoke(command) {
+      return Promise.resolve(command === "toolbar_state"
+        ? [collapsed ? 2 : 1, collapsed, true, false, true] : [DEFAULT_SETTINGS, DEFAULT_SETTINGS]);
+    } });
+    const status = env.document.querySelector(".fenbi-toolbar-status");
+    const buttons = [
+      [env.toolbarButton("back"), "返回上一页"], [env.toolbarButton("forward"), "前进"],
+      [env.toolbarButton("reload"), "刷新"], [env.toolbarButton("catalog"), "回题库"],
+      [env.toolbarSettings(), "设置"], [env.toolbarToggle(), "收起工具栏"],
+    ];
+    for (const [button, name] of buttons) {
+      assert.equal(button.getAttribute("title"), name);
+      assert.equal(button.getAttribute("aria-label"), name);
+      for (const event of ["mouseenter", "focus"]) {
+        button.dispatch(event);
+        assert.equal(status.textContent, name);
+      }
+    }
+    collapsed = true;
+    await env.refreshToolbar();
+    assert.equal(env.toolbarToggle().getAttribute("aria-label"), "展开工具栏（有新版）");
+    assert.equal(env.toolbarToggle().getAttribute("title"), "展开工具栏（有新版）");
+    env.window.__fenbiShowHint("flagged", 0);
+    assert.equal(env.toolbarToggle().textContent, "已点本题的标记");
+  }
+});

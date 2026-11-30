@@ -361,7 +361,7 @@ test("每个控件都有名字（读屏）：指向它那一行的名称或页�
   assert.equal(changed.cap("collect").getAttribute("aria-label"), "「收藏」的快捷键，现在是 Shift S，已改过。点一下重新设置");
 });
 
-test("快捷键页分三节：做题（8 个题目键 + 「标出当前题」开关 + 框的颜色）、划词标记（5 个键 + 右键删除、⇧右键换色两行只读）、通用（工具栏 6 个 + 关闭弹窗）", async () => {
+test("快捷键页分三节：做题（8 个题目键、当前题标识设置和快捷键提示开关）、划词标记（5 个键 + 右键删除、⇧右键换色两行只读）、通用（工具栏 6 个 + 关闭弹窗）", async () => {
   const sections = (env) => env.all(".fenbi-kb-sec").map((section) => [
     section.querySelector("h3").textContent,
     env.within(section, ".fenbi-kb-row").map((li) => [env.one(li, ".fenbi-kb-name").textContent, env.one(li, ".fenbi-keycap")?.textContent ?? (env.one(li, ".fenbi-switch") ? "开关" : "色块")]),
@@ -369,7 +369,7 @@ test("快捷键页分三节：做题（8 个题目键 + 「标出当前题」开
   const env = await bootFeatures();
   env.go("keys");
   assert.deepEqual(sections(env), [
-    ["做题", [["收藏", "S"], ["写笔记", "N"], ["草稿", "D"], ["标记本题", "M"], ["展开解析", "E"], ["上一题", "K"], ["下一题", "J"], ["答题卡", "A"], ["标出当前题", "开关"], ["框的颜色", "色块"]]],
+    ["做题", [["收藏", "S"], ["写笔记", "N"], ["草稿", "D"], ["标记本题", "M"], ["展开解析", "E"], ["上一题", "K"], ["下一题", "J"], ["答题卡", "A"], ["标出当前题", "开关"], ["框的颜色", "色块"], ["做题时隐藏快捷键提示", "开关"]]],
     ["划词标记", [["显示标记", "V"], ["切换颜色", "C"], ["标记选中文字", "H"], ["清除本题标记", "⇧⌫"], ["撤销标记", "⌘Z"], ["删除标记", "右键"], ["标记换色", "⇧右键"]]],
     ["通用", [["后退", "⌘["], ["前进", "⌘]"], ["刷新", "⌘R"], ["回题库", "⇧⌘["], ["工具栏", "⇧⌘B"], ["设置", "⌘,"], ["关闭弹窗", "Esc"]]],
   ]);
@@ -493,7 +493,7 @@ test("做题快捷键关掉：8 个题目键变灰，「关闭弹窗」有自己
   for (const id of TOOLBAR_KEYS) assert.equal(env.keyState(id), "亮", id);
 });
 
-test("WP-165「标出当前题」和「框的颜色」：在「做题」一节末尾，默认开、蓝色；拨了、换色就存；框关着时颜色变灰，做题快捷键关着时两行都变灰；搜得到，按键查找时不出现", async () => {
+test("WP-165「标出当前题」和「框的颜色」：默认开、蓝色；拨了、换色就存；框关着时颜色变灰，做题快捷键关着时两行都变灰；搜得到，按键查找时不出现", async () => {
   const env = await bootFeatures();
   env.go("keys");
   const on = () => env.all(".fenbi-current-on")[0];
@@ -505,8 +505,8 @@ test("WP-165「标出当前题」和「框的颜色」：在「做题」一节�
   assert.deepEqual(chips().map((chip) => chip.getAttribute("aria-label")), ["蓝", "绿", "橙", "紫"]);
   assert.deepEqual(checked(), ["蓝"]);
   const list = env.within(env.all(".sec-question")[0], ".fenbi-kb-row");
-  same(list.at(-2), row(), "做题一节倒数第二行");
-  same(list.at(-1), colorRow(), "做题一节最后一行");
+  same(list.at(-3), row());
+  same(list.at(-2), colorRow());
   assert.equal(env.one(row(), "label").getAttribute("for"), on().getAttribute("id"), "点名称等于拨开关");
   assert.equal(env.one(colorRow(), ".fenbi-current-colors").getAttribute("role"), "radiogroup");
 
@@ -1041,7 +1041,7 @@ test("搜索：按名称筛快捷键行（含右键两行），一行都没有�
   const env = await bootFeatures();
   env.go("keys");
   const everything = env.visibleKeyRows();
-  assert.equal(everything.length, 24, "20 个快捷键 + 右键两行 + 「做题」末尾的框和颜色两行");
+  assert.equal(everything.length, 25, "20 个快捷键、2 行鼠标操作、3 行做题设置");
   typeInto(env.query, "标记");
   assert.deepEqual(env.visibleKeyRows(), ["标记本题", "显示标记", "标记选中文字", "清除本题标记", "撤销标记", "删除标记", "标记换色"]);
   const visibleSections = () => env.all(".fenbi-kb-sec").filter((section) => !hidden(section)).map((section) => section.querySelector("h3").textContent);
@@ -1076,7 +1076,7 @@ test("按键查找：点了等用户按一个键，只留用这个键的那一�
   assert.equal(env.heard(), "Shift Command B 现在是「工具栏」的键");
 
   env.lookup.click();
-  assert.equal(env.visibleKeyRows().length, 24);
+  assert.equal(env.visibleKeyRows().length, 25);
   assert.equal(env.lookup.textContent, "按键查找");
   assert.equal(env.lookup.getAttribute("aria-pressed"), "false");
 
@@ -1165,14 +1165,14 @@ test("Esc 一层层退（快捷键页）：先收那一问，再清搜索（或�
   assert.equal(env.query.value, "后");
   await env.pressEscape(env.query);
   assert.equal(env.query.value, "", "第二下清搜索");
-  assert.equal(env.visibleKeyRows().length, 24);
+  assert.equal(env.visibleKeyRows().length, 25);
   assert.equal(env.sent("toggle_settings").length, 0);
 
   env.lookup.click();
   press(env, { code: "KeyS", key: "s" });
   assert.deepEqual(env.visibleKeyRows(), ["收藏"]);
   await env.pressEscape();
-  assert.equal(env.visibleKeyRows().length, 24, "按键查找的筛选也一样先清");
+  assert.equal(env.visibleKeyRows().length, 25, "按键查找的筛选也一样先清");
   assert.equal(env.lookup.textContent, "按键查找");
   assert.equal(env.sent("toggle_settings").length, 0);
 
@@ -1853,14 +1853,35 @@ test("关掉设置页面再打开（第一份保存的回执还没回来）：�
 
 /* ── 去掉的开关 ─────────────────────────────────────── */
 
-test("没有「屏蔽浏览器自带按键」开关（一直屏蔽，docs/adr/0007）：设置页面里没有这句话，开关只有六个（含「标出当前题」），存下的设置也不带这一项", async () => {
+test("没有「屏蔽浏览器自带按键」开关（一直屏蔽，docs/adr/0007）：设置页面里没有这句话，核对全部开关，存下的设置也不带这一项", async () => {
   const env = await bootFeatures();
   const words = descendants(env.settingsPage()).flatMap((node) => [node.ownText, node.getAttribute("aria-label"), node.getAttribute("title")]).filter(Boolean);
   assert.ok(words.every((text) => !/屏蔽|浏览器自带/.test(text)), words.find((text) => /屏蔽|浏览器自带/.test(text)));
   const byId = (id) => descendants(env.document.documentElement).find((node) => node.getAttribute("id") === id);
   const switchNames = env.all(".fenbi-switch").map((input) => input.getAttribute("aria-label") ?? byId(input.getAttribute("aria-labelledby")).textContent);
-  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题快捷键", "标出当前题", "按键关闭弹窗"]);
+  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题快捷键", "标出当前题", "做题时隐藏快捷键提示", "按键关闭弹窗"]);
   changeTo(env.review, false);
   await settle();
   assert.ok(!("blockBrowserKeys" in env.saved.at(-1).shortcuts));
+});
+
+test("做题时隐藏快捷键提示可以单独设置、保存，按名称能搜到，按键查找时隐藏", async () => {
+  const env = await bootFeatures({ current: withShortcuts({ question: false }) });
+  env.go("keys");
+  const input = env.all(".fenbi-quiet-hints")[0];
+  assert.ok(input.checked && !greyedOut(input));
+  const label = "做题时隐藏快捷键提示";
+  typeInto(env.query, "提示");
+  assert.deepEqual(env.visibleKeyRows(), [label]);
+  assert.ok(hidden(env.kbEmpty));
+  changeTo(input, false);
+  await settle();
+  assert.equal(env.saved.at(-1).shortcuts.hidePracticeKeyHints, false);
+  assert.equal(env.saved.at(-1).shortcuts.question, false);
+  await env.toggleFromSite();
+  await env.toggleFromSite();
+  assert.equal(env.all(".fenbi-quiet-hints")[0].checked, false);
+  env.lookup.click();
+  press(env, { code: "KeyE", key: "e" });
+  assert.deepEqual(env.visibleKeyRows(), ["展开解析"]);
 });
