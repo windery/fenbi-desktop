@@ -169,9 +169,14 @@
     var asking = null;
     /* 本机存的标记：[练习份数, 标记处数, 按当前保存期会过期的份数]；还没读到为 null。 */
     var summary = null;
-    /* 「保存标记」改短、正等确认时下拉框先停在新选的值上；取消就退回。 */
+    /* 「保存标记」改短、正等统计或确认时下拉框先停在新选的值上；取消就退回。
+     * keepAsk 是「保存标记」第几次选择：每选一次加一，之前那次的统计回执和确认一律作废。 */
     var pendingKeep = null;
     var keepAsk = 0;
+    /* 宽度框里打了字、还没提交（change）：重画不覆盖它，关设置页面时由 commit() 存下。 */
+    var widthDraft = false;
+    /* 最近一次被拒的保存 { group, text }：排队的改绑重放时要重新问，同一组的结果行把原因一并带上。 */
+    var lastRejected = null;
     var ids = 0;
     var attached = true;
     var self = {
@@ -181,6 +186,7 @@
         paint();
       },
       rejected: function (group, text) {
+        lastRejected = { group: group, text: text };
         settings = store.settings();
         showStatus(group, "error", text);
         paint();
@@ -329,7 +335,7 @@
         if (recording && recording.id === item.id) stopRecording();
       });
       var reset = button("恢复默认", "fenbi-key-reset", function () {
-        setKey(group, item.id, bound(defaults)[item.id]);
+        setOrAsk(group, item, bound(defaults)[item.id], "恢复「" + item.name + "」的默认键吗");
       });
       reset.setAttribute("data-fenbi-key-reset", item.id);
       reset.setAttribute("aria-label", "「" + item.name + "」恢复默认");
@@ -345,10 +351,41 @@
       next.shortcuts.keys[id] = pair;
     }
 
-    function setKey(group, id, shortcut) {
+    /* 把 shortcut 绑给 item。expected 是用户确认过要让出这个键的动作（没撞键时为 null）。
+     * 改动排在队里，前面那笔若被 Rust 拒，这一笔会套在另一份设置上重放，所以每次重放都重新看眼下谁占着这个键：
+     * 还是 expected → 清掉它再绑；没人占（键已空出来）→ 直接绑；换成了别的动作 → 这一笔什么都不改，回头重新问。
+     * 不在重放时直接清掉新的持有者：那是用户没同意过的（审查 PR #22 #3）。 */
+    function assign(group, item, shortcut, expected) {
+      var stale = null;
       change(group, function (next) {
-        setPair(next, id, shortcut);
+        var owner = shortcut ? holderIn(bound(next), shortcut, item.id) : null;
+        if (owner && owner !== expected) {
+          if (!stale) {
+            stale = owner;
+            Promise.resolve().then(function () {
+              reask(group, item, shortcut, owner);
+            });
+          }
+          return;
+        }
+        if (owner) setPair(next, owner.id, "");
+        setPair(next, item.id, shortcut);
       });
+    }
+
+    /* 问一句要不要把 other 占着的 shortcut 改绑给 item。 */
+    function askRebind(group, item, shortcut, other, text) {
+      ask(group, text, "改绑", "fenbi-btn-primary", function () {
+        assign(group, item, shortcut, other);
+      }, { focusConfirm: true });
+    }
+
+    function reask(group, item, shortcut, owner) {
+      if (!attached || !settings) return;
+      var now = holder(shortcut, item.id);
+      if (bound(settings)[item.id] === shortcut || now !== owner) return;
+      var reason = lastRejected && lastRejected.group === group ? lastRejected.text + "。" : "";
+      askRebind(group, item, shortcut, owner, reason + keys.label(shortcut, mac) + " 现在用于「" + owner.name + "」，仍改绑到「" + item.name + "」吗？原来的会变成未设置");
     }
 
     function startRecording(id, group) {
@@ -375,13 +412,21 @@
       return "";
     }
 
-    /* 眼下占着这个键的别的动作（停用、藏起来的也算：它们也占着键位）。 */
-    function holder(shortcut, id) {
-      var current = bound(settings);
+    /* 在 current（动作 → 键位）里占着这个键的别的动作（停用、藏起来的也算：它们也占着键位）。 */
+    function holderIn(current, shortcut, id) {
       for (var i = 0; i < keys.list.length; i++) {
         var other = keys.list[i];
         if (other.id !== id && current[other.id] === shortcut) return other;
       }
+      return null;
+    }
+
+    function holder(shortcut, id) {
+      return holderIn(bound(settings), shortcut, id);
+    }
+
+    function itemOf(id) {
+      for (var i = 0; i < keys.list.length; i++) if (keys.list[i].id === id) return keys.list[i];
       return null;
     }
 
@@ -410,7 +455,7 @@
       if (plain && (code === "Backspace" || code === "Delete")) {
         recording = null;
         showStatus(group, null);
-        setKey(group, id, "");
+        assign(group, itemOf(id), "");
         return true;
       }
       var shortcut = keys.shortcutOf(event);
@@ -420,19 +465,19 @@
         return true;
       }
       recording = null;
-      var other = holder(shortcut, id);
+      setOrAsk(group, itemOf(id), shortcut, "改绑到这里吗");
+      return true;
+    }
+
+    /* 录到的键、单项「恢复默认」的键：没人占就直接绑；被别的动作占着就问一句改绑，不直接撞存盘校验。 */
+    function setOrAsk(group, item, shortcut, question) {
+      var other = shortcut ? holder(shortcut, item.id) : null;
       if (!other) {
-        setKey(group, id, shortcut);
-        return true;
+        assign(group, item, shortcut);
+        return;
       }
       paint();
-      ask(group, keys.label(shortcut, mac) + " 已用于「" + other.name + "」，改绑到这里吗？原来的会变成未设置", "改绑", "fenbi-btn-primary", function () {
-        change(group, function (next) {
-          setPair(next, other.id, "");
-          setPair(next, id, shortcut);
-        });
-      }, { focusConfirm: true });
-      return true;
+      askRebind(group, item, shortcut, other, keys.label(shortcut, mac) + " 已用于「" + other.name + "」，" + question + "？原来的会变成未设置");
     }
 
     function status(card) {
@@ -477,7 +522,7 @@
         onConfirm();
       });
       showStatus(group, "hint", text, [cancel, go]);
-      asking = { group: group, dropped: opts.dropped };
+      asking = { group: group, dropped: opts.dropped, keep: !!opts.keep };
       var target = opts.focusConfirm ? go : cancel;
       if (target.focus) target.focus();
     }
@@ -509,9 +554,17 @@
       return h.remember ? String(h.retentionDays) : "off";
     }
 
+    /* 每选一次都作废上一次的统计和还开着的确认（审查 PR #22 #2）：统计回执回来、点确认时都核对
+     * 这还是最新的那次选择，不是就丢掉——迟到的回执不能把用户后选的「不保存」改回去。 */
     function changeKeep() {
       var value = ui.keep.input.value;
       var h = settings.highlight;
+      var asked = ++keepAsk;
+      pendingKeep = null;
+      if (asking && asking.keep) showStatus("highlight", null);
+      var current = function () {
+        return attached && asked === keepAsk;
+      };
       if (value === "off") {
         change("highlight", function (next) {
           next.highlight.remember = false;
@@ -523,34 +576,36 @@
         next.highlight.remember = true;
         next.highlight.retentionDays = days;
       };
-      /* 会删东西的情况：改成 N 天，而原来是一直保存、更长的天数，或者原来不保存（重新打开就按 N 天清过期的）。 */
+      /* 会删东西的情况：改成 N 天，而原来是一直保存、更长的天数，或者原来不保存。存下时 Rust 当场按 N 天清过期的。 */
       var loses = days > 0 && (!h.remember || h.retentionDays === 0 || days < h.retentionDays);
       if (!loses) {
         change("highlight", write);
         return;
       }
       pendingKeep = value;
-      var asked = ++keepAsk;
       call("marks_summary", { retentionDays: days }).then(function (counts) {
-        if (!attached || asked !== keepAsk) return;
+        if (!current()) return;
         var expiring = (counts && counts[2]) || 0;
         if (!expiring) {
           pendingKeep = null;
           change("highlight", write);
           return;
         }
-        ask("highlight", "改成保存 " + days + " 天后，下次启动时会删除 " + expiring + " 份练习的标记", "确认", "fenbi-btn-danger", function () {
+        ask("highlight", "改成保存 " + days + " 天后，会删除 " + expiring + " 份练习的标记", "确认", "fenbi-btn-danger", function () {
+          if (!current()) return;
           pendingKeep = null;
           change("highlight", write);
         }, {
+          keep: true,
           dropped: function () {
+            if (!current()) return;
             pendingKeep = null;
             paint();
           },
         });
       }, function (error) {
         console.error("标记统计读取失败", error);
-        if (!attached || asked !== keepAsk) return;
+        if (!current()) return;
         pendingKeep = null;
         showStatus("highlight", "error", "没读到本机标记，请重试");
         paint();
@@ -566,6 +621,7 @@
     function commit() {
       if (!attached || !settings || !ui.width || ui.width.value === "") return;
       var value = Number(ui.width.value);
+      widthDraft = false;
       if (!validWidth(value) || value === settings.split.minWidth) return;
       change("review", function (next) {
         next.split.minWidth = value;
@@ -681,6 +737,7 @@
       ui.widthLine = width.line;
       ui.widthSub = width.sub;
       ui.fitWidth = width.line.appendChild(button("设为当前宽度", "fenbi-fit-width", function () {
+        widthDraft = false;
         var value = fitWidth(windowWidth());
         if (!value || value === settings.split.minWidth) return;
         change("review", function (next) {
@@ -692,7 +749,11 @@
       ui.width.setAttribute("min", String(WIDTH_MIN));
       ui.width.setAttribute("max", String(WIDTH_MAX));
       width.line.appendChild(el("span", "fenbi-setting-unit", "像素"));
+      ui.width.addEventListener("input", function () {
+        widthDraft = true;
+      });
       ui.width.addEventListener("change", function () {
+        widthDraft = false;
         var value = Number(ui.width.value);
         if (ui.width.value === "" || !validWidth(value)) {
           showStatus("review", "error", "请输入 " + WIDTH_MIN + "–" + WIDTH_MAX + " 之间的整数");
@@ -793,7 +854,8 @@
 
       ui.ratio.value = String(s.leftPercent);
       ui.ratioValue.textContent = s.leftPercent + "%";
-      ui.width.value = String(s.minWidth);
+      /* 正在输入的宽度不被别的回执（统计、别组的保存）刷回去（审查 PR #22 #4）。 */
+      if (!widthDraft) ui.width.value = String(s.minWidth);
       show(ui.ratioLine, s.enabled);
       show(ui.widthLine, s.enabled);
       paintWidth();
