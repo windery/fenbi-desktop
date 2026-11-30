@@ -104,6 +104,7 @@ function withKeys(changes, base = DEFAULT_SETTINGS) {
   return { ...base, shortcuts: { ...base.shortcuts, keys } };
 }
 
+const SPLIT_ON_FOR_DRAFT = { ...DEFAULT_SETTINGS, split: { ...DEFAULT_SETTINGS.split, enabled: true } };
 const QUESTION_KEYS = ["collect", "note", "draft", "flag", "solution", "prev", "next", "answerCard"];
 const HIGHLIGHT_KEYS = ["toggleMarks", "nextColor", "markKey", "clearQuestion", "undoMark"];
 
@@ -422,6 +423,90 @@ test("改绑点「取消」或按 Esc：什么都不存，Esc 不关设置页面
   assert.deepEqual(env.saved, []);
 });
 
+/** Rust 的保存先不回：测试逐笔放行（原样存下）或拒绝。 */
+function judgedSaves() {
+  const held = [];
+  return {
+    held,
+    save: (settings) => new Promise((resolve, reject) => held.push({ settings, resolve, reject })),
+    async accept() {
+      const next = held.shift();
+      next.resolve(clone(next.settings));
+      await settle();
+    },
+    async reject(reason) {
+      held.shift().reject(reason);
+      await settle();
+    },
+  };
+}
+
+test("审查 PR #22 #3：草稿 D→X 未结算时把 X 改绑给标记本题，再拒绝第一笔——第二笔保存后草稿仍是 D", async () => {
+  const rust = judgedSaves();
+  const env = await bootFeatures({ save: rust.save });
+  env.key("draft").click();
+  press(env, { code: "KeyX", key: "x" });
+  await settle();
+  assert.equal(env.saved.length, 1);
+  env.key("flag").click();
+  press(env, { code: "KeyX", key: "x" });
+  await settle();
+  assert.match(env.lastResult().textContent, /^X 已用于「打开草稿」/);
+  env.askConfirm().click();
+  await settle();
+  assert.equal(env.saved.length, 1, "第二笔排着");
+
+  await rust.reject("设置保存失败：磁盘满了");
+  assert.equal(env.saved.length, 2);
+  assert.equal(env.saved[1].shortcuts.keys.draft.mac, "KeyD", "X 已空出来：不清草稿原来的 D");
+  assert.equal(env.saved[1].shortcuts.keys.flag.mac, "KeyX", "直接绑给标记本题");
+  await rust.accept();
+  assert.equal(env.key("draft").textContent, "D");
+  assert.equal(env.key("flag").textContent, "X");
+});
+
+test("审查 PR #22 #3：重放时键换了持有者——这一笔什么都不改，重新问；确认后才清新的持有者", async () => {
+  const rust = judgedSaves();
+  const env = await bootFeatures({ save: rust.save });
+  env.key("draft").click();
+  press(env, { code: "KeyS", key: "s" });
+  env.askConfirm().click(); // 第一笔：S 从收藏改绑给草稿
+  await settle();
+  env.key("flag").click();
+  press(env, { code: "KeyS", key: "s" });
+  assert.match(env.lastResult().textContent, /^S 已用于「打开草稿」/);
+  env.askConfirm().click(); // 第二笔：S 从草稿改绑给标记本题
+  await settle();
+
+  await rust.reject("设置保存失败：磁盘满了");
+  const second = env.saved[1].shortcuts.keys;
+  assert.deepEqual([second.collect.mac, second.draft.mac, second.flag.mac], ["KeyS", "KeyD", "KeyM"], "没同意过的收藏不被清");
+  assert.equal(env.lastResult().textContent.replace("取消改绑", ""), "设置保存失败：磁盘满了。S 现在用于「收藏 / 取消收藏」，仍改绑到「标记本题（题号旁）」吗？原来的会变成未设置");
+  assert.equal(env.document.activeElement, env.askConfirm());
+  await rust.accept();
+  env.askConfirm().click();
+  await settle();
+  const third = env.saved[2].shortcuts.keys;
+  assert.deepEqual([third.collect.mac, third.draft.mac, third.flag.mac], ["", "KeyD", "KeyS"]);
+});
+
+test("审查 PR #22 建议：单项「恢复默认」撞上别的动作时问一句改绑，不直接撞存盘校验；取消不存", async () => {
+  const env = await bootFeatures({ current: withKeys({ draft: "KeyS", collect: "" }) });
+  env.reset("collect").click();
+  await settle();
+  assert.deepEqual(env.saved, [], "问之前不存");
+  assert.equal(env.lastResult().textContent.replace("取消改绑", ""), "S 已用于「打开草稿」，恢复「收藏 / 取消收藏」的默认键吗？原来的会变成未设置");
+  env.askCancel().click();
+  await settle();
+  assert.deepEqual(env.saved, []);
+  env.reset("collect").click();
+  env.askConfirm().click();
+  await settle();
+  const keys = env.saved.at(-1).shortcuts.keys;
+  assert.deepEqual([keys.collect.mac, keys.draft.mac], ["KeyS", ""]);
+  assert.equal(env.key("collect").textContent, "S");
+});
+
 test("「恢复默认」只在改过时出现，放在键位左边；点了只改这一项的当前平台", async () => {
   const env = await bootFeatures({ current: withKeys({ collect: { mac: "Shift+KeyS", win: "Alt+KeyS" } }) });
   assert.equal(env.key("collect").textContent, "⇧S");
@@ -578,7 +663,7 @@ test("保存标记改短：先数会过期几份；有就确认（默认焦点�
   await settle();
   assert.equal(env.saved.length, 1, "要删东西：先不存");
   assert.equal(env.keep.value, "7", "等确认时下拉停在新选的值上");
-  assert.equal(env.lastResult().textContent.replace("取消确认", ""), "改成保存 7 天后，下次启动时会删除 3 份练习的标记");
+  assert.equal(env.lastResult().textContent.replace("取消确认", ""), "改成保存 7 天后，会删除 3 份练习的标记");
   assert.equal(env.document.activeElement, env.askCancel());
   assert.match(env.askConfirm().className, /fenbi-btn-danger/);
   env.askCancel().click();
@@ -609,7 +694,60 @@ test("保存标记：从不保存改回 N 天也会按 N 天清过期的，同�
   await settle();
   assert.deepEqual(env.sent("marks_summary").at(-1).args, { retentionDays: 90 });
   assert.deepEqual(env.saved, []);
-  assert.match(env.lastResult().textContent, /^改成保存 90 天后，下次启动时会删除 2 份练习的标记/);
+  assert.match(env.lastResult().textContent, /^改成保存 90 天后，会删除 2 份练习的标记/);
+});
+
+/** marks_summary 带天数的那几次先不回：由测试按顺序交付；打开时的那次照常回。 */
+function heldSummaries(opened = [0, 0, 0]) {
+  const held = [];
+  return {
+    held,
+    summary: (args) => (args ? new Promise((resolve) => held.push({ args, resolve })) : opened),
+  };
+}
+
+test("审查 PR #22 #2：从一直保存选 7 天、统计没回就改选不保存——迟到的零过期回执不发起保存，非零回执不弹旧确认", async () => {
+  for (const expiring of [0, 3]) {
+    const counts = heldSummaries();
+    const env = await bootFeatures({ summary: counts.summary });
+    changeTo(env.keep, "7");
+    await settle();
+    assert.equal(counts.held.length, 1, "改短先数");
+    assert.equal(env.keep.value, "7");
+    changeTo(env.keep, "off");
+    await settle();
+    assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[false, 0]], "不保存直接存");
+    counts.held.shift().resolve([5, 40, expiring]);
+    await settle();
+    assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[false, 0]], `迟到的回执（${expiring} 份过期）不发起保存`);
+    assert.equal(env.askConfirm(), null, "不弹旧确认");
+    assert.equal(env.keep.value, "off", "下拉停在最后选的「不保存」");
+  }
+});
+
+test("审查 PR #22 #2：确认还开着时改选别的，旧确认收起、点不到；改选另一个要删的天数，只认新那次的回执", async () => {
+  const counts = heldSummaries();
+  const env = await bootFeatures({ summary: counts.summary });
+  changeTo(env.keep, "30");
+  await settle();
+  counts.held.shift().resolve([5, 40, 2]);
+  await settle();
+  const stale = env.askConfirm();
+  assert.match(env.lastResult().textContent, /^改成保存 30 天后，会删除 2 份练习的标记/);
+
+  changeTo(env.keep, "7");
+  await settle();
+  assert.equal(env.askConfirm(), null, "旧确认收起");
+  assert.equal(env.keep.value, "7", "下拉停在新选的值，不被旧确认的取消退回");
+  stale.click();
+  await settle();
+  assert.deepEqual(env.saved, [], "旧确认的按钮即使还被点到也不保存");
+  counts.held.shift().resolve([5, 40, 4]);
+  await settle();
+  assert.match(env.lastResult().textContent, /^改成保存 7 天后，会删除 4 份练习的标记/);
+  env.askConfirm().click();
+  await settle();
+  assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[true, 7]]);
 });
 
 test("清除全部标记：显示存了多少；确认写清后果、默认焦点在「取消」、危险样式；确认只发一次清除命令，清完计数刷新、这一行收起", async () => {
@@ -707,6 +845,45 @@ test("在宽度框里改完直接按 Esc 关设置页面：合法的值照样存
     assert.equal(env.settingsPage(), null);
     assert.deepEqual(env.saved.map((s) => s.split.minWidth), expected === null ? [] : [expected], typed);
   }
+});
+
+test("审查 PR #22 #4：宽度框输入 1500 还没提交时，无关回执（标记统计、别组的保存）不刷回去；Esc 关设置页面后落盘 1500", async () => {
+  let open = true;
+  let revision = 1;
+  const counts = heldSummaries();
+  const env = await bootFeatures({
+    summary: counts.summary,
+    toolbar: () => [revision, false, false, open],
+    current: { ...SPLIT_ON_FOR_DRAFT, highlight: { ...DEFAULT_SETTINGS.highlight, retentionDays: 30 } },
+  });
+  changeTo(env.keep, "7"); // 发起一笔统计，回执晚到
+  await settle();
+  env.width.value = "1500";
+  env.width.dispatch("input");
+  counts.held.shift().resolve([5, 40, 0]); // 统计回来：零过期，直接存「保存标记」
+  await settle();
+  assert.equal(env.saved.length, 1, "别组的保存照常");
+  assert.equal(env.width.value, "1500", "正在输入的宽度不被回执刷回 1280");
+  press(env, { code: "Escape", key: "Escape" });
+  open = false;
+  revision++;
+  await env.refreshToolbar();
+  await settle();
+  assert.equal(env.saved.at(-1).split.minWidth, 1500, "Esc 关掉时存下输入的值");
+  assert.equal(env.saved.at(-1).highlight.retentionDays, 7);
+});
+
+test("宽度框提交后不再算草稿：不合法的值提交后退回原值，之后的回执照常画", async () => {
+  const env = await bootFeatures({ current: SPLIT_ON_FOR_DRAFT });
+  env.width.value = "12";
+  env.width.dispatch("input");
+  env.width.dispatch("change");
+  await settle();
+  assert.equal(env.width.value, "1280");
+  changeTo(env.splitOn, false);
+  changeTo(env.splitOn, true);
+  await settle();
+  assert.equal(env.width.value, "1280");
 });
 
 /* ── 保存队列 ─────────────────────────────────────────── */
