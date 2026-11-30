@@ -83,7 +83,7 @@ test("macOS 快捷键：⌘[ 返回、⌘] 前进、⌘R 刷新、⌘⇧[ 回题
   assert.equal(env.location.href, `https://www.fenbi.com${searchPath}?q=x`, "回题库后返回仍到搜索结果页");
 });
 
-test("Windows 快捷键：Alt+← / Alt+→ / Ctrl+R / Ctrl+⇧+[", async () => {
+test("Windows 快捷键：Alt+← / Alt+→ / Ctrl+R / Ctrl+Shift+[", async () => {
   const env = await bootSite({ platform: "Win32" });
   env.history.pushState({}, "", "/spa/tiku/guide/question/search?q=x");
   const searchPath = env.location.pathname;
@@ -98,7 +98,7 @@ test("Windows 快捷键：Alt+← / Alt+→ / Ctrl+R / Ctrl+⇧+[", async () => 
   assert.deepEqual(env.reloads, [searchPath], "Ctrl+R 刷新");
 
   press(env, { code: "BracketLeft", key: "{", ctrlKey: true, shiftKey: true });
-  assert.deepEqual(env.navigations, [TARGET_URL], "Ctrl+⇧+[ 回题库");
+  assert.deepEqual(env.navigations, [TARGET_URL], "Ctrl+Shift+[ 回题库");
   assert.equal(env.location.pathname, CATALOG_PATH);
   env.history.back();
   assert.equal(env.location.href, `https://www.fenbi.com${searchPath}?q=x`, "回题库后返回仍到搜索结果页");

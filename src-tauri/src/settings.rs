@@ -324,7 +324,7 @@ impl Settings {
             return Err("颜色要写成 #rrggbb，共 3 种".into());
         }
         if !RETENTION_DAYS.contains(&h.retention_days) {
-            return Err("标记保留时长只能是 7、30、90 天或永久保留".into());
+            return Err("保存标记只能选 7、30、90 天或一直保存".into());
         }
         let s = &self.split;
         if !(LEFT_PERCENT.0..=LEFT_PERCENT.1).contains(&s.left_percent) {

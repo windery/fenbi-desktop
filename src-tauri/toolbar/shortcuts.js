@@ -3,7 +3,7 @@
  * 工具栏 WebView（toolbar/index.html）和粉笔页面（lib.rs 拼进 initialization_script，排在 init.js 前面）都加载这一份。
  * settings.rs 用 include_str! 读这个文件，把下面夹在注释中间的三段纯 JSON 切出来解析：
  *   - 快捷键表：每个动作的 id、分组、名称和 mac / Windows·Linux 的默认键位。Rust 拿它生成默认设置、
- *     认得哪些动作、校验存盘的键位；设置页面拿它画「导航与划词快捷键」「题目快捷键」两组的每一行；匹配和按钮提示都按它找。
+ *     认得哪些动作、校验存盘的键位；设置页面拿它画「划词标记」「题目快捷键」「工具栏快捷键」几组里的每一行键位；匹配和按钮提示都按它找。
  *   - 可用的特殊键：字母、数字、F1–F12 之外还能录哪些键（KeyboardEvent.code 写法）。
  *   - 系统快捷键：不能占的系统 / 编辑常用键。
  * 改格式前先看 settings.rs 的 parse_table。
@@ -62,7 +62,7 @@
   ] /* 可用的特殊键 JSON 结束 */;
 
   /* 不能占的系统 / 编辑常用键：mac 上是 ⌘ + 这些字母和重做 ⇧⌘Z，Windows / Linux 上是 Ctrl + 这些字母、
-   * 重做 Ctrl+Y / Ctrl+⇧+Z 和 Alt+F4。重做键漏了的话能绑成「刷新」，在笔记框里一按重做就丢字（WP-86 #3）。 */
+   * 重做 Ctrl+Y / Ctrl+Shift+Z 和 Alt+F4。重做键漏了的话能绑成「刷新」，在笔记框里一按重做就丢字（WP-86 #3）。 */
   var SYSTEM_SHORTCUTS = /* 系统快捷键 JSON 开始 */ {
     "mac": ["Meta+KeyA", "Meta+KeyC", "Meta+KeyH", "Meta+KeyM", "Meta+KeyN", "Meta+KeyQ", "Meta+KeyT", "Meta+KeyV", "Meta+KeyW", "Meta+KeyX", "Meta+KeyZ", "Shift+Meta+KeyZ"],
     "win": ["Ctrl+KeyA", "Ctrl+KeyC", "Ctrl+KeyH", "Ctrl+KeyM", "Ctrl+KeyN", "Ctrl+KeyQ", "Ctrl+KeyT", "Ctrl+KeyV", "Ctrl+KeyW", "Ctrl+KeyX", "Ctrl+KeyY", "Ctrl+KeyZ", "Ctrl+Shift+KeyZ", "Alt+F4"]
