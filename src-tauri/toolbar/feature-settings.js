@@ -558,7 +558,6 @@
      * 这还是最新的那次选择，不是就丢掉——迟到的回执不能把用户后选的「不保存」改回去。 */
     function changeKeep() {
       var value = ui.keep.input.value;
-      var h = settings.highlight;
       var asked = ++keepAsk;
       pendingKeep = null;
       if (asking && asking.keep) showStatus("highlight", null);
@@ -576,8 +575,11 @@
         next.highlight.remember = true;
         next.highlight.retentionDays = days;
       };
-      /* 会删东西的情况：改成 N 天，而原来是一直保存、更长的天数，或者原来不保存。存下时 Rust 当场按 N 天清过期的。 */
-      var loses = days > 0 && (!h.remember || h.retentionDays === 0 || days < h.retentionDays);
+      /* 会删东西的情况：改成 N 天，而**已经存下的**是一直保存、更长的天数，或者不保存。按已存下的比，不按界面上
+       * 还在排队的意图比：排着的那笔可能被拒，排在后面的就成了真正落盘的那笔（PR #22 第 2 轮审查 #2）。
+       * Rust 不在保存时删，下次启动才按当时的天数清（marks.rs 的 open），确认写的就是这个时点。 */
+      var saved = (store.confirmed() || settings).highlight;
+      var loses = days > 0 && (!saved.remember || saved.retentionDays === 0 || days < saved.retentionDays);
       if (!loses) {
         change("highlight", write);
         return;
@@ -591,7 +593,7 @@
           change("highlight", write);
           return;
         }
-        ask("highlight", "改成保存 " + days + " 天后，会删除 " + expiring + " 份练习的标记", "确认", "fenbi-btn-danger", function () {
+        ask("highlight", "改成保存 " + days + " 天后，下次启动时会删除超过 " + days + " 天没改过的练习标记（现在有 " + expiring + " 份）", "确认", "fenbi-btn-danger", function () {
           if (!current()) return;
           pendingKeep = null;
           change("highlight", write);

@@ -406,7 +406,10 @@
     return list;
   }
 
-  /* 把一批记录并进待恢复的（和画着的、已在待恢复里的重复就跳过）。 */
+  /* 把一批记录并进待恢复的（和画着的、已在待恢复里的重复就跳过）。
+   * 跳过的那条是读档回来之前用户在同一位置新标的盖住了它：把它补进最早那一步「加了这个位置」的撤销记录里，
+   * 当作那一步删掉的——撤到那一步时放回存档里的原记录（原色），不会因为「这一步加的拿掉」就把这个位置清空、
+   * 写出空列表删掉整份存档（PR #22 第 2 轮审查 #1）。 */
   function merge(list) {
     for (var i = 0; list && i < list.length; i++) {
       var record = list[i];
@@ -415,6 +418,23 @@
       for (var j = 0; j < marks.length && !known; j++) known = sameSpot(marks[j].spot, record);
       for (var k = 0; k < pending.length && !known; k++) known = sameSpot({ q: pending[k][0], start: pending[k][1], end: pending[k][2] }, record);
       if (!known) pending.push(record.slice());
+      else keepAsBaseline(record);
+    }
+  }
+
+  function atSpot(list, record) {
+    return list.some(function (r) {
+      return r[0] === record[0] && r[1] === record[1] && r[2] === record[2];
+    });
+  }
+
+  function keepAsBaseline(record) {
+    for (var i = 0; i < undoStack.length; i++) {
+      var change = undoStack[i];
+      if (atSpot(change.added, record) && !atSpot(change.removed, record)) {
+        change.removed.push(record.slice());
+        return;
+      }
     }
   }
 

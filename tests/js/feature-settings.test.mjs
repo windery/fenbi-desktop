@@ -663,7 +663,7 @@ test("保存标记改短：先数会过期几份；有就确认（默认焦点�
   await settle();
   assert.equal(env.saved.length, 1, "要删东西：先不存");
   assert.equal(env.keep.value, "7", "等确认时下拉停在新选的值上");
-  assert.equal(env.lastResult().textContent.replace("取消确认", ""), "改成保存 7 天后，会删除 3 份练习的标记");
+  assert.equal(env.lastResult().textContent.replace("取消确认", ""), "改成保存 7 天后，下次启动时会删除超过 7 天没改过的练习标记（现在有 3 份）");
   assert.equal(env.document.activeElement, env.askCancel());
   assert.match(env.askConfirm().className, /fenbi-btn-danger/);
   env.askCancel().click();
@@ -694,7 +694,7 @@ test("保存标记：从不保存改回 N 天也会按 N 天清过期的，同�
   await settle();
   assert.deepEqual(env.sent("marks_summary").at(-1).args, { retentionDays: 90 });
   assert.deepEqual(env.saved, []);
-  assert.match(env.lastResult().textContent, /^改成保存 90 天后，会删除 2 份练习的标记/);
+  assert.match(env.lastResult().textContent, /^改成保存 90 天后，下次启动时会删除超过 90 天没改过的练习标记（现在有 2 份）/);
 });
 
 /** marks_summary 带天数的那几次先不回：由测试按顺序交付；打开时的那次照常回。 */
@@ -733,7 +733,7 @@ test("审查 PR #22 #2：确认还开着时改选别的，旧确认收起、点�
   counts.held.shift().resolve([5, 40, 2]);
   await settle();
   const stale = env.askConfirm();
-  assert.match(env.lastResult().textContent, /^改成保存 30 天后，会删除 2 份练习的标记/);
+  assert.match(env.lastResult().textContent, /^改成保存 30 天后，下次启动时会删除超过 30 天没改过的练习标记（现在有 2 份）/);
 
   changeTo(env.keep, "7");
   await settle();
@@ -744,10 +744,40 @@ test("审查 PR #22 #2：确认还开着时改选别的，旧确认收起、点�
   assert.deepEqual(env.saved, [], "旧确认的按钮即使还被点到也不保存");
   counts.held.shift().resolve([5, 40, 4]);
   await settle();
-  assert.match(env.lastResult().textContent, /^改成保存 7 天后，会删除 4 份练习的标记/);
+  assert.match(env.lastResult().textContent, /^改成保存 7 天后，下次启动时会删除超过 7 天没改过的练习标记（现在有 4 份）/);
   env.askConfirm().click();
   await settle();
   assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[true, 7]]);
+});
+
+test("PR #22 第 2 轮 #2：确认改成 30 天、那笔还没存下又选 90 天——按已存下的「一直保存」比，90 天也先数、先确认；30 天那笔被拒后不会不经确认就存下 90 天", async () => {
+  const replies = [];
+  const counts = heldSummaries();
+  const env = await bootFeatures({
+    summary: counts.summary,
+    save: () => new Promise((resolve, reject) => replies.push({ resolve, reject })),
+  });
+  changeTo(env.keep, "30");
+  await settle();
+  counts.held.shift().resolve([5, 40, 2]);
+  await settle();
+  env.askConfirm().click();
+  await settle();
+  assert.equal(env.saved.length, 1, "30 天那笔发出、还没回执");
+
+  changeTo(env.keep, "90");
+  await settle();
+  assert.equal(counts.held.length, 1, "已存下的仍是一直保存：90 天也要先数");
+  assert.equal(env.saved.length, 1, "没确认前不发 90 天");
+  replies.shift().reject("磁盘满了");
+  await settle();
+  assert.equal(env.saved.length, 1, "30 天那笔被拒：排在后面的也没有不经确认就发出");
+  counts.held.shift().resolve([5, 40, 1]);
+  await settle();
+  assert.match(env.lastResult().textContent, /^改成保存 90 天后，下次启动时会删除超过 90 天没改过的练习标记（现在有 1 份）/);
+  env.askConfirm().click();
+  await settle();
+  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 90], "确认后才存");
 });
 
 test("清除全部标记：显示存了多少；确认写清后果、默认焦点在「取消」、危险样式；确认只发一次清除命令，清完计数刷新、这一行收起", async () => {

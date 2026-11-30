@@ -2384,6 +2384,38 @@ test("PR #22 #1 读档回执晚于标记：撤销只撤这一步，读回来的�
   assert.deepEqual([restored.startOffset, restored.endOffset], [0, 5]);
 });
 
+test("PR #22 第 2 轮 #1 读档回来前在旧标记的同一位置重标（同色、异色）：撤销放回存档里的原记录原色，不写空、不删存档", async () => {
+  for (const old of [[0, 0, 3, 2], [0, 0, 3, 0]]) {
+    let release;
+    const store = new Map([[PRACTICE, [old]]]);
+    const backend = marksBackend(store);
+    const env = await bootHighlight({
+      store,
+      invoke(command, args, context) {
+        if (command === "read_practice_marks") return new Promise((resolve) => (release = () => resolve(backend(command, args, context))));
+        return backend(command, args, context);
+      },
+    });
+    const t1 = env.textNode(env.element("p", "", env.element("app-ti")));
+    env.drag(t1, 0, 3, at(10, 10)); // 第 1 种颜色，正好盖在存档那处上
+
+    release();
+    await flushWrites(env);
+    assert.deepEqual(store.get(PRACTICE), [[0, 0, 3, 0]], `${old}：合并时同位置以新标的为准`);
+
+    assert.equal(press(env, UNDO).defaultPrevented, true);
+    await flushWrites(env);
+    assert.deepEqual(store.get(PRACTICE), [old], `${old}：撤销后存档里的原记录原色回来`);
+    assert.deepEqual(counts(env), [0, 1, 2].map((i) => (i === old[3] ? 1 : 0)));
+    assert.ok(!writes(env).some((c) => c.args.marks.length === 0), `${old}：一次空列表都没写过`);
+
+    const reopened = await bootHighlight({ store });
+    reopened.textNode(reopened.element("p", "", reopened.element("app-ti")));
+    reopened.advance(500);
+    assert.deepEqual(counts(reopened), [0, 1, 2].map((i) => (i === old[3] ? 1 : 0)), `${old}：重新打开还在`);
+  }
+});
+
 test("PR #22 #1 读档前删掉 / 清掉的是这一步自己的：撤销放回它们，读回来的旧标记不受影响", async () => {
   let release;
   const store = new Map([[PRACTICE, [[1, 0, 5, 2]]]]);

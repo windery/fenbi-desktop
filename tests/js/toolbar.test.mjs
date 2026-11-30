@@ -373,11 +373,14 @@ test("检查更新的三种结果各有一行；只有发现新版带下载按�
   }
 });
 
-test("点「前往下载」只发一次打开发布页的命令，不带任何网址", async () => {
+test("点「前往下载」只发一次打开发布页的命令，不带任何网址（顺带记下看过了新版）", async () => {
   const env = await bootSettings({ newer: "0.1.4" });
   const before = env.calls.length;
   env.settingsDownload().click();
-  assert.deepEqual(env.calls.slice(before), [{ command: "open_release_page", args: undefined }]);
+  assert.deepEqual(env.calls.slice(before, before + 2), [
+    { command: "open_release_page", args: undefined },
+    { command: "mark_update_seen", args: undefined },
+  ]);
   assert.deepEqual(env.navigations, [], "不能在工具栏 WebView 自身导航");
 });
 
@@ -426,15 +429,35 @@ test("设置页面开着时启动检查才查到新版（Rust 灭了红点、叫
   assert.equal(sent(manual, "settings_info").length, 2, "重读时顺带重读了版本");
 });
 
-test("新版只在「发现新版」那一行显示满 1.5 秒后才记成看过（深审 #1：粉笔页面一开一关设置页面不能把新版标成已读）", async () => {
-  const env = await bootSettings({ newer: "0.2.0" });
-  assert.match(env.settingsResult().textContent, /^发现新版 v0\.2\.0/);
-  env.advance(1499);
-  assert.equal(sent(env, "mark_update_seen").length, 0);
-  env.advance(1);
-  assert.equal(sent(env, "mark_update_seen").length, 1, "看满 1.5 秒：记下已看过");
+test("新版只在用户自己从工具栏打开的设置页面上显示满 1.5 秒、或点了「前往下载」才记成看过（深审 #1：粉笔页面开着设置页面多久都不算）", async () => {
+  /* 先关着；open() 模拟 Rust 开了设置页面再叫工具栏重读。 */
+  async function closedThenOpen(byGear) {
+    const env = await bootSettings({ newer: "0.2.0" });
+    env.view.open = false;
+    await env.refreshToolbar();
+    await settle();
+    if (byGear) env.toolbarSettings().click();
+    env.view.open = true;
+    await env.refreshToolbar();
+    await settle();
+    return env;
+  }
+  const mine = await closedThenOpen(true);
+  assert.match(mine.settingsResult().textContent, /^发现新版 v0\.2\.0/);
+  mine.advance(1499);
+  assert.equal(sent(mine, "mark_update_seen").length, 0);
+  mine.advance(1);
+  assert.equal(sent(mine, "mark_update_seen").length, 1, "用户点齿轮打开、看满 1.5 秒：记下已看过");
 
-  const quick = await bootSettings({ newer: "0.2.0" });
+  const remote = await closedThenOpen(false);
+  assert.match(remote.settingsResult().textContent, /^发现新版 v0\.2\.0/);
+  remote.advance(10000);
+  assert.equal(sent(remote, "mark_update_seen").length, 0, "粉笔页面打开的设置页面开多久都不算看过");
+  remote.settingsDownload().click();
+  await settle();
+  assert.equal(sent(remote, "mark_update_seen").length, 1, "点了「前往下载」才算");
+
+  const quick = await closedThenOpen(true);
   quick.view.open = false;
   await quick.refreshToolbar();
   await settle();
@@ -445,9 +468,9 @@ test("新版只在「发现新版」那一行显示满 1.5 秒后才记成看过
   const rust = readFileSync(path.join(REPO_ROOT, "src-tauri/src/toolbar.rs"), "utf8");
   const toggle = rust.slice(rust.indexOf("pub async fn toggle_settings"), rust.indexOf("fn hint_script"));
   assert.doesNotMatch(toggle, /mark_seen\(/);
-  const remote = ["src-tauri/capabilities/default.json", "src-tauri/capabilities/practice-marks.json", "src-tauri/capabilities/dev/loopback.json"]
+  const remoteCaps = ["src-tauri/capabilities/default.json", "src-tauri/capabilities/practice-marks.json", "src-tauri/capabilities/dev/loopback.json"]
     .map((file) => readFileSync(path.join(REPO_ROOT, file), "utf8"));
-  assert.ok(remote.every((text) => !text.includes("allow-mark-update-seen")));
+  assert.ok(remoteCaps.every((text) => !text.includes("allow-mark-update-seen")));
   assert.match(readFileSync(path.join(REPO_ROOT, "src-tauri/capabilities/toolbar.json"), "utf8"), /allow-mark-update-seen/);
 });
 

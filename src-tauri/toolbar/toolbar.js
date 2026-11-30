@@ -209,8 +209,12 @@
     button.appendChild(dot);
   }
 
+  /* 这次设置页面是不是用户在工具栏这边打开的（齿轮、标题行箭头、工具栏获得焦点时按的快捷键）。
+   * 粉笔页面也能经快捷键入口开关设置页面（init.js → toggle_settings），那种打开不算用户看过新版（深审 #1）。 */
+  var openedHere = false;
   function toggleSettings() {
     clearError();
+    openedHere = !settingsOpen;
     call("toggle_settings").catch(report);
   }
 
@@ -346,7 +350,8 @@
   };
 
   /* 「发现新版」那一行在设置页面上显示满这么久，才算用户看过了（红点消失、记进 seen-version）。
-   * 不在「打开设置页面」时就算：粉笔页面也能用快捷键入口开关设置页面，一开一关不该把新版标成已读（WP-96 深审 #1）。 */
+   * 只算用户在工具栏这边打开的设置页面（openedHere）：粉笔页面也能用快捷键入口开关设置页面，
+   * 它打开、开着多久都不算（WP-96 深审 #1）。另外点「前往下载」直接算。 */
   var SEEN_AFTER_MS = 1500;
   var seenTimer = null;
   function stopSeenTimer() {
@@ -358,7 +363,7 @@
       stopSeenTimer();
       return;
     }
-    if (seenTimer !== null || !hasUpdate) return;
+    if (seenTimer !== null || !hasUpdate || !openedHere) return;
     seenTimer = setTimeout(function () {
       seenTimer = null;
       if (!card) return;
@@ -395,6 +400,10 @@
     download.addEventListener("click", function () {
       clearError();
       call("open_release_page").catch(report);
+      /* 点了「前往下载」一定是用户自己看到了新版。 */
+      call("mark_update_seen").then(refresh, function (error) {
+        console.error("记下已看过的新版失败", error);
+      });
     });
   }
 
@@ -470,6 +479,7 @@
     else host.removeAttribute("data-fenbi-settings");
     if (settingsPage && !wantSettings) {
       stopSeenTimer();
+      openedHere = false;
       if (features) features.detach();
       host.removeChild(settingsPage);
       settingsPage = null;
