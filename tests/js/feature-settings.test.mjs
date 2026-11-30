@@ -93,7 +93,7 @@ test("打开设置页面读一次功能设置，在「版本与更新」下面�
   assert.equal(env.ratio.value, "64");
   assert.equal(env.ratioValue.textContent, "64%");
   assert.equal(env.ratio.getAttribute("step"), "1", "64 这类不是 5 的倍数的值也能选");
-  assert.equal(env.width.value, "1400");
+  assert.equal(env.width.value, "1280");
   assert.equal(env.expand.value, "site", "答案默认跟随粉笔");
   assert.deepEqual(env.expand.children.map((o) => o.textContent), ["跟随粉笔", "全部展开", "全部折叠"]);
   assert.equal(env.questionOn.checked, true);
@@ -113,10 +113,12 @@ test("「导航与划词快捷键」「题目快捷键」两组列出快捷键�
     ["reload", "⌘R"],
     ["catalog", "⌘⇧["],
     ["toggle", "⌘⇧B"],
+    ["settings", "⌘,"],
     ["toggleMarks", "V"],
     ["nextColor", "C"],
     ["markKey", "H"],
     ["clearQuestion", "⇧⌫"],
+    ["undoMark", "⌘Z"],
   ]);
   assert.deepEqual(rows("题目快捷键"), [
     ["collect", "S"],
@@ -131,8 +133,9 @@ test("「导航与划词快捷键」「题目快捷键」两组列出快捷键�
   ]);
   const win = await bootFeatures({ platform: "Win32" });
   assert.equal(win.key("back").textContent, "Alt+←");
-  assert.equal(win.key("catalog").textContent, "Ctrl+⇧+[");
-  assert.equal(win.key("clearQuestion").textContent, "⇧+Delete");
+  assert.equal(win.key("catalog").textContent, "Ctrl+Shift+[");
+  assert.equal(win.key("clearQuestion").textContent, "Shift+Delete");
+  assert.equal(win.key("undoMark").textContent, "Ctrl+Z");
 });
 
 test("只有每组第一行的总开关按主行排（72px、名称加粗、不带上分隔线），「记住标记」这类开关是附加行", async () => {
@@ -160,7 +163,7 @@ test("怎么用的一行（单行版）：跟着标记方式、标记键和清�
   assert.equal(env.help.textContent, "选中文字按 H 标记；右键点标记删除、Shift+右键换色；指着题目按 ⇧⌫ 清除本题标记。");
 
   const win = await bootFeatures({ platform: "Win32", current: withKeys({ markKey: "Alt+KeyJ" }, withHighlight({ mode: "key" })) });
-  assert.equal(win.help.textContent, "选中文字按 Alt+J 标记；右键点标记删除、Shift+右键换色；指着题目按 ⇧+Delete 清除本题标记。");
+  assert.equal(win.help.textContent, "选中文字按 Alt+J 标记；右键点标记删除、Shift+右键换色；指着题目按 Shift+Delete 清除本题标记。");
 
   const unset = await bootFeatures({ current: withKeys({ markKey: "", clearQuestion: "" }, withHighlight({ mode: "key" })) });
   assert.equal(unset.help.textContent, "选中文字按标记键标记（标记键未设置）；右键点标记删除、Shift+右键换色。", "未设置的键不写键名");
@@ -228,10 +231,30 @@ test("录快捷键：点一下进入录入，按下组合键就保存（只改�
   assert.equal(button.getAttribute("aria-pressed"), "false");
 });
 
+test("「撤销上一步划词标记」的默认键 ⌘Z / Ctrl+Z 是系统撤销键：只有它自己能录回这个键，别的动作照样拒绝", async () => {
+  for (const [platform, keyDown] of [
+    ["MacIntel", { code: "KeyZ", key: "z", metaKey: true }],
+    ["Win32", { code: "KeyZ", key: "z", ctrlKey: true }],
+  ]) {
+    const custom = await bootFeatures({ platform, current: withKeys({ undoMark: "KeyU" }) });
+    custom.key("undoMark").click();
+    press(custom, keyDown);
+    await settle();
+    assert.equal(custom.saved.length, 1, `${platform}：撤销键能改回自己的默认`);
+
+    const other = await bootFeatures({ platform });
+    other.key("reload").click();
+    press(other, keyDown);
+    await settle();
+    assert.deepEqual(other.saved, [], `${platform}：别的动作不能占系统撤销键`);
+    assert.match(other.results().at(-1).textContent, /是系统常用快捷键/);
+  }
+});
+
 test("录快捷键：和别的动作（含工具栏、题目快捷键）、系统常用键重复，或是录不了的键，都拒绝并说原因", async () => {
   for (const [platform, keyDown, reason] of [
     ["MacIntel", { code: "BracketLeft", key: "[", metaKey: true }, /^⌘\[ 已用于「返回上一页」，请换一个（Esc 取消）$/],
-    ["Win32", { code: "KeyB", key: "B", ctrlKey: true, shiftKey: true }, /^Ctrl\+⇧\+B 已用于「收起 \/ 展开工具栏」，请换一个（Esc 取消）$/],
+    ["Win32", { code: "KeyB", key: "B", ctrlKey: true, shiftKey: true }, /^Ctrl\+Shift\+B 已用于「展开 \/ 收起工具栏」，请换一个（Esc 取消）$/],
     ["MacIntel", { code: "KeyC", key: "c" }, /^C 已用于「切换标记颜色」，请换一个（Esc 取消）$/],
     ["MacIntel", { code: "KeyH", key: "h" }, /^H 已用于「标记文字（按键模式下）」，请换一个（Esc 取消）$/],
     ["MacIntel", { code: "KeyS", key: "s" }, /^S 已用于「收藏 \/ 取消收藏」，请换一个（Esc 取消）$/],
@@ -242,7 +265,7 @@ test("录快捷键：和别的动作（含工具栏、题目快捷键）、系�
     // WP-86 #3：平台的重做键（笔记框里按重做不能变成刷新）
     ["MacIntel", { code: "KeyZ", key: "z", metaKey: true, shiftKey: true }, /^⌘⇧Z 是系统常用快捷键，请换一个（Esc 取消）$/],
     ["Win32", { code: "KeyY", key: "y", ctrlKey: true }, /^Ctrl\+Y 是系统常用快捷键，请换一个（Esc 取消）$/],
-    ["Win32", { code: "KeyZ", key: "Z", ctrlKey: true, shiftKey: true }, /^Ctrl\+⇧\+Z 是系统常用快捷键，请换一个（Esc 取消）$/],
+    ["Win32", { code: "KeyZ", key: "Z", ctrlKey: true, shiftKey: true }, /^Ctrl\+Shift\+Z 是系统常用快捷键，请换一个（Esc 取消）$/],
     ["MacIntel", { code: "Space", key: " " }, /^不支持此键，请用字母、数字、方向键、F1–F12 或常用符号（可加 ⌘ ⌥ ⌃ ⇧；Esc 取消）$/],
     ["Win32", { code: "Tab", key: "Tab" }, /^不支持此键，请用字母、数字、方向键、F1–F12 或常用符号（可加 Ctrl、Alt、Shift；Esc 取消）$/],
   ]) {
@@ -383,7 +406,7 @@ test("分栏宽度：范围外不保存、退回原值并提示；范围内保�
   changeTo(env.width, "300");
   await settle();
   assert.deepEqual(env.saved, []);
-  assert.equal(env.width.value, "1400");
+  assert.equal(env.width.value, "1280");
   assert.match(env.results().at(-1).textContent, /960–2560/);
 
   changeTo(env.width, "1600");
@@ -418,7 +441,7 @@ test("第一份回执回来前连改比例和宽度：按操作顺序串行保�
   changeTo(env.width, "1700");
   await settle();
   assert.equal(env.saved.length, 1, "同一时间只有一个保存在路上");
-  assert.deepEqual([env.saved[0].split.leftPercent, env.saved[0].split.minWidth], [65, 1400]);
+  assert.deepEqual([env.saved[0].split.leftPercent, env.saved[0].split.minWidth], [65, 1280]);
   assert.equal(env.ratio.value, "65", "界面按最新意图画");
   assert.equal(env.width.value, "1700");
 

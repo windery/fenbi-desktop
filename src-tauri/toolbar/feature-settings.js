@@ -318,7 +318,7 @@
           ? "不支持此键，请用字母、数字、方向键、F1–F12 或常用符号（可加 ⌘ ⌥ ⌃ ⇧；Esc 取消）"
           : "不支持此键，请用字母、数字、方向键、F1–F12 或常用符号（可加 Ctrl、Alt、Shift；Esc 取消）";
       }
-      if (keys.isSystem(shortcut, mac)) return keys.label(shortcut, mac) + " 是系统常用快捷键，请换一个（Esc 取消）";
+      if (keys.isSystem(shortcut, mac, id)) return keys.label(shortcut, mac) + " 是系统常用快捷键，请换一个（Esc 取消）";
       var current = bound(settings);
       for (var i = 0; i < keys.list.length; i++) {
         var other = keys.list[i];

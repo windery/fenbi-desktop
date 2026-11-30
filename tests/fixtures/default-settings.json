@@ -14,7 +14,7 @@
   "split": {
     "enabled": false,
     "leftPercent": 64,
-    "minWidth": 1400
+    "minWidth": 1280
   },
   "solution": {
     "expand": "site"
@@ -83,6 +83,10 @@
         "mac": "Meta+KeyR",
         "win": "Ctrl+KeyR"
       },
+      "settings": {
+        "mac": "Meta+Comma",
+        "win": "Ctrl+Comma"
+      },
       "solution": {
         "mac": "KeyE",
         "win": "KeyE"
@@ -94,6 +98,10 @@
       "toggleMarks": {
         "mac": "KeyV",
         "win": "KeyV"
+      },
+      "undoMark": {
+        "mac": "Meta+KeyZ",
+        "win": "Ctrl+KeyZ"
       }
     }
   }

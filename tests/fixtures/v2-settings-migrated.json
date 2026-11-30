@@ -83,6 +83,10 @@
         "mac": "Meta+KeyR",
         "win": "Ctrl+KeyR"
       },
+      "settings": {
+        "mac": "Meta+Comma",
+        "win": "Ctrl+Comma"
+      },
       "solution": {
         "mac": "KeyE",
         "win": "KeyE"
@@ -94,6 +98,10 @@
       "toggleMarks": {
         "mac": "KeyS",
         "win": "KeyS"
+      },
+      "undoMark": {
+        "mac": "Meta+KeyZ",
+        "win": "Ctrl+KeyZ"
       }
     }
   }

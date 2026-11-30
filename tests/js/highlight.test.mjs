@@ -803,6 +803,11 @@ test("右键点在盖住标记的弹层按钮上（或点中别的题）：不�
   assert.equal(env.contextMenu(20, 15, { target: env.element("button", "", inner) }).defaultPrevented, false);
   assert.deepEqual(counts(env), [1, 0, 0]);
 
+  // 草稿纸（<app-draft>，挂在题目里、整幅盖在题干上）也算：在草稿纸上右键不删底下题干的标记（WP-96）
+  const draft = env.element("app-draft", "", p1);
+  assert.equal(env.contextMenu(20, 15, { target: env.element("canvas", "", draft) }).defaultPrevented, false);
+  assert.deepEqual(counts(env), [1, 0, 0]);
+
   // 真点在这道题的文字上：照常删
   assert.equal(env.contextMenu(20, 15, { target: p1 }).defaultPrevented, true);
   assert.deepEqual(counts(env), [0, 0, 0]);

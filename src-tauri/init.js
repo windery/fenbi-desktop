@@ -335,9 +335,9 @@
       location.reload();
     } else if (action === "catalog") {
       if (location.href !== TARGET_URL) location.assign(TARGET_URL);
-    } else if (action === "toggle") {
-      var pending = invoke("toggle_toolbar");
-      if (pending) pending.catch(function (err) { log("toolbar toggle failed", String(err)); });
+    } else if (action === "toggle" || action === "settings") {
+      var pending = invoke(action === "toggle" ? "toggle_toolbar" : "toggle_settings");
+      if (pending) pending.catch(function (err) { log("toolbar " + action + " failed", String(err)); });
     }
   }
 

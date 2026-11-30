@@ -311,6 +311,39 @@ impl MarksState {
     }
 
     /// 删掉文件、清空内存，代次加一；返回新代次（推给页面，页面之后的写入带它）。
+    /// 本机存了多少：(练习份数, 标记总处数, 按 `retention_days` 算已经过期、下次启动会被清掉的练习份数)。
+    /// 只数条数，不碰内容。读过文件就数内存里的；没读过（「记住标记」关着启动）就只读不存、不清过期：
+    /// 这是给设置页面看的，不能顺手把文件清了。
+    fn summary(&self, retention_days: u32, now: u64) -> (u32, u32, u32) {
+        let Ok(inner) = self.inner.lock() else {
+            return (0, 0, 0);
+        };
+        let read;
+        let book = match inner.book.as_ref() {
+            Some(book) => book,
+            None => {
+                read = self
+                    .path
+                    .as_deref()
+                    .and_then(|p| store::read_capped(p, MAX_FILE_BYTES))
+                    .map(|text| parse(&text))
+                    .unwrap_or_default();
+                &read
+            }
+        };
+        let oldest = now.saturating_sub(u64::from(retention_days) * DAY_MS);
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        (
+            count(book.len()),
+            count(book.values().map(|e| e.marks.len()).sum()),
+            count(if retention_days == 0 {
+                0
+            } else {
+                book.values().filter(|e| e.updated < oldest).count()
+            }),
+        )
+    }
+
     fn clear(&self) -> Result<u64, String> {
         let mut inner = self.inner.lock().map_err(|e| e.to_string())?;
         if let Some(path) = self.path.as_deref() {
@@ -503,6 +536,19 @@ pub fn clear_practice_marks(webview: Webview, app: tauri::AppHandle) -> Result<(
         ));
     }
     Ok(())
+}
+
+/// 本地工具栏：本机存的标记有多少，见 [`MarksState::summary`]。`retention_days` 是设置页面上正要选的保留天数
+/// （改短之前告诉用户下次启动会清掉几份），不传按当前设置。
+#[tauri::command]
+pub fn marks_summary(
+    webview: Webview,
+    app: tauri::AppHandle,
+    retention_days: Option<u32>,
+) -> Result<(u32, u32, u32), String> {
+    require_toolbar(webview.label())?;
+    let days = retention_days.unwrap_or_else(|| policy(&app).retention_days);
+    Ok(app.state::<MarksState>().summary(days, now_ms()))
 }
 
 #[cfg(test)]
@@ -1013,6 +1059,40 @@ mod tests {
         let off_again = MarksState::open(Some(path.clone()), OFF, NOW);
         off_again.clear().unwrap();
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn summary_counts_without_touching_the_file() {
+        let path = temp_path("summary");
+        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let current = generation(&state);
+        let old = NOW - 40 * DAY_MS;
+        state
+            .write(
+                "exercise:a",
+                current,
+                vec![[0, 1, 2, 0], [1, 3, 4, 1]],
+                0,
+                old,
+            )
+            .unwrap();
+        state
+            .write("exercise:b", current, vec![[0, 1, 2, 0]], 0, NOW)
+            .unwrap();
+        assert_eq!(state.summary(0, NOW), (2, 3, 0));
+        // 改成保存 30 天：a 40 天没动过，下次启动会被清掉——这里只数，不清。
+        assert_eq!(state.summary(30, NOW), (2, 3, 1));
+        assert_eq!(read(&state, "exercise:a").len(), 2);
+
+        // 「记住标记」关着启动（没读过文件）：照样数得出来，文件一个字节不改。
+        let before = std::fs::read(&path).unwrap();
+        let off = MarksState::open(Some(path.clone()), OFF, NOW);
+        assert_eq!(off.summary(7, NOW), (2, 3, 1));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        state.clear().unwrap();
+        assert_eq!(state.summary(0, NOW), (0, 0, 0));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

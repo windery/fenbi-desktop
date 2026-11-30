@@ -10,7 +10,9 @@
   },
   "permissions": [
     "allow-wrapper-commands",
-    "allow-toggle-toolbar"
+    "allow-toggle-toolbar",
+    "allow-toggle-settings",
+    "allow-page-hint"
   ],
   "webviews": [
     "main"

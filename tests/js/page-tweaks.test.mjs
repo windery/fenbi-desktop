@@ -124,13 +124,13 @@ test("解析页左右分栏默认关着（WP-84）：新装和没改过设置的
   assert.equal(splitCss(await boot({})), "");
 });
 
-test("解析页左右分栏（打开、其余默认）：窗口 1400px 以上、三块都在才分栏，左栏默认占 64%", async () => {
+test("解析页左右分栏（打开、其余默认）：窗口 1280px 以上、三块都在才分栏，左栏默认占 64%", async () => {
   const css = splitCss(await boot({ settings: SPLIT_ON }));
   const split = styleRules(css).filter((rule) => rule.selectors.includes(SPLIT_CONTAINER));
 
   assert.ok(split.length, `分栏样式里必须有 ${SPLIT_CONTAINER}`);
   for (const rule of split) {
-    assert.match(rule.media ?? "", /^@media \(min-width: 1400px\)$/, `${rule.selectors} 必须包在 1400px 断点里`);
+    assert.match(rule.media ?? "", /^@media \(min-width: 1280px\)$/, `${rule.selectors} 必须包在 1280px 断点里`);
   }
   const container = ruleFor(css, `${SPLIT_CONTAINER} {`);
   assert.match(container, /display:\s*grid/);

@@ -83,8 +83,8 @@
 
   function paintStatus() {
     if (status) {
-      status.textContent = errorText || hintText;
-      status.setAttribute("data-kind", errorText ? "error" : "hint");
+      status.textContent = errorText || noticeText || hintText;
+      status.setAttribute("data-kind", errorText ? "error" : noticeText ? "notice" : "hint");
     }
     if (currentState === "collapsed" && toggleLabel) {
       toggleLabel.textContent = errorText || "展开";
@@ -111,6 +111,37 @@
     if (errorTimer !== null) clearTimeout(errorTimer);
     errorTimer = setTimeout(clearError, ms);
   }
+  /* 粉笔页面操作的回应（Rust 的 page_hint，只传 HINTS 里的 kind 和一个小整数）：画在状态位上，过一会儿自己消失。
+   * 文案在这里按当前键位拼，页面没法往工具栏上写任意文字。kind 和 toolbar.rs 的 PAGE_HINTS 一一对应（Rust 测试锁住）。
+   * 每条是 function (n, key)：n 是页面带来的小整数，key(id) 是这个动作当前的键位文字（未设置时是「未设置」）。 */
+  var HINTS = {
+    marksHidden: function (n, key) { return "划词标记已隐藏，按 " + key("toggleMarks") + " 显示"; },
+    marksShown: function () { return "划词标记已显示"; },
+    penColor: function (n) { return "之后标记用第 " + (n + 1) + " 种颜色"; },
+    markUndone: function () { return "已撤销上一步标记"; },
+    nothingToUndo: function () { return "没有可以撤销的标记"; },
+    questionCleared: function (n, key) { return "已清除本题 " + n + " 处标记，按 " + key("undoMark") + " 撤销"; },
+    hoverQuestion: function () { return "先把鼠标移到要操作的题目上"; },
+    firstQuestion: function () { return "已经是第一题"; },
+    lastQuestion: function () { return "已经是最后一题"; },
+    collected: function (n, key) { return "已点本题的收藏，再按 " + key("collect") + " 撤回"; },
+    flagged: function (n, key) { return "已点本题的标记，再按 " + key("flag") + " 撤回"; },
+    leaveBlocked: function () { return "正在写笔记，先保存或按 Esc 退出输入框再离开"; },
+    leaveConfirm: function () { return "笔记还没保存，再点一次就离开本页"; },
+  };
+  var noticeText = "";
+  var noticeTimer = null;
+  function showNotice(text, ms) {
+    noticeText = text;
+    paintStatus();
+    if (noticeTimer !== null) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(function () {
+      noticeTimer = null;
+      noticeText = "";
+      paintStatus();
+    }, ms);
+  }
+
   function report(error) {
     console.error("工具栏操作失败", error);
     showError("操作未完成，请重试", 4000);
@@ -132,6 +163,10 @@
 
   /* 设置页面开着时，工具栏上只有齿轮能用；Rust 那边也同样拒绝，这里先拦一道。 */
   function runShortcut(action) {
+    if (action === "settings") {
+      toggleSettings();
+      return;
+    }
     if (settingsOpen) return;
     clearError();
     var command = action === "toggle" ? "toggle_toolbar" : "toolbar_action";
@@ -423,6 +458,13 @@
    * 提示画在横栏的状态位上，粉笔页面里不加任何东西；比按钮报错多停一会儿。 */
   window.__fenbiShowError = function (text) {
     showError(String(text), 8000);
+  };
+  window.__fenbiShowHint = function (kind, n) {
+    var make = Object.prototype.hasOwnProperty.call(HINTS, kind) ? HINTS[kind] : null;
+    if (!make) return;
+    var mac = keys.isMac();
+    var mine = bound(mac);
+    showNotice(make(Number(n) || 0, function (id) { return keys.label(mine[id], mac); }), 3000);
   };
   function isPlainEscape(event) {
     return event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;

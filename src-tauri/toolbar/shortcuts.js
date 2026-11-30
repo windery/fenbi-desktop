@@ -29,17 +29,20 @@
   /* group：toolbar 工具栏（返回、前进…，全站都能用）；highlight 划词标记（做题页、解析页）；
    * question 题目快捷键（作用在鼠标指着的那道题上，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）；
    * page 页面上的弹层（Esc 关闭草稿、放大图和弹窗）。
-   * 默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发）。 */
+   * 默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发），
+   * 只有「撤销上一步划词标记」照系统习惯用 ⌘Z / Ctrl+Z（打字时同样不触发，归输入框自己撤销）。 */
   var SHORTCUTS = /* 快捷键表 JSON 开始 */ [
     { "id": "back", "group": "toolbar", "name": "返回上一页", "mac": "Meta+BracketLeft", "win": "Alt+ArrowLeft" },
     { "id": "forward", "group": "toolbar", "name": "前进", "mac": "Meta+BracketRight", "win": "Alt+ArrowRight" },
     { "id": "reload", "group": "toolbar", "name": "刷新", "mac": "Meta+KeyR", "win": "Ctrl+KeyR" },
     { "id": "catalog", "group": "toolbar", "name": "回题库", "mac": "Shift+Meta+BracketLeft", "win": "Ctrl+Shift+BracketLeft" },
-    { "id": "toggle", "group": "toolbar", "name": "收起 / 展开工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
+    { "id": "toggle", "group": "toolbar", "name": "展开 / 收起工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
+    { "id": "settings", "group": "toolbar", "name": "打开 / 关闭设置", "mac": "Meta+Comma", "win": "Ctrl+Comma" },
     { "id": "toggleMarks", "group": "highlight", "name": "显示 / 隐藏划词标记", "mac": "KeyV", "win": "KeyV" },
     { "id": "nextColor", "group": "highlight", "name": "切换标记颜色", "mac": "KeyC", "win": "KeyC" },
     { "id": "markKey", "group": "highlight", "name": "标记文字（按键模式下）", "mac": "KeyH", "win": "KeyH" },
     { "id": "clearQuestion", "group": "highlight", "name": "清除本题划词标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
+    { "id": "undoMark", "group": "highlight", "name": "撤销上一步划词标记", "mac": "Meta+KeyZ", "win": "Ctrl+KeyZ" },
     { "id": "collect", "group": "question", "name": "收藏 / 取消收藏", "mac": "KeyS", "win": "KeyS" },
     { "id": "note", "group": "question", "name": "写笔记（解析页）", "mac": "KeyN", "win": "KeyN" },
     { "id": "draft", "group": "question", "name": "打开草稿", "mac": "KeyD", "win": "KeyD" },
@@ -76,9 +79,9 @@
   var MAC_FACES = { Delete: "⌦", Backspace: "⌫" };
   var WIN_FACES = { Delete: "Delete", Backspace: "Backspace" };
 
-  /* 提示文字里修饰键的写法和顺序：mac 用符号直接串接（⌘[ / ⌘⇧B），Windows / Linux 用 + 串接（Alt+← / Ctrl+⇧+[）。 */
+  /* 提示文字里修饰键的写法和顺序：mac 用符号直接串接（⌘[ / ⌘⇧B），Windows / Linux 用 + 串接、修饰键写英文（Alt+← / Ctrl+Shift+[）。 */
   var MAC_MODS = [["Meta", "⌘"], ["Ctrl", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"]];
-  var WIN_MODS = [["Ctrl", "Ctrl"], ["Alt", "Alt"], ["Shift", "⇧"], ["Meta", "Win"]];
+  var WIN_MODS = [["Ctrl", "Ctrl"], ["Alt", "Alt"], ["Shift", "Shift"], ["Meta", "Win"]];
 
   function validCode(code) {
     return /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/.test(code) || NAMED_KEYS.indexOf(code) >= 0;
@@ -129,7 +132,7 @@
     return !/(^|\+)(Ctrl|Alt|Meta)\+/.test(String(shortcut));
   }
 
-  /* 「Shift+Meta+KeyB」→ mac「⌘⇧B」/ Windows「Ctrl+⇧+B」；空串（未设置）→「未设置」。 */
+  /* 「Shift+Meta+KeyB」→ mac「⌘⇧B」/ Windows「Ctrl+Shift+B」；空串（未设置）→「未设置」。 */
   function label(shortcut, mac) {
     if (!shortcut) return "未设置";
     var parts = String(shortcut).split("+");
@@ -141,8 +144,12 @@
     return mac ? out.join("") + face : out.concat(face).join("+");
   }
 
-  function isSystem(shortcut, mac) {
-    return SYSTEM_SHORTCUTS[mac ? "mac" : "win"].indexOf(shortcut) >= 0;
+  /* 系统 / 编辑常用键不能占。唯一的例外是动作自己的默认键就是它（「撤销上一步划词标记」默认 ⌘Z / Ctrl+Z：
+   * 它只在没在打字时生效，打字时 ⌘Z 照常归输入框）。id 不传时不放行任何例外。settings.rs 的 validate_keys 同一条。 */
+  function isSystem(shortcut, mac, id) {
+    if (SYSTEM_SHORTCUTS[mac ? "mac" : "win"].indexOf(shortcut) < 0) return false;
+    var own = id ? find(id) : null;
+    return !own || own[mac ? "mac" : "win"] !== shortcut;
   }
 
   function find(id) {
@@ -204,10 +211,11 @@
    * 焦点或点击落在里面时划词和题目快捷键一律让路。 */
   var LAYER_WORD = /modal|dialog|popup|overlay/i;
 
-  /* node 在不在站点的弹层里（对话框、弹窗）。 */
+  /* node 在不在站点的弹层里（对话框、弹窗），或在草稿纸（<app-draft>，挂在题目里、整幅盖在题干上）上。
+   * 草稿纸以前只有 question-actions.js 认，划词不认：在草稿纸上右键或按清本题键会删掉底下题干的标记（WP-96）。 */
   function inLayer(node) {
     for (var el = node && node.nodeType === 1 ? node : node && node.parentElement; el && el.nodeType === 1; el = el.parentElement) {
-      if (el.tagName === "DIALOG" || LAYER_WORD.test(el.tagName)) return true;
+      if (el.tagName === "DIALOG" || el.tagName === "APP-DRAFT" || LAYER_WORD.test(el.tagName)) return true;
       var role = el.getAttribute ? el.getAttribute("role") : null;
       if (role === "dialog" || role === "alertdialog") return true;
       if (el.getAttribute && el.getAttribute("aria-modal") === "true") return true;

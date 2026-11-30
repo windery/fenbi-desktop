@@ -427,6 +427,24 @@ test("Rust 让工具栏提示一句（标记没保存上）：展开时在状态
   assert.match(rust, /window\.__fenbiShowError && window\.__fenbiShowError\(/);
 });
 
+test("粉笔页面操作的回应（page_hint）：只认 HINTS 里的几种，按当前键位拼文案，过一会儿自己撤掉", async () => {
+  const env = await bootToolbar();
+  const status = () => env.document.querySelector(".fenbi-toolbar-status");
+  env.window.__fenbiShowHint("questionCleared", 3);
+  assert.equal(status().textContent, "已清除本题 3 处标记，按 ⌘Z 撤销");
+  assert.equal(status().getAttribute("data-kind"), "notice");
+  env.advance(3000);
+  assert.equal(status().textContent, "");
+
+  env.window.__fenbiShowHint("toString", 0);
+  env.window.__fenbiShowHint("<b>伪造</b>", 0);
+  assert.equal(status().textContent, "", "不认识的 kind（含原型链上的名字）什么都不画");
+
+  const win = await bootToolbar({ platform: "Win32" });
+  win.window.__fenbiShowHint("marksHidden", 0);
+  assert.equal(win.document.querySelector(".fenbi-toolbar-status").textContent, "划词标记已隐藏，按 V 显示");
+});
+
 test("设置里改了工具栏快捷键：按钮上的提示和工具栏里按键都按新键位；存下新设置后提示立即跟着变", async () => {
   const custom = structuredClone(DEFAULT_SETTINGS);
   custom.shortcuts.keys.back = { mac: "Alt+ArrowLeft", win: "Ctrl+ArrowLeft" };

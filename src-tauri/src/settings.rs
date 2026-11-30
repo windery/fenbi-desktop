@@ -109,10 +109,11 @@ impl Default for Highlight {
 impl Default for Split {
     fn default() -> Self {
         Self {
-            // WP-84：默认关闭、左栏 64%；已经存过设置的照存的走，不迁移。
+            // WP-84：默认关闭、左栏 64%；WP-96：所需宽度 1400 → 1280（1080p 150% 缩放的笔记本正好 1280，
+            // 实测视口 1280 时内容区 1140 宽，比 1400 时的 1100 还宽）。已经存过设置的照存的走，不迁移。
             enabled: false,
             left_percent: 64,
-            min_width: 1400,
+            min_width: 1280,
         }
     }
 }
@@ -366,7 +367,8 @@ impl Settings {
                         entry.name
                     ));
                 }
-                if TABLE.system(mac).contains(key) {
+                // 动作自己的默认键是系统常用键时放行（「撤销上一步划词标记」默认 ⌘Z / Ctrl+Z），shortcuts.js 的 isSystem 同一条。
+                if TABLE.system(mac).contains(key) && key != entry.default_on(mac) {
                     return Err(format!(
                         "「{}」的 {key} 是系统常用快捷键，请换一个",
                         entry.name
@@ -386,15 +388,31 @@ impl Settings {
     }
 
     /// 快捷键表里有、设置里没有的动作补上默认键位；表里没有的动作丢掉（以后删了动作，老文件照样能读）。
+    /// 补上的默认键已经被文件里存着的别的动作占了（例如用户早把 ⌘, 绑给了别的动作，新版又加了「打开 / 关闭设置」），
+    /// 新动作在那个平台置为未设置（空串）：不然整份校验不过、回落默认，用户改过的键全没了（WP-96）。
     pub fn normalized(mut self) -> Self {
         let keys = std::mem::take(&mut self.shortcuts.keys);
+        let taken = |mac: bool, key: &str| {
+            TABLE.entries.iter().any(|e| {
+                keys.get(&e.id)
+                    .is_some_and(|pair| (if mac { &pair.mac } else { &pair.win }) == key)
+            })
+        };
+        let fill = |e: &Entry, mac: bool| {
+            let key = e.default_on(mac);
+            if taken(mac, key) {
+                String::new()
+            } else {
+                key.into()
+            }
+        };
         self.shortcuts.keys = TABLE
             .entries
             .iter()
             .map(|e| {
                 let pair = keys.get(&e.id).cloned().unwrap_or_else(|| Keys {
-                    mac: e.default_on(true).into(),
-                    win: e.default_on(false).into(),
+                    mac: fill(e, true),
+                    win: fill(e, false),
                 });
                 (e.id.clone(), pair)
             })
@@ -858,7 +876,7 @@ mod tests {
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#FFFFFF","#000000","#111111"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"retentionDays":14}}"##,
             r##"{"split":{"leftPercent":40},"solution":{"expand":"half"}}"##,
-            r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyC","win":"KeyV"}}}}"##,
+            r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyC","win":"KeyV"},"nextColor":{"mac":"KeyC","win":"KeyC"}}}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"Space","win":"KeyV"}}}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"</script>","win":"KeyV"}}}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"collect":{"mac":"KeyS","win":"Ctrl+KeyC"}}}}"##,
@@ -897,6 +915,50 @@ mod tests {
     }
 
     #[test]
+    fn only_the_undo_action_may_keep_the_system_undo_key_as_its_default() {
+        // 默认就是 ⌘Z / Ctrl+Z，校验通过
+        assert!(Settings::default().validate().is_ok());
+        assert_eq!(
+            Settings::default().shortcuts.keys["undoMark"].mac,
+            "Meta+KeyZ"
+        );
+        // 别的动作占系统撤销键：照样拒绝
+        let mut taken = Settings::default();
+        set_key(&mut taken, "undoMark", "KeyU", "KeyU");
+        set_key(&mut taken, "reload", "Meta+KeyZ", "Ctrl+KeyR");
+        assert!(taken.validate().unwrap_err().contains("系统"));
+        // 撤销动作也不能拿别的系统键（⌘⇧Z 重做）
+        let mut redo = Settings::default();
+        set_key(&mut redo, "undoMark", "Shift+Meta+KeyZ", "Ctrl+KeyZ");
+        assert!(redo.validate().unwrap_err().contains("系统"));
+    }
+
+    #[test]
+    fn a_new_action_whose_default_is_already_taken_by_a_saved_key_starts_unset() {
+        // 第三版的文件：用户早把 ⌘, 绑给了「回题库」，还没有「打开 / 关闭设置」这一项
+        let mut v3 = serde_json::to_value(Settings::default()).unwrap();
+        let keys = v3["shortcuts"]["keys"].as_object_mut().unwrap();
+        keys.remove("settings");
+        keys.remove("undoMark");
+        keys["catalog"]["mac"] = "Meta+Comma".into();
+        let settings = Settings::parse(&v3.to_string());
+        assert_eq!(
+            settings.shortcuts.keys["catalog"].mac, "Meta+Comma",
+            "用户改过的键留着"
+        );
+        assert_eq!(
+            settings.shortcuts.keys["settings"].mac, "",
+            "撞上的新动作在这个平台未设置"
+        );
+        assert_eq!(
+            settings.shortcuts.keys["settings"].win, "Ctrl+Comma",
+            "没撞上的平台照常用默认"
+        );
+        assert_eq!(settings.shortcuts.keys["undoMark"].mac, "Meta+KeyZ");
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
     fn missing_actions_take_default_keys_and_unknown_actions_are_dropped() {
         let settings = Settings::parse(
             r#"{"shortcuts":{"keys":{"collect":{"mac":"Shift+KeyS","win":"Shift+KeyS"},"later":{"mac":"KeyZ","win":"KeyZ"}}}}"#,
@@ -926,6 +988,8 @@ mod tests {
             "nextColor",
             "markKey",
             "clearQuestion",
+            "undoMark",
+            "settings",
             "collect",
             "note",
             "draft",
@@ -938,7 +1002,7 @@ mod tests {
         ] {
             assert!(ids.contains(&id), "{id}");
         }
-        assert_eq!(ids.len(), 18, "{ids:?}");
+        assert_eq!(ids.len(), 20, "{ids:?}");
         assert_eq!(table.system.0.len(), 12);
         assert_eq!(table.system.1.len(), 14);
         assert!(table.named.iter().any(|n| n == "Escape"));
