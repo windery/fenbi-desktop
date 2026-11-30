@@ -2231,7 +2231,7 @@ test("WP-96 鼠标指着草稿纸或弹层：清本题、标记键、撤销都�
   }
 });
 
-test("WP-96 松手即标记后按 ⌘C：刚标的那段塞回选区、不拦键（浏览器原生复制），下一拍清掉选区", async () => {
+test("WP-96 松手即标记后按 ⌘C：刚标的那段塞回选区、不拦键（浏览器原生复制），等真的复制了（copy 事件）再清掉选区", async () => {
   const { env, t1 } = await practicePage();
   env.drag(t1, 2, 7, at(10, 10));
   assert.equal(env.selection.rangeCount, 0);
@@ -2242,13 +2242,19 @@ test("WP-96 松手即标记后按 ⌘C：刚标的那段塞回选区、不拦键
   const range = env.selection.getRangeAt(0);
   assert.deepEqual([range.startContainer, range.startOffset, range.endContainer, range.endOffset], [t1, 2, t1, 7]);
   env.advance(0);
-  assert.equal(env.selection.rangeCount, 0, "下一拍清掉选区，底色露出来");
+  assert.equal(env.selection.rangeCount, 1, "macOS 上菜单的复制命令绕 UI 进程一圈才到：下一拍还不能收选区");
+  env.document.dispatch("copy");
+  env.advance(0);
+  assert.equal(env.selection.rangeCount, 0, "复制完就清掉选区，底色露出来");
   assert.deepEqual(counts(env), [1, 0, 0]);
   assert.equal(writes(env).length, 1, "复制不改标记");
 
   press(env, COPY);
   assert.equal(env.selection.rangeCount, 1, "再按一次照样能复制");
-  env.advance(0);
+  env.advance(999);
+  assert.equal(env.selection.rangeCount, 1);
+  env.advance(1);
+  assert.equal(env.selection.rangeCount, 0, "没等到 copy 事件（别人拦了复制）：1 秒后照样收掉");
   assert.equal(press(env, { code: "KeyC", key: "c", ctrlKey: true }).defaultPrevented, false);
   assert.equal(env.selection.rangeCount, 0, "mac 上 Ctrl+C 不是复制键");
 });

@@ -591,6 +591,9 @@ export function createEnv(options = {}) {
     addEventListener(type, fn) {
       (document.listeners[type] ??= []).push(fn);
     },
+    removeEventListener(type, fn) {
+      document.listeners[type] = (document.listeners[type] ?? []).filter((f) => f !== fn);
+    },
     dispatch(type, event = {}) {
       for (const fn of document.listeners[type] ?? []) fn({ target: document, ...event });
     },

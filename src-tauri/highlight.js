@@ -84,6 +84,8 @@
   var DARK_BACKGROUND = 145;
   /* 每份练习在内存里留几步可撤销的快照。 */
   var UNDO_LIMIT = 20;
+  /* 松手标记后按复制键：把刚标的那段塞回选区，最多等这么久等浏览器复制（见 offerCopy）。 */
+  var COPY_WAIT_MS = 1000;
   var HOVER_LINE = "underline 2px #e8590c";
   var NAMES = ["fenbi-mark-1", "fenbi-mark-2", "fenbi-mark-3"];
   var HOVER_NAME = "fenbi-mark-hover";
@@ -798,9 +800,22 @@
     if (!selection || (selection.rangeCount && !selection.isCollapsed)) return;
     selection.removeAllRanges();
     selection.addRange(range.cloneRange());
-    setTimeout(function () {
+    /* 什么时候把选区收回去：等浏览器真的复制了（copy 事件）再收。macOS 上 ⌘C 先进页面的 keydown，
+     * 页面没拦时 WKWebView 再把它交回菜单栏的「复制」，菜单的复制命令要绕 UI 进程一圈才回到页面，
+     * 下一拍（setTimeout 0）就收选区可能赶在它前面，复制到的是空的。没等到 copy（例如别的脚本拦了）就 1 秒后收。 */
+    var done = false;
+    function release() {
+      if (done) return;
+      done = true;
+      document.removeEventListener("copy", onCopy, true);
+      clearTimeout(fallback);
       selection.removeAllRanges();
-    }, 0);
+    }
+    function onCopy() {
+      setTimeout(release, 0);
+    }
+    document.addEventListener("copy", onCopy, true);
+    var fallback = setTimeout(release, COPY_WAIT_MS);
   }
 
   /* 撤销键：没得撤时回一句「没有可以撤销的标记」，但不拦键（让给页面上别的撤销）。 */
