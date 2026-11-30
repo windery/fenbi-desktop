@@ -193,7 +193,7 @@ wrapper **不碰站点的业务逻辑**：
 早期版本把每次观察结果写进 app 数据目录的 `login-state` 文件。后来它退化成
 "只写不读"：启动时读出来的值只用来决定要不要再写一次同样的内容，判定、弹框、
 心跳都不依赖它。一个不参与决策的持久化状态只会制造"文件说登录了、站点说没有"
-这类假问题，所以整个删掉了。**现在包装层唯一落盘的状态是工具栏的收起偏好和窗口位置。**
+这类假问题，所以整个删掉了。**现在包装层不落盘任何登录状态。** 应用数据目录里只有工具栏收起偏好、窗口位置、`seen-version`、功能设置和划词标记，都和登录无关。
 
 ### 心跳
 
@@ -240,14 +240,18 @@ wrapper **不碰站点的业务逻辑**：
 flowchart TB
     subgraph win["原生窗口"]
         direction TB
-        toolbar["toolbar WebView<br/>本地 HTML 工具栏"]
-        main["main WebView<br/>www.fenbi.com + 注入的 init.js"]
+        toolbar["toolbar WebView<br/>本地 HTML：工具栏 + 设置页面"]
+        main["main WebView<br/>www.fenbi.com + 注入的 5 个脚本<br/>page-settings.js · shortcuts.js · init.js<br/>highlight.js · question-actions.js"]
     end
-    rust["Rust 核心（Tauri 2）<br/>布局 · 新窗口策略 · 登录观察 · 权限"]
-    toolbar -- "导航 / 收起命令" --> rust
+    rust["Rust 核心（Tauri 2）<br/>布局 · 新窗口策略 · 登录观察 · 权限<br/>功能设置 · 划词标记 · 查新版"]
+    github["GitHub 发布页"]
+    toolbar -- "导航 / 收起 / 读写设置" --> rust
     rust -- "布局、导航" --> main
     rust -- "页面加载后读取 cookie 名" --> main
+    rust -- "推送设置" --> main
     main -- "查询登录判定" --> rust
+    main -- "读写划词标记" --> rust
+    rust -- "查新版" --> github
 ```
 
 ### 一个窗口、两个 WebView
@@ -262,7 +266,7 @@ flowchart TB
 "remote": { "urls": ["https://*.fenbi.com", "https://fenbi.com"] },
 "webviews": ["main"],
 "local": false,
-"permissions": ["allow-wrapper-commands", "allow-toggle-toolbar"]
+"permissions": ["allow-wrapper-commands", "allow-toggle-toolbar", "allow-toggle-settings", "allow-page-hint"]
 ```
 
 `*.fenbi.com` 不匹配裸域，而 `new_window_allowed` 会放行 `https://fenbi.com/...`，
@@ -314,7 +318,7 @@ iframe 的导航也交给同一个回调，按 host 一刀切会误伤站内的�
 | `current_login_decision` | 始终 | 返回当前观察快照 `[seq, kind]`（`kind`：`pending` / `logged-in` / `logged-out`）；脚本据此决定弹不弹登录框 |
 | `debug_request_logout` | 仅 debug 构建 | 驱动站点自己的「退出登录」，验证登出检测链路 |
 
-就这两个。观察**全部在 Rust 侧**（页面加载后的观察、心跳观察），
+登录相关的就这两个；其余命令（工具栏、设置、划词标记、查新版）的清单在 `build.rs` 的 `AppManifest::commands`。观察**全部在 Rust 侧**（页面加载后的观察、心跳观察），
 页面不上报登录态，只在被唤醒时重读 Rust 的当前结果。
 
 凭证读取用 `Webview::cookies_for_url()`（能读 HttpOnly，JS 读不到；只取粉笔域），在锁外进行；
@@ -737,6 +741,7 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
 .
 ├── AGENTS.md               # 面向 AI 助手的任务边界与验证要求
 ├── scripts/build-ui.mjs    # 本地工具栏资源复制到 dist
+├── scripts/dev-run.mjs     # pnpm dev：关掉旧实例、增量编译、启动 debug 版
 ├── package.json            # 只有 @tauri-apps/cli
 ├── tests/                  # 行为测试与模拟页面
 └── src-tauri/
@@ -744,14 +749,22 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
     ├── init-debug.js       # 仅 debug 构建注入的诊断片段
     ├── highlight.js        # 网站注入脚本：做题页的划词标记
     ├── question-actions.js # 网站注入脚本：题目快捷键、Esc 关弹层、答案展开方式（点站点已有的按钮）
+    ├── page-settings.js    # 网站注入脚本，排在最前：粉笔页面拿到的功能设置
     ├── permissions/
     │   └── wrapper-commands.toml   # app 命令的 ACL 声明
     ├── src/lib.rs          # 窗口、观察调度线程、命令注册
-    ├── toolbar/            # 本地工具栏 HTML/CSS/JS，共享快捷键表
+    ├── toolbar/            # 本地工具栏 HTML/CSS/JS：工具栏、设置页面（`feature-settings.js`）、共享快捷键表（`shortcuts.js`）
     ├── src/toolbar.rs      # 双 WebView 布局、工具栏命令与状态
     ├── src/login_state.rs  # 纯逻辑：凭证三态、Started/Finished 观察调度、路由分类
+    ├── src/settings.rs     # 功能设置：存取、校验、推给粉笔页面
+    ├── src/marks.rs        # 划词标记按练习落盘
+    ├── src/store.rs        # 设置和标记两份数据文件的位置与原子写
+    ├── src/update.rs       # 查新版：问 GitHub 最新版本号，记已看过的版本号
+    ├── src/window_fit.rs   # 把恢复的窗口收进显示器工作区
     ├── src/main.rs         # 入口
     ├── capabilities/default.json   # 含 remote.urls 授权（release 也带）
+    ├── capabilities/toolbar.json          # 工具栏 WebView 的命令授权
+    ├── capabilities/practice-marks.json   # 只给 spa.fenbi.com：读写划词标记
     ├── capabilities/dev/           # 仅 debug 构建：回环地址与诊断命令授权
     └── tauri.conf.json
 ```
@@ -1077,13 +1090,13 @@ FENBI_INIT_JS="$snapshot" node --test
 | `cargo build --release` | ~90 秒 | LTO 优化，只有交付才需要 |
 | `pnpm bundle`（release + 打 DMG） | ~2 分钟 | 只有交付才需要 |
 
-`pnpm dev` 会先 `cargo build`（顺带把 `init.js` 同步到 `target/debug/`），
+`pnpm dev` 会先 `cargo build`（顺带把注入脚本同步到 `target/debug/`），
 再在前台启动 app：启动前先关掉上一次的 debug 实例，所以不会有残留实例；
 app 退出（或在终端按 Ctrl+C）后命令随之结束，编译失败则不启动、返回非零退出码。
 
 ### 改 `init.js` 不用重编译
 
-debug 构建启动时**从磁盘读** `init.js` / `init-debug.js` / `highlight.js` / `shortcuts.js`（由 `build.rs` 拷到
+debug 构建启动时**从磁盘读** `page-settings.js` / `shortcuts.js` / `init.js` / `highlight.js` / `question-actions.js` / `init-debug.js`（和 `build.rs` 的列表一致，由它拷到
 `target/debug/`），所以调脚本只要重开 app：
 
 ```bash
@@ -1113,7 +1126,7 @@ open "src-tauri/target/release/bundle/macos/粉笔刷题.app"
 
 ### 想重新走一遍首次登录
 
-登录会话在系统 WebView 里，不在 app 数据目录，所以这个目录里只有工具栏偏好和窗口位置；
+登录会话在系统 WebView 里，不在 app 数据目录。这个目录里是工具栏偏好、窗口位置、`seen-version`、功能设置和划词标记，下面的命令会把它们一起删掉；
 想重新登录直接在页面里点「退出登录」。
 
 ```bash
