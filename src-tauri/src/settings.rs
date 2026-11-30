@@ -4,6 +4,8 @@
 //! - 文件读不出、不是 JSON、任何一个字段非法（含快捷键重复或占了系统的键）：整份回落默认值（不逐字段拼凑）。
 //!   缺的字段按默认值补上，以后加设置项时老文件照样能读；快捷键缺的动作按 shortcuts.js 的快捷键表补默认。
 //!   第二版（WP-68）文件里自定义的划词三个键沿用，和它撞上的新动作置为「未设置」（见 [`Settings::adopt_v2_keys`]）。
+//! - 无版本号的旧文件按版本 0 读取。校验通过后将旧的 30 天保留期改为永久，并在启动清理标记前写回版本 1。
+//!   之后用户在设置页面选的 30 天照常保留。
 //! - 键位是空串表示「未设置」：不响应任何按键、不占键位，设置页面显示「未设置」，点开可以录。
 //! - 快捷键只有一处定义：`toolbar/shortcuts.js` 的快捷键表（这里 include_str! 解析），默认值、认得的动作、校验都从它来。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
@@ -22,9 +24,13 @@ use super::toolbar::{CONTENT, require_toolbar};
 /// 设置文件不会超过这么大；更大的不是包装层写的，当没有。
 const MAX_FILE_BYTES: usize = 64 * 1024;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+const SETTINGS_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    #[serde(default)] // 缺版本号是旧文件；新设置由 Settings::default() 带上当前版本。
+    version: u32,
     pub highlight: Highlight,
     pub split: Split,
     pub solution: Solution,
@@ -40,7 +46,7 @@ pub struct Highlight {
     pub colors: Vec<String>,
     /// 按练习记住标记（存在 app_data_dir，见 marks.rs）。
     pub remember: bool,
-    /// 标记保留多少天（按练习最后一次修改算），读标记文件时（启动或刚打开「记住标记」）清过期的；0 表示永久。
+    /// 标记保留多少天（按练习最后一次修改算），启动时按此期限清理过期标记；0 表示永久。
     pub retention_days: u32,
     /// 查看答案和解析时（`/ti/exam/solution/<id>`）显示做题时的标记，也能接着标、删，存回同一份练习。
     pub review: bool,
@@ -91,6 +97,18 @@ pub const RETENTION_DAYS: [u32; 4] = [7, 30, 90, 0];
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
 const PLATFORMS: [&str; 2] = ["mac", "win"];
 const GROUPS: [&str; 4] = ["toolbar", "highlight", "question", "page"];
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            highlight: Highlight::default(),
+            split: Split::default(),
+            solution: Solution::default(),
+            shortcuts: Shortcuts::default(),
+        }
+    }
+}
 
 impl Default for Highlight {
     fn default() -> Self {
@@ -467,7 +485,11 @@ impl Settings {
     }
 
     /// 文件内容 → 设置。读不懂或有任何非法字段就整份用默认值。第二版的划词键见 [`Settings::adopt_v2_keys`]。
-    pub fn parse(text: &str) -> Self {
+    fn parse(text: &str) -> Self {
+        // serde 也能按字段顺序从数组构造 struct；设置文件的顶层必须是对象。
+        if !text.trim_start().starts_with('{') {
+            return Self::default();
+        }
         let read = || {
             let raw = serde_json::from_str::<Settings>(text).ok()?;
             let file = serde_json::from_str::<V2File>(text).ok()?;
@@ -479,10 +501,22 @@ impl Settings {
         }
     }
 
-    fn load(path: Option<&Path>) -> Self {
-        path.and_then(|p| store::read_capped(p, MAX_FILE_BYTES))
-            .map(|text| Self::parse(&text))
-            .unwrap_or_default()
+    fn load(path: &Path) -> Self {
+        let Some(text) = store::read_capped(path, MAX_FILE_BYTES) else {
+            return Self::default();
+        };
+        let mut settings = Self::parse(&text);
+        if settings.version == 0 {
+            if settings.highlight.retention_days == 30 {
+                settings.highlight.retention_days = 0;
+            }
+            settings.version = SETTINGS_VERSION;
+            if let Err(error) = write_atomically(path, &settings) {
+                // 即使写回失败，本次启动也按迁移后的天数清理；原文件仍可在下次启动时重试。
+                eprintln!("功能设置迁移写回失败：{error}");
+            }
+        }
+        settings
     }
 
     /// 拼进 JS 的字面量。字段都过了校验（只有布尔、数字和受限字符），JSON 本身就是合法的 JS 表达式。
@@ -539,7 +573,7 @@ impl SettingsState {
     pub fn load(app: &tauri::AppHandle) -> Self {
         let path = store::data_dir(app).map(|dir| dir.join("feature-settings.json"));
         Self {
-            current: Mutex::new(Settings::load(path.as_deref())),
+            current: Mutex::new(path.as_deref().map(Settings::load).unwrap_or_default()),
             path,
         }
     }
@@ -549,7 +583,8 @@ impl SettingsState {
     }
 
     fn save(&self, next: Settings) -> Result<Settings, String> {
-        let next = next.normalized();
+        let mut next = next.normalized();
+        next.version = SETTINGS_VERSION;
         next.validate()?;
         let path = self.path.as_deref().ok_or("找不到应用数据目录")?;
         let mut current = self.current.lock().map_err(|e| e.to_string())?;
@@ -673,13 +708,45 @@ mod tests {
         assert!(d.highlight.review, "解析页显示标记默认开");
         assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
         assert!(d.shortcuts.question && d.shortcuts.escape);
-        // 已经存过设置的老用户不迁移：文件里写着的照用
-        let old = Settings::parse(
-            r#"{"split":{"enabled":true,"leftPercent":50},"highlight":{"retentionDays":30}}"#,
-        );
-        assert!(old.split.enabled);
-        assert_eq!(old.split.left_percent, 50);
-        assert_eq!(old.highlight.retention_days, 30);
+    }
+
+    #[test]
+    fn legacy_retention_is_migrated_on_disk_and_explicit_thirty_days_survive_restart() {
+        let dir = store::temp_dir("retention");
+        let path = dir.join("feature-settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (days, expected) in [(7, 7), (90, 90), (0, 0), (30, 0)] {
+            let legacy = serde_json::json!({
+                "highlight": { "retentionDays": days, "review": false },
+                "split": { "enabled": true, "leftPercent": 50 }
+            });
+            std::fs::write(&path, legacy.to_string()).unwrap();
+            let loaded = Settings::load(&path);
+            assert_eq!(loaded.highlight.retention_days, expected);
+            assert!(!loaded.highlight.review);
+            assert!(loaded.split.enabled);
+            assert_eq!(loaded.split.left_percent, 50);
+            assert_eq!(loaded.version, SETTINGS_VERSION);
+            let disk: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(disk, serde_json::to_value(&loaded).unwrap());
+        }
+
+        let state = SettingsState {
+            current: Mutex::new(Settings::load(&path)),
+            path: Some(path.clone()),
+        };
+        // 即使旧设置页面传回的对象缺版本号，保存时也应尊重用户刚选的 30 天。
+        let mut request = serde_json::to_value(state.current()).unwrap();
+        request.as_object_mut().unwrap().remove("version");
+        request["highlight"]["retentionDays"] = 30.into();
+        let saved = state
+            .save(serde_json::from_value(request).unwrap())
+            .unwrap();
+        assert_eq!(saved.version, SETTINGS_VERSION);
+        assert_eq!(saved.highlight.retention_days, 30);
+        assert_eq!(Settings::load(&path), saved);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// WP-86 #1：第二版真实格式的文件（`to_vec_pretty` 写出来的，划词三个键在 highlight 里）。
@@ -687,7 +754,11 @@ mod tests {
 
     #[test]
     fn wp86_v2_custom_highlight_keys_survive_the_upgrade_and_the_clashing_new_action_is_unset() {
-        let settings = Settings::parse(V2_CUSTOM);
+        let dir = store::temp_dir("v2-settings");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        std::fs::write(&path, V2_CUSTOM).unwrap();
+        let settings = Settings::load(&path);
         let keys = &settings.shortcuts.keys;
         for (id, key) in [
             ("toggleMarks", "KeyS"),
@@ -722,9 +793,10 @@ mod tests {
         .unwrap();
         assert_eq!(serde_json::to_value(&settings).unwrap(), fixture);
         // 存一次就是第三版格式，读回来一样，旧字段不再出现
-        let saved = serde_json::to_string(&settings).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("toggleKey"));
         assert_eq!(Settings::parse(&saved), settings);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -810,7 +882,7 @@ mod tests {
                 &text[..text.len().min(80)]
             );
         }
-        let odd_text = r#"{"shortcuts":{"keys":{"</script>\"'x":{"mac":"KeyZ","win":"KeyZ"},"a b":{"mac":"KeyZ","win":"KeyZ"}}}}"#;
+        let odd_text = r#"{"version":1,"shortcuts":{"keys":{"</script>\"'x":{"mac":"KeyZ","win":"KeyZ"},"a b":{"mac":"KeyZ","win":"KeyZ"}}}}"#;
         assert!(serde_json::from_str::<serde_json::Value>(odd_text).is_ok());
         let odd = Settings::parse(odd_text);
         assert_eq!(odd, Settings::default(), "未知动作名在规范化时剔掉");
@@ -834,7 +906,7 @@ mod tests {
         settings.shortcuts.escape = false;
         set_key(&mut settings, "collect", "Shift+KeyS", "Alt+KeyS");
         write_atomically(&path, &settings).unwrap();
-        assert_eq!(Settings::load(Some(&path)), settings);
+        assert_eq!(Settings::load(&path), settings);
         assert_eq!(
             std::fs::read_dir(&dir).unwrap().count(),
             1,
@@ -845,9 +917,8 @@ mod tests {
 
     #[test]
     fn missing_or_broken_files_fall_back_to_defaults() {
-        assert_eq!(Settings::load(None), Settings::default());
         assert_eq!(
-            Settings::load(Some(Path::new("/definitely/not/here.json"))),
+            Settings::load(Path::new("/definitely/not/here.json")),
             Settings::default()
         );
         for text in [
@@ -868,6 +939,7 @@ mod tests {
     fn any_invalid_field_resets_the_whole_file() {
         // 合法字段（左栏 40%）也不保留：整份回落默认值。
         let invalid = [
+            r##"{"version":"1","split":{"leftPercent":40},"highlight":{"retentionDays":30}}"##,
             r##"{"split":{"leftPercent":40,"minWidth":100}}"##,
             r##"{"split":{"leftPercent":80}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"mode":"hover"}}"##,
@@ -881,9 +953,19 @@ mod tests {
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"</script>","win":"KeyV"}}}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"collect":{"mac":"KeyS","win":"Ctrl+KeyC"}}}}"##,
         ];
+        let dir = store::temp_dir("invalid-settings");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
         for text in invalid {
-            assert_eq!(Settings::parse(text), Settings::default(), "{text}");
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(Settings::load(&path), Settings::default(), "{text}");
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                text,
+                "非法文件不写回"
+            );
         }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
