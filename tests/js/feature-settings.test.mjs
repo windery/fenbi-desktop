@@ -637,7 +637,7 @@ test("保存标记：不保存 = 只关 remember（天数不动）；改长、�
   assert.equal(env.keep.value, "off");
   changeTo(env.keep, "0");
   await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 0]);
+  assert.deepEqual(env.saved.at(-1), DEFAULT_SETTINGS, "选回一直保存时，整份默认设置连同版本号一起提交");
 
   const longer = await bootFeatures({ current: withHighlight({ retentionDays: 30 }) });
   changeTo(longer.keep, "90");

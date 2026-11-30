@@ -399,7 +399,7 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
 - **存法**：`src-tauri/src/settings.rs`。数据目录（`store.rs`：正式版是 `app_data_dir`，debug 构建是它下面的 `dev/`，
   两版可以同时开着，各写各的、互不覆盖）里的 `feature-settings.json`；先在同目录独占创建一个唯一名字的临时文件，写完再改名。
   读不出、不是 JSON、任何一个字段非法（范围外、格式不对、快捷键重复或占了系统的键）就**整份**回落默认值；缺的字段按默认补，
-  以后加设置项老文件照样能读；快捷键缺的动作按快捷键表补默认，表里没有的动作丢掉。改默认值只影响新装和没存过设置的用户，**不迁移**已存的设置。默认值同时写在 `tests/fixtures/default-settings.json`，Rust 测试锁住两边一致，JS 测试拿它当「Rust 注入的设置」。
+  以后加设置项老文件照样能读；快捷键缺的动作按快捷键表补默认，表里没有的动作丢掉。无版本号的旧设置按版本 0 读取，校验通过后把 30 天保留期改为一直保存，写回版本 1，再按新保留期打开标记文件。7 天、90 天、一直保存及其他自定义设置照用。设置页面保存时由 Rust 写当前版本，用户改回 30 天后重启也照用。默认值同时写在 `tests/fixtures/default-settings.json`，Rust 测试锁住两边一致，JS 测试拿它当「Rust 注入的设置」。
 - **谁能读写**：`feature_settings` / `save_feature_settings` 只授权给工具栏 WebView（`capabilities/toolbar.json`）。粉笔页面没有读设置的命令。
 - **怎么到粉笔页面**：`page-settings.js` 拼在 `initialization_script` 最前面，占位符换成启动时的设置；之后设置页面保存时、
   每个文档提交时（`PageLoadEvent::Started`：macOS 是 `didCommitNavigation`、Windows 是 `ContentLoading`、Linux 是 `Committed`，
