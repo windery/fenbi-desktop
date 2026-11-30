@@ -74,8 +74,10 @@ pub struct Solution {
 pub struct Shortcuts {
     /// 题目快捷键（收藏、草稿、笔记…，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）总开关。
     pub question: bool,
-    /// 鼠标没指着任何一道题时，草稿、展开解析、写笔记作用在正在读的那道题上（WP-165）；关掉就只认指着的题。
-    pub follow_reading: bool,
+    /// 在粉笔页面上用一个框标出当前题（题目快捷键作用的那道，WP-165）。
+    pub current_box: bool,
+    /// 当前题那个框的颜色，只能是 [`CURRENT_COLORS`] 里的一种（拼进页面样式，不收别的写法）。
+    pub current_color: String,
     /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
     pub escape: bool,
     /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
@@ -90,6 +92,8 @@ pub struct Keys {
 }
 
 pub const DEFAULT_COLORS: [&str; 3] = ["#ffd8a8", "#c3f0c8", "#ffc9de"];
+/// 当前题框的颜色：蓝、绿、橙、紫（和设置页面 feature-settings.js 的 CURRENT_COLORS 同一组，测试锁住）。
+pub const CURRENT_COLORS: [&str; 4] = ["#285fb8", "#2b8a3e", "#e8590c", "#7048e8"];
 pub const LEFT_PERCENT: (u32, u32) = (30, 70);
 pub const MIN_WIDTH: (u32, u32) = (960, 2560);
 const MODES: [&str; 2] = ["release", "key"];
@@ -150,7 +154,8 @@ impl Default for Shortcuts {
     fn default() -> Self {
         Self {
             question: true,
-            follow_reading: true,
+            current_box: true,
+            current_color: CURRENT_COLORS[0].into(),
             escape: true,
             keys: TABLE
                 .entries
@@ -362,6 +367,9 @@ impl Settings {
         }
         if !EXPANDS.contains(&self.solution.expand.as_str()) {
             return Err("答案展开方式只能是跟随粉笔、全部展开或全部折叠".into());
+        }
+        if !CURRENT_COLORS.contains(&self.shortcuts.current_color.as_str()) {
+            return Err("当前题的框只能选蓝、绿、橙、紫".into());
         }
         self.validate_keys()
     }
@@ -714,30 +722,55 @@ mod tests {
     }
 
     #[test]
-    fn follow_reading_defaults_on_for_old_files_and_survives_being_turned_off() {
-        // WP-165：鼠标不在题上时草稿 / 解析 / 笔记作用在正在读的题上，默认开；0.3.0 的老文件没有这个字段，读出来也是开。
-        assert!(Settings::default().shortcuts.follow_reading);
-        let dir = store::temp_dir("settings-follow-reading");
+    fn the_current_question_box_defaults_on_in_blue_old_files_read_back_and_bad_colors_are_refused()
+    {
+        // WP-165：当前题的框默认开、蓝色；0.3.0 的老文件没有这两个字段，读出来也是开、蓝色。
+        let d = Settings::default();
+        assert!(d.shortcuts.current_box);
+        assert_eq!(d.shortcuts.current_color, CURRENT_COLORS[0]);
+        let dir = store::temp_dir("settings-current-box");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
         let mut old = serde_json::to_value(Settings::default()).unwrap();
-        old["shortcuts"]
-            .as_object_mut()
-            .unwrap()
-            .remove("followReading");
+        let shortcuts = old["shortcuts"].as_object_mut().unwrap();
+        shortcuts.remove("currentBox");
+        shortcuts.remove("currentColor");
+        shortcuts.insert("followReading".into(), false.into()); // 没发布过的 0.3.1 草稿字段，读时不认
         old["shortcuts"]["escape"] = false.into();
         std::fs::write(&path, old.to_string()).unwrap();
         let loaded = Settings::load(&path);
-        assert!(loaded.shortcuts.follow_reading, "老文件缺字段按默认开");
+        assert!(loaded.shortcuts.current_box, "老文件缺字段按默认开");
+        assert_eq!(loaded.shortcuts.current_color, CURRENT_COLORS[0]);
         assert!(!loaded.shortcuts.escape, "别的设置照旧");
-        let mut off = loaded;
-        off.shortcuts.follow_reading = false;
-        write_atomically(&path, &off).unwrap();
-        assert!(
-            !Settings::load(&path).shortcuts.follow_reading,
-            "关掉后重启还是关"
-        );
+        let mut changed = loaded;
+        changed.shortcuts.current_box = false;
+        changed.shortcuts.current_color = CURRENT_COLORS[2].into();
+        write_atomically(&path, &changed).unwrap();
+        assert_eq!(Settings::load(&path), changed, "关掉、换色后重启照旧");
         let _ = std::fs::remove_dir_all(dir);
+
+        for bad in [
+            "#123456",
+            "red",
+            "#285FB8",
+            "#285fb8; background: url(x)",
+            "",
+        ] {
+            let mut s = Settings::default();
+            s.shortcuts.current_color = bad.into();
+            assert!(s.validate().is_err(), "{bad:?} 不能拼进页面样式");
+        }
+    }
+
+    #[test]
+    fn the_current_colors_match_the_settings_page() {
+        let page = include_str!("../toolbar/feature-settings.js");
+        for color in CURRENT_COLORS {
+            assert!(
+                page.contains(&format!("\"{color}\"")),
+                "设置页面的 CURRENT_COLORS 缺 {color}"
+            );
+        }
     }
 
     #[test]

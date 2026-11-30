@@ -801,6 +801,23 @@ fieldset:disabled .fenbi-well {
   visibility: visible;
 }
 
+/* 快捷键页「框的颜色」：4 个小色块，选中的打勾（深色底上用白勾）。 */
+.fenbi-current-colors {
+  gap: 6px;
+}
+
+.fenbi-current-colors .fenbi-chip {
+  width: 20px;
+  height: 20px;
+  color: #fff;
+  cursor: pointer;
+}
+
+.fenbi-current-colors .fenbi-chip:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .fenbi-pal-input {
   position: fixed;
   width: 28px;

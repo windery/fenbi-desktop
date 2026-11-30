@@ -213,7 +213,7 @@ pub const PAGE_HINTS: &[&str] = &[
     "nothingToUndo",
     "questionCleared",
     // 题目快捷键（question-actions.js）
-    "hoverQuestion",
+    "noQuestion",
     "firstQuestion",
     "lastQuestion",
     "collected",
