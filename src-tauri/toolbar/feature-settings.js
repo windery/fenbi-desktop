@@ -42,6 +42,11 @@
   var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar", "page"]]];
   /* 划词标记的鼠标操作：快捷键页「划词标记」一节里两行只读的。 */
   var MOUSE = [["删除标记", false], ["标记换色", true]];
+  /* 「做题」一节末尾两行：当前题的框（shortcuts.currentBox）和框的颜色（shortcuts.currentColor，WP-165）。
+   * 颜色和 settings.rs 的 CURRENT_COLORS 同一组（Rust 测试锁住）。 */
+  var CURRENT_BOX = "标出当前题";
+  var CURRENT_COLOR = "框的颜色";
+  var CURRENT_COLORS = [["#285fb8", "蓝"], ["#2b8a3e", "绿"], ["#e8590c", "橙"], ["#7048e8", "紫"]];
   var DONE_MS = 12000;
   var INFO_MS = 5000;
 
@@ -795,6 +800,7 @@
         keys.list.forEach(function (item) {
           if (sec[2].indexOf(item.group) >= 0) keyRow(list, item);
         });
+        if (sec[0] === "question") currentRows(list);
         var mouse = [];
         if (sec[0] === "highlight") {
           mouse = MOUSE.map(function (entry) {
@@ -856,6 +862,55 @@
       });
       var where = li.appendChild(el("div", "fenbi-note-slot"));
       ui.keyRows[item.id] = { item: item, li: li, name: name, hint: hint, reset: reset, cap: cap, note: where, list: list };
+    }
+
+    /* 「做题」一节末尾：在粉笔页面上用框标出当前题（question-actions.js 的 currentQuestion），和框的颜色。
+     * 名称是 <label>，点名称等于拨开关。做题快捷键关着时两行都变灰；框关着时颜色那行变灰。 */
+    function currentRows(list) {
+      var li = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-current"));
+      var line = li.appendChild(el("div", "fenbi-kb-line"));
+      var name = line.appendChild(el("label", "fenbi-kb-name", CURRENT_BOX));
+      var input = forControl(name, line.appendChild(switchInput("fenbi-current-on")));
+      input.addEventListener("change", function () {
+        var on = input.checked;
+        change("keys", function (next) {
+          next.shortcuts.currentBox = on;
+        });
+      });
+      var colorLi = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-current-color"));
+      var colorLine = colorLi.appendChild(el("div", "fenbi-kb-line"));
+      var colorName = colorLine.appendChild(el("span", "fenbi-kb-name", CURRENT_COLOR));
+      colorName.setAttribute("id", nextId());
+      var group = colorLine.appendChild(el("div", "fenbi-chips fenbi-current-colors"));
+      group.setAttribute("role", "radiogroup");
+      named(group, colorName);
+      var chips = CURRENT_COLORS.map(function (entry) {
+        var chip = group.appendChild(button("", "fenbi-chip", function () {
+          if (settings.shortcuts.currentColor === entry[0]) return;
+          change("keys", function (next) {
+            next.shortcuts.currentColor = entry[0];
+          });
+        }));
+        chip.setAttribute("role", "radio");
+        chip.setAttribute("data-color", entry[0]);
+        chip.setAttribute("title", entry[1]);
+        chip.setAttribute("aria-label", entry[1]);
+        paintSwatch(chip, entry[0]);
+        chip.appendChild(icon("check"));
+        return chip;
+      });
+      /* 单选组：左右方向键换一种（照原生单选的习惯，换到就选上）。 */
+      group.addEventListener("keydown", function (event) {
+        var at = chips.indexOf(document.activeElement);
+        var key = event.key;
+        var to = key === "ArrowRight" || key === "ArrowDown" ? at + 1 : key === "ArrowLeft" || key === "ArrowUp" ? at - 1 : null;
+        if (to === null || at < 0) return;
+        event.preventDefault();
+        var next = chips[(to + chips.length) % chips.length];
+        if (next.focus) next.focus();
+        next.click();
+      });
+      ui.current = { li: li, input: input, colorLi: colorLi, chips: chips };
     }
 
     /* 鼠标操作的只读行：右键删除、⇧ 右键换色（画法在 highlight.js）。 */
@@ -1451,6 +1506,23 @@
           r.reset.setAttribute("title", "默认是 " + keys.label(fallback[item.id], mac));
           r.reset.setAttribute("aria-label", "「" + item.name + "」恢复默认键 " + keys.spoken(fallback[item.id], mac));
         });
+        if (sec[0] === "question") {
+          var sc = settings.shortcuts;
+          /* 两行是一组：搜到其中一行就两行一起出来（只看到灰掉的色块却找不到开关，就不知道怎么让它能用）。 */
+          var currentShown = !keyFilter && (!query || CURRENT_BOX.indexOf(query) >= 0 || CURRENT_COLOR.indexOf(query) >= 0);
+          if (currentShown) count += 2;
+          show(ui.current.li, currentShown);
+          show(ui.current.colorLi, currentShown);
+          flag(ui.current.li, "fenbi-kb-off", !sc.question);
+          flag(ui.current.colorLi, "fenbi-kb-off", !sc.question || !sc.currentBox);
+          ui.current.input.checked = !!sc.currentBox;
+          disable(ui.current.input, !sc.question);
+          ui.current.chips.forEach(function (chip) {
+            chip.setAttribute("aria-checked", chip.getAttribute("data-color") === sc.currentColor ? "true" : "false");
+            chip.setAttribute("tabindex", chip.getAttribute("data-color") === sc.currentColor ? "0" : "-1");
+            disable(chip, !sc.question || !sc.currentBox);
+          });
+        }
         var section = ui.sections[sec[0]];
         section.mouse.forEach(function (m) {
           var shown = !keyFilter && (!query || m.name.indexOf(query) >= 0);

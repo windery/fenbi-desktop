@@ -37,7 +37,7 @@
  *   显示 / 隐藏键（默认 V）    隐藏全部标记（数据留着），再按恢复；隐藏时又拖选松手（或按键模式下选中按标记键）
  *                           就自动恢复显示并照常标上，别的操作在隐藏时不生效
  *   清除本题标记键（默认 mac Shift+⌫、Windows / Linux Shift+Delete）
- *                           清掉鼠标所在那道题的全部标记；页面上找不到题目容器
+ *                           清掉当前题（页面上框着的那道；做题快捷键关着时是鼠标所在那道）的全部标记；页面上找不到题目容器
  *                           （站点改版）时只清掉本页画着的，不动存档
  *   撤销键（默认 ⌘Z / Ctrl+Z）  回到上一步：标记、右键删除、Shift+右键换色、清本题、按键换色各算一步，
  *                           每份练习在内存里留最近 20 步（只留题号 + 偏移 + 颜色的数字记录）
@@ -770,18 +770,26 @@
     return true;
   }
 
-  /* 「当前题」= 鼠标所在的那道题（<app-ti>）。鼠标不在任何一道题上、或已经离开内容区就不动。
-   * 只有指针命中具体某道题，才删这道题存着的标记。页面上一个 <app-ti> 都没有（站点改版，或题目还没画出来）时
-   * 只清掉本页画着的、不写盘：存档里的那些用户看不见，不能被一键抹掉，题目画出来后照常恢复。
+  /* 清哪道题：做题快捷键开着时是 question-actions.js 的当前题（页面上框着的那道，WP-165「同一件事处处一样」），
+   * 那道题上开着草稿纸时不动（按键是给草稿纸的）；做题快捷键关着时是鼠标所在的那道题，鼠标不在任何一道题上就不动。
+   * 页面上一个 <app-ti> 都没有（站点改版，或题目还没画出来）时只清掉本页画着的、不写盘：存档里的那些用户看不见，
+   * 不能被一键抹掉，题目画出来后照常恢复。
    * 返回清掉了几处（0 = 没动）。没有题目容器时清掉的标记算不出题号、不在撤销记录里，这一下不进撤销栈。 */
+  function targetQuestion() {
+    var current = window.__fenbiCurrentQuestion ? window.__fenbiCurrentQuestion() : undefined;
+    if (current === undefined) return pointer ? closestQuestion(pointerTarget()) : null;
+    return current && !current.querySelector("app-draft") ? current : null;
+  }
+
   function clearQuestion() {
-    if ((!marks.length && !pending.length) || !pointer) return 0;
+    if (!marks.length && !pending.length) return 0;
+    var question = targetQuestion();
     if (!questions().length) {
+      if (!question && !pointer) return 0;
       var live = marks.length;
       clearLive();
       return live;
     }
-    var question = closestQuestion(pointerTarget());
     if (!question || !usable(question)) return 0;
     var q = Array.prototype.indexOf.call(questions(), question);
     var removed = step(function () {

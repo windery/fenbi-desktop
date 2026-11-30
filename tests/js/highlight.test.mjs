@@ -377,6 +377,26 @@ test("悬停时这一处单独登记到 hover 高亮，移开就撤掉", async (
   assert.equal(env.markCount("fenbi-mark-hover"), 0);
 });
 
+test("WP-165 做题快捷键开着时，清除本题标记清的是当前题（页面上框着的那道，question-actions.js 给的），不看鼠标；那道题开着草稿纸时不动", async () => {
+  const { env, q1, q2, t1, t2 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  env.drag(t2, 0, 5, at(10, 100));
+  let current = q2;
+  Object.defineProperty(env.window, "__fenbiCurrentQuestion", { value: () => current });
+  env.hover(300, 40, q1); // 鼠标在第 1 题上
+  const draft = env.element("app-draft", "", q2);
+  assert.equal(press(env, SHIFT_BACKSPACE).defaultPrevented, false, "当前题上开着草稿纸");
+  assert.deepEqual(counts(env), [2, 0, 0]);
+  env.remove(draft);
+  assert.equal(press(env, SHIFT_BACKSPACE).defaultPrevented, true);
+  assert.deepEqual(counts(env), [1, 0, 0], "清掉第 2 题（当前题）的，第 1 题的留着");
+  current = null;
+  assert.equal(press(env, SHIFT_BACKSPACE).defaultPrevented, false, "没有当前题就不动");
+  current = undefined; // 做题快捷键关着：照旧看鼠标
+  assert.equal(press(env, SHIFT_BACKSPACE).defaultPrevented, true);
+  assert.deepEqual(counts(env), [0, 0, 0]);
+});
+
 test("清除本题标记键（mac 默认 Shift+⌫、Windows 默认 Shift+Delete）：清掉鼠标所在那道题的全部标记，别的题不动", async () => {
   for (const [platform, key, other] of [["MacIntel", SHIFT_BACKSPACE, SHIFT_DELETE], ["Win32", SHIFT_DELETE, SHIFT_BACKSPACE]]) {
     const { env, q1, t1, t2 } = await practicePage({ platform });
