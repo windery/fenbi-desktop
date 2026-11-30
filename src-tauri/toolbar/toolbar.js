@@ -145,6 +145,7 @@
     lastQuestion: function () { return "已经是最后一题"; },
     collected: function (n, key) { return "已点本题的收藏，再按 " + key("collect") + " 撤回"; },
     flagged: function (n, key) { return "已点本题的标记，再按 " + key("flag") + " 撤回"; },
+    solutionToggled: function (n, key) { return (n ? "已展开" : "已收起") + "正在读的这道题的解析，再按 " + key("solution") + (n ? " 收起" : " 展开"); },
     leaveBlocked: function () { return "笔记还没保存，先保存或取消再离开"; },
     leaveConfirm: function () { return "笔记还没保存，再点一次就离开本页"; },
   };

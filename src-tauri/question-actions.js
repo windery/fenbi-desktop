@@ -10,7 +10,10 @@
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
  *
  * 题目快捷键（键位在设置页面的「题目快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表，group 是 question）：
- *   收藏、草稿、标记、解析和笔记只作用在鼠标指着的那道题（<app-ti>）上。
+ *   收藏、草稿、标记、解析和笔记作用在鼠标指着的那道题（<app-ti>）上。
+ *   鼠标没指着任何一道题（或停着没动、页面已经滚过，见 pointing）时，草稿、解析和笔记作用在正在读的那道题上
+ *   （readingQuestion，设置里「鼠标没指着题时，用正在读的题」，默认开，2026-11-30 用户授权，WP-165）；
+ *   收藏、标记会改账号数据，仍然只认鼠标底下的题。
  *   上一题 / 下一题按阅读位置（视口顶上那道题）滚过去；答题卡点页面底部的答题卡。
  *   这道题上没有那个按钮（例如没开「标记」的练习、做题页没有笔记框）就什么都不做，按键照常交给页面。
  * Esc（closeLayer）：关掉开着的放大图、提问老师 / 会员 / 确认弹窗、草稿；焦点在笔记框里时让它失焦（不丢已写的字，
@@ -55,6 +58,8 @@
   /* 顶栏（app-nav-header）的高度留出来，上一题 / 下一题滚过去时题号不被挡住。 */
   var TOP_GAP = 72;
   var STEP_TARGET_MS = 450;
+  /* 鼠标没指着题目时也能作用在正在读的那道题上的动作（草稿、解析、笔记）。 */
+  var READING_ACTIONS = { draft: true, solution: true, note: true };
   var EXPAND_MS = 400;
   /* 点了一个折叠箭头后，等它的状态（class）真的变过来再看下一道，最多等这么久（站点改状态可能晚一拍，
    * 试卷类点一道连带改全部：状态没落地就看下一道，会以为下一道还没改、再点一次又翻回去）。 */
@@ -62,7 +67,15 @@
   var SETTLE_POLL_MS = 60;
 
   var pointer = null;
+  /* 鼠标最后一次真的挪动（坐标变了）和页面最后一次滚动排在第几（同一个计数，比先后）。网页内核在页面滚动、窗口切到前台时会在鼠标原地补发
+   * mousemove（坐标不变），那不算用户挪了鼠标。 */
+  var events = 0;
+  var movedAt = 0;
+  var scrolledAt = 0;
   var stepTarget = null;
+  /* 上一次按正在读的题操作的那道。收起长题的解析后页面变短，重新算「正在读的题」会换成下一道，再按就收不回来；
+   * 所以它还露在屏幕上、用户也没自己滚动或翻题时，接着用它。 */
+  var lastReading = null;
   var style = null;
 
   function settings() {
@@ -97,9 +110,43 @@
     return hit && hit.closest ? hit.closest(QUESTION) : null;
   }
 
-  function hint(kind) {
+  /* 用户眼下还在用鼠标指题：鼠标在页面里，而且滚动之后真的挪过。鼠标停着不动、页面滚过去（按 J / K、翻页键、
+   * 滚轮），鼠标底下早换了一道题，那不是用户指的。 */
+  function pointing() {
+    return !!pointer && movedAt > scrolledAt;
+  }
+
+  function viewHeight() {
+    return window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+  }
+
+  /* 正在读的那道题：刚按了上一题 / 下一题、还在滚过去时是滚向的那道；否则是顶栏下方第一道「还露着至少一半」的题
+   * （比视口高的长题按露出半屏算）。只剩一条边露在顶栏下面的上一道不算，免得作用到刚读完、已经滚走的题。
+   * 一道都不够格（页面上没有题、题还没画出来）就是 null，按键照常交给页面并提示指向题目。 */
+  function readingQuestion() {
+    if (stepTarget && Date.now() < stepTarget.until && stepTarget.question.isConnected !== false) return stepTarget.question;
+    if (lastReading && lastReading.isConnected !== false && shown(lastReading) && inView(lastReading)) return lastReading;
+    var height = viewHeight();
+    var all = document.querySelectorAll(QUESTION);
+    for (var i = 0; i < all.length; i++) {
+      var rect = all[i].getBoundingClientRect();
+      if (rect.top >= height) return null;
+      var visible = Math.min(rect.bottom, height) - Math.max(rect.top, TOP_GAP);
+      if (visible <= 0 || !shown(all[i])) continue;
+      if (visible >= Math.min(rect.bottom - rect.top, height - TOP_GAP) / 2) return all[i];
+    }
+    return null;
+  }
+
+  /* 元素有一部分在顶栏下方的视口里。 */
+  function inView(el) {
+    var rect = el.getBoundingClientRect();
+    return rect.bottom > TOP_GAP && rect.top < viewHeight() && rect.bottom > rect.top;
+  }
+
+  function hint(kind, value) {
     var ipc = window.__TAURI_INTERNALS__;
-    if (ipc) ipc.invoke("page_hint", { kind: kind, value: 0 }).catch(function () {
+    if (ipc) ipc.invoke("page_hint", { kind: kind, value: value || 0 }).catch(function () {
       console.error("题目快捷键提示发送失败", kind);
     });
   }
@@ -131,8 +178,10 @@
     return -1;
   }
 
+  /* 用户自己滚动（滚轮、触摸、拖滚动条、翻页键）或翻题：连按的目标和上一次的「正在读的题」都作废。 */
   function forgetStep() {
     stepTarget = null;
+    lastReading = null;
   }
 
   /* 连按时以正在滚向的题为起点。手动滚动、题目被替换或超过连按间隔后，重新按阅读位置算。 */
@@ -153,6 +202,7 @@
       return false;
     }
     stepTarget = { index: target, question: all[target], until: Date.now() + STEP_TARGET_MS };
+    lastReading = null;
     ensureStyle();
     all[target].scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
     return true;
@@ -183,18 +233,29 @@
     return true;
   }
 
-  function runQuestion(action) {
+  function runQuestion(action, current) {
     if (action === "prev") return step(-1);
     if (action === "next") return step(1);
     if (action === "answerCard") return click(document.querySelector(ANSWER_CARD));
-    var question = questionAtPointer();
+    var reading = READING_ACTIONS[action] && current.shortcuts.followReading;
+    var question = !reading || pointing() ? questionAtPointer() : null;
+    if (question) reading = false;
+    else if (reading) {
+      question = readingQuestion();
+      reading = !!question;
+      lastReading = question;
+    }
     if (!question) {
       if (document.querySelector(QUESTION)) hint("hoverQuestion");
       return false;
     }
     if (action === "note") return editNote(question);
     var button = question.querySelector(BUTTONS[action]);
-    if (action === "solution" && button) userToggled(button);
+    if (action === "solution" && button) {
+      userToggled(button);
+      /* 按正在读的题点的、箭头又不在视口里：展开 / 收起的变化可能看不见，工具栏回一句（1 展开、0 收起）。 */
+      if (reading && !inView(button)) hint("solutionToggled", hasClass(button, COLLAPSED) ? 1 : 0);
+    }
     if (!click(button)) return false;
     if (action === "collect") hint("collected");
     if (action === "flag") hint("flagged");
@@ -223,10 +284,10 @@
     var keys = KEYS.bindings(current, MAC);
     var action = !e.repeat && KEYS.match(e, keys, "question");
     if (action && !KEYS.typing(e) && !KEYS.inLayer(e.target) && !KEYS.inLayer(document.activeElement) &&
-        !openCloser() && runQuestion(action)) {
+        !openCloser() && runQuestion(action, current)) {
       e.preventDefault();
       e.stopPropagation();
-    } else if (stepTarget && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) {
+    } else if ((stepTarget || lastReading) && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) {
       // 交还给页面的键可能触发原生滚动，即使它绑定了当前不可用的动作。
       forgetStep();
     }
@@ -329,7 +390,12 @@
   }
 
   function onPointer(e) {
+    if (pointer && (pointer.x !== e.clientX || pointer.y !== e.clientY)) movedAt = ++events;
     pointer = { x: e.clientX, y: e.clientY };
+  }
+
+  function onScroll() {
+    scrolledAt = ++events;
   }
 
   /* 鼠标离开这个 WebView（移到工具栏、窗口外）或窗口失焦：忘掉指针，题目快捷键不再作用在早已不指着的那道题上。 */
@@ -349,6 +415,7 @@
   window.addEventListener("keydown", onKeyDownLate, false);
   window.addEventListener("click", onClick, PASSIVE);
   window.addEventListener("mousemove", onPointer, PASSIVE);
+  window.addEventListener("scroll", onScroll, PASSIVE);
   window.addEventListener(
     "mouseout",
     function (e) {

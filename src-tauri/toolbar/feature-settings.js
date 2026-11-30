@@ -42,6 +42,8 @@
   var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar", "page"]]];
   /* 划词标记的鼠标操作：快捷键页「划词标记」一节里两行只读的。 */
   var MOUSE = [["删除标记", false], ["标记换色", true]];
+  /* 「做题」一节末尾带开关的那一行（shortcuts.followReading，WP-165）。 */
+  var FOLLOW_READING = "鼠标没指着题时，用正在读的题";
   var DONE_MS = 12000;
   var INFO_MS = 5000;
 
@@ -795,6 +797,7 @@
         keys.list.forEach(function (item) {
           if (sec[2].indexOf(item.group) >= 0) keyRow(list, item);
         });
+        if (sec[0] === "question") followRow(list);
         var mouse = [];
         if (sec[0] === "highlight") {
           mouse = MOUSE.map(function (entry) {
@@ -856,6 +859,23 @@
       });
       var where = li.appendChild(el("div", "fenbi-note-slot"));
       ui.keyRows[item.id] = { item: item, li: li, name: name, hint: hint, reset: reset, cap: cap, note: where, list: list };
+    }
+
+    /* 「做题」一节末尾：鼠标没指着题时，草稿、展开解析、写笔记作用在正在读的题上（question-actions.js 的 readingQuestion）。
+     * 名称就是 <label>，点名称等于拨开关。做题快捷键关着时跟着变灰。 */
+    function followRow(list) {
+      var li = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-follow"));
+      var line = li.appendChild(el("div", "fenbi-kb-line"));
+      var name = line.appendChild(el("label", "fenbi-kb-name", FOLLOW_READING));
+      var input = forControl(name, line.appendChild(switchInput("fenbi-follow-reading")));
+      li.setAttribute("title", "草稿、展开解析、写笔记：鼠标没指着题目时，作用在屏幕上正在读的那道题；收藏和标记本题仍要指着题");
+      input.addEventListener("change", function () {
+        var on = input.checked;
+        change("keys", function (next) {
+          next.shortcuts.followReading = on;
+        });
+      });
+      ui.follow = { li: li, input: input };
     }
 
     /* 鼠标操作的只读行：右键删除、⇧ 右键换色（画法在 highlight.js）。 */
@@ -1451,6 +1471,14 @@
           r.reset.setAttribute("title", "默认是 " + keys.label(fallback[item.id], mac));
           r.reset.setAttribute("aria-label", "「" + item.name + "」恢复默认键 " + keys.spoken(fallback[item.id], mac));
         });
+        if (sec[0] === "question") {
+          var follow = !keyFilter && (!query || FOLLOW_READING.toLowerCase().indexOf(query) >= 0);
+          if (follow) count++;
+          show(ui.follow.li, follow);
+          flag(ui.follow.li, "fenbi-kb-off", !settings.shortcuts.question);
+          ui.follow.input.checked = settings.shortcuts.followReading !== false;
+          disable(ui.follow.input, !settings.shortcuts.question);
+        }
         var section = ui.sections[sec[0]];
         section.mouse.forEach(function (m) {
           var shown = !keyFilter && (!query || m.name.indexOf(query) >= 0);

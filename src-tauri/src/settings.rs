@@ -74,6 +74,8 @@ pub struct Solution {
 pub struct Shortcuts {
     /// 题目快捷键（收藏、草稿、笔记…，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）总开关。
     pub question: bool,
+    /// 鼠标没指着任何一道题时，草稿、展开解析、写笔记作用在正在读的那道题上（WP-165）；关掉就只认指着的题。
+    pub follow_reading: bool,
     /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
     pub escape: bool,
     /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
@@ -148,6 +150,7 @@ impl Default for Shortcuts {
     fn default() -> Self {
         Self {
             question: true,
+            follow_reading: true,
             escape: true,
             keys: TABLE
                 .entries
@@ -708,6 +711,33 @@ mod tests {
         assert!(d.highlight.review, "解析页显示标记默认开");
         assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
         assert!(d.shortcuts.question && d.shortcuts.escape);
+    }
+
+    #[test]
+    fn follow_reading_defaults_on_for_old_files_and_survives_being_turned_off() {
+        // WP-165：鼠标不在题上时草稿 / 解析 / 笔记作用在正在读的题上，默认开；0.3.0 的老文件没有这个字段，读出来也是开。
+        assert!(Settings::default().shortcuts.follow_reading);
+        let dir = store::temp_dir("settings-follow-reading");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old["shortcuts"]
+            .as_object_mut()
+            .unwrap()
+            .remove("followReading");
+        old["shortcuts"]["escape"] = false.into();
+        std::fs::write(&path, old.to_string()).unwrap();
+        let loaded = Settings::load(&path);
+        assert!(loaded.shortcuts.follow_reading, "老文件缺字段按默认开");
+        assert!(!loaded.shortcuts.escape, "别的设置照旧");
+        let mut off = loaded;
+        off.shortcuts.follow_reading = false;
+        write_atomically(&path, &off).unwrap();
+        assert!(
+            !Settings::load(&path).shortcuts.follow_reading,
+            "关掉后重启还是关"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

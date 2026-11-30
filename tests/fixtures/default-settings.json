@@ -22,6 +22,7 @@
   },
   "shortcuts": {
     "question": true,
+    "followReading": true,
     "escape": true,
     "keys": {
       "answerCard": {

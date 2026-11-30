@@ -218,6 +218,7 @@ pub const PAGE_HINTS: &[&str] = &[
     "lastQuestion",
     "collected",
     "flagged",
+    "solutionToggled",
     // 写笔记时离开页面（init.js 的快捷键、工具栏按钮）
     "leaveBlocked",
     "leaveConfirm",

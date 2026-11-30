@@ -356,15 +356,15 @@ test("每个控件都有名字（读屏）：指向它那一行的名称或页�
   assert.equal(changed.cap("collect").getAttribute("aria-label"), "「收藏」的快捷键，现在是 Shift S，已改过。点一下重新设置");
 });
 
-test("快捷键页分三节：做题（8 个题目键）、划词标记（5 个键 + 右键删除、⇧右键换色两行只读）、通用（工具栏 6 个 + 关闭弹窗）", async () => {
+test("快捷键页分三节：做题（8 个题目键 + 「鼠标没指着题时，用正在读的题」开关）、划词标记（5 个键 + 右键删除、⇧右键换色两行只读）、通用（工具栏 6 个 + 关闭弹窗）", async () => {
   const sections = (env) => env.all(".fenbi-kb-sec").map((section) => [
     section.querySelector("h3").textContent,
-    env.within(section, ".fenbi-kb-row").map((li) => [env.one(li, ".fenbi-kb-name").textContent, env.one(li, ".fenbi-keycap").textContent]),
+    env.within(section, ".fenbi-kb-row").map((li) => [env.one(li, ".fenbi-kb-name").textContent, env.one(li, ".fenbi-keycap")?.textContent ?? "开关"]),
   ]);
   const env = await bootFeatures();
   env.go("keys");
   assert.deepEqual(sections(env), [
-    ["做题", [["收藏", "S"], ["写笔记", "N"], ["草稿", "D"], ["标记本题", "M"], ["展开解析", "E"], ["上一题", "K"], ["下一题", "J"], ["答题卡", "A"]]],
+    ["做题", [["收藏", "S"], ["写笔记", "N"], ["草稿", "D"], ["标记本题", "M"], ["展开解析", "E"], ["上一题", "K"], ["下一题", "J"], ["答题卡", "A"], ["鼠标没指着题时，用正在读的题", "开关"]]],
     ["划词标记", [["显示标记", "V"], ["切换颜色", "C"], ["标记选中文字", "H"], ["清除本题标记", "⇧⌫"], ["撤销标记", "⌘Z"], ["删除标记", "右键"], ["标记换色", "⇧右键"]]],
     ["通用", [["后退", "⌘["], ["前进", "⌘]"], ["刷新", "⌘R"], ["回题库", "⇧⌘["], ["工具栏", "⇧⌘B"], ["设置", "⌘,"], ["关闭弹窗", "Esc"]]],
   ]);
@@ -486,6 +486,41 @@ test("做题快捷键关掉：8 个题目键变灰，「关闭弹窗」有自己
   assert.equal(env.keyState("closeLayer"), "灰");
   assert.ok(!greyedOut(env.escapeOn) && !hidden(env.escapeOn), "开关本身照样能拨回来");
   for (const id of TOOLBAR_KEYS) assert.equal(env.keyState(id), "亮", id);
+});
+
+test("WP-165「鼠标没指着题时，用正在读的题」：在「做题」一节末尾，默认开；拨了就存、点名称也能拨；做题快捷键关着时变灰点不了；搜「正在读」能找到，按键查找时不出现", async () => {
+  const env = await bootFeatures();
+  env.go("keys");
+  const follow = () => env.all(".fenbi-follow-reading")[0];
+  const row = () => env.all(".fenbi-kb-follow")[0];
+  assert.equal(follow().checked, true, "默认开");
+  same(env.within(env.all(".sec-question")[0], ".fenbi-kb-row").at(-1), row(), "做题一节最后一行");
+  changeTo(follow(), false);
+  await settle();
+  assert.equal(env.saved.at(-1).shortcuts.followReading, false);
+  assert.equal(follow().checked, false);
+  const label = env.one(row(), "label");
+  assert.equal(label.getAttribute("for"), follow().getAttribute("id"), "点名称等于拨开关");
+
+  changeTo(env.questionOn, false);
+  await settle();
+  assert.ok(greyedOut(follow()) && !hidden(follow()), "做题快捷键关着时原地变灰");
+  assert.match(row().className, /fenbi-kb-off/);
+  changeTo(env.questionOn, true);
+  await settle();
+  assert.ok(!greyedOut(follow()));
+
+  typeInto(env.query, "正在读");
+  assert.deepEqual(env.visibleKeyRows(), ["鼠标没指着题时，用正在读的题"]);
+  typeInto(env.query, "");
+  env.lookup.click();
+  press(env, { code: "KeyE", key: "e" });
+  await settle();
+  assert.deepEqual(env.visibleKeyRows(), ["展开解析"], "按键查找只留用这个键的动作");
+
+  const off = await bootFeatures({ current: withShortcuts({ followReading: false }) });
+  off.go("keys");
+  assert.equal(off.all(".fenbi-follow-reading")[0].checked, false, "存的是关，打开设置页面也是关");
 });
 
 test("分栏关着时左栏宽度、最小窗口宽度整组变灰，「用当前 …」不出现；打开就能用", async () => {
@@ -959,7 +994,7 @@ test("搜索：按名称筛快捷键行（含右键两行），一行都没有�
   const env = await bootFeatures();
   env.go("keys");
   const everything = env.visibleKeyRows();
-  assert.equal(everything.length, 22, "20 个快捷键 + 右键两行");
+  assert.equal(everything.length, 23, "20 个快捷键 + 右键两行 + 「做题」末尾的开关行");
   typeInto(env.query, "标记");
   assert.deepEqual(env.visibleKeyRows(), ["标记本题", "显示标记", "标记选中文字", "清除本题标记", "撤销标记", "删除标记", "标记换色"]);
   const visibleSections = () => env.all(".fenbi-kb-sec").filter((section) => !hidden(section)).map((section) => section.querySelector("h3").textContent);
@@ -994,7 +1029,7 @@ test("按键查找：点了等用户按一个键，只留用这个键的那一�
   assert.equal(env.heard(), "Shift Command B 现在是「工具栏」的键");
 
   env.lookup.click();
-  assert.equal(env.visibleKeyRows().length, 22);
+  assert.equal(env.visibleKeyRows().length, 23);
   assert.equal(env.lookup.textContent, "按键查找");
   assert.equal(env.lookup.getAttribute("aria-pressed"), "false");
 
@@ -1083,14 +1118,14 @@ test("Esc 一层层退（快捷键页）：先收那一问，再清搜索（或�
   assert.equal(env.query.value, "后");
   await env.pressEscape(env.query);
   assert.equal(env.query.value, "", "第二下清搜索");
-  assert.equal(env.visibleKeyRows().length, 22);
+  assert.equal(env.visibleKeyRows().length, 23);
   assert.equal(env.sent("toggle_settings").length, 0);
 
   env.lookup.click();
   press(env, { code: "KeyS", key: "s" });
   assert.deepEqual(env.visibleKeyRows(), ["收藏"]);
   await env.pressEscape();
-  assert.equal(env.visibleKeyRows().length, 22, "按键查找的筛选也一样先清");
+  assert.equal(env.visibleKeyRows().length, 23, "按键查找的筛选也一样先清");
   assert.equal(env.lookup.textContent, "按键查找");
   assert.equal(env.sent("toggle_settings").length, 0);
 
@@ -1771,13 +1806,13 @@ test("关掉设置页面再打开（第一份保存的回执还没回来）：�
 
 /* ── 去掉的开关 ─────────────────────────────────────── */
 
-test("没有「屏蔽浏览器自带按键」开关（一直屏蔽，docs/adr/0007）：设置页面里没有这句话，开关只有五个，存下的设置也不带这一项", async () => {
+test("没有「屏蔽浏览器自带按键」开关（一直屏蔽，docs/adr/0007）：设置页面里没有这句话，开关只有六个，存下的设置也不带这一项", async () => {
   const env = await bootFeatures();
   const words = descendants(env.settingsPage()).flatMap((node) => [node.ownText, node.getAttribute("aria-label"), node.getAttribute("title")]).filter(Boolean);
   assert.ok(words.every((text) => !/屏蔽|浏览器自带/.test(text)), words.find((text) => /屏蔽|浏览器自带/.test(text)));
   const byId = (id) => descendants(env.document.documentElement).find((node) => node.getAttribute("id") === id);
   const switchNames = env.all(".fenbi-switch").map((input) => input.getAttribute("aria-label") ?? byId(input.getAttribute("aria-labelledby")).textContent);
-  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题快捷键", "按键关闭弹窗"]);
+  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题快捷键", "鼠标没指着题时，用正在读的题", "按键关闭弹窗"]);
   changeTo(env.review, false);
   await settle();
   assert.ok(!("blockBrowserKeys" in env.saved.at(-1).shortcuts));
