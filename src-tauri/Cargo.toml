@@ -1,6 +1,6 @@
 [package]
 name = "fenbi-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "粉笔刷题桌面 wrapper（macOS / Windows / Linux）"
 authors = ["huanglang"]
 license = "MIT"
