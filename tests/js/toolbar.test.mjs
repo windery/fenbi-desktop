@@ -426,6 +426,31 @@ test("设置页面开着时启动检查才查到新版（Rust 灭了红点、叫
   assert.equal(sent(manual, "settings_info").length, 2, "重读时顺带重读了版本");
 });
 
+test("新版只在「发现新版」那一行显示满 1.5 秒后才记成看过（深审 #1：粉笔页面一开一关设置页面不能把新版标成已读）", async () => {
+  const env = await bootSettings({ newer: "0.2.0" });
+  assert.match(env.settingsResult().textContent, /^发现新版 v0\.2\.0/);
+  env.advance(1499);
+  assert.equal(sent(env, "mark_update_seen").length, 0);
+  env.advance(1);
+  assert.equal(sent(env, "mark_update_seen").length, 1, "看满 1.5 秒：记下已看过");
+
+  const quick = await bootSettings({ newer: "0.2.0" });
+  quick.view.open = false;
+  await quick.refreshToolbar();
+  await settle();
+  quick.advance(5000);
+  assert.equal(sent(quick, "mark_update_seen").length, 0, "不到 1.5 秒就关了：不算看过，红点留着");
+
+  // Rust 那边：开关设置页面不再记已读；记已读的命令只给本地工具栏
+  const rust = readFileSync(path.join(REPO_ROOT, "src-tauri/src/toolbar.rs"), "utf8");
+  const toggle = rust.slice(rust.indexOf("pub async fn toggle_settings"), rust.indexOf("fn hint_script"));
+  assert.doesNotMatch(toggle, /mark_seen\(/);
+  const remote = ["src-tauri/capabilities/default.json", "src-tauri/capabilities/practice-marks.json", "src-tauri/capabilities/dev/loopback.json"]
+    .map((file) => readFileSync(path.join(REPO_ROOT, file), "utf8"));
+  assert.ok(remote.every((text) => !text.includes("allow-mark-update-seen")));
+  assert.match(readFileSync(path.join(REPO_ROOT, "src-tauri/capabilities/toolbar.json"), "utf8"), /allow-mark-update-seen/);
+});
+
 /* 把按钮上显示出来的键位文字，按"用户读标签、照着自己按"的方式翻成事件。
  * 只做字形 → 事件字段的映射，不复制生产代码的匹配逻辑。 */
 const MOD_GLYPHS = ["⌘", "⌃", "⌥", "⇧", "Ctrl", "Alt", "Shift"];

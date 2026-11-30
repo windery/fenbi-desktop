@@ -221,6 +221,26 @@ impl MarksState {
         self.ensure_loaded(&mut inner, retention_days, now);
     }
 
+    /// 设置刚存下（保存期可能改短了）：读过文件就按现在的保留天数当场清过期的，没读过就像 [`MarksState::activate`]
+    /// 一样读一次再清。设置页面改短保存期前按 `marks_summary` 的数确认的就是「确认后立即删除」，这里兑现（WP-96 审查）。
+    pub fn apply_retention(&self, retention_days: u32, now: u64) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        let loaded = inner.book.is_some();
+        let book = self.ensure_loaded(&mut inner, retention_days, now);
+        if !loaded {
+            return;
+        }
+        let mut next = book.clone();
+        if prune(&mut next, retention_days, now) {
+            match self.persist(&next) {
+                Ok(()) => *book = next,
+                Err(e) => eprintln!("[fenbi-wrapper] marks prune: {e:?}"),
+            }
+        }
+    }
+
     fn ensure_loaded<'a>(
         &self,
         inner: &'a mut Store,
@@ -512,12 +532,12 @@ fn write_reporting(
         })
 }
 
-/// 设置里刚打开「记住标记」：读一次文件并清过期的（启动时关着就没读过）。
+/// 设置刚存下：「记住标记」开着就按现在的保留天数当场清过期的（启动时关着就先读一次文件）。
 pub fn on_settings_saved(app: &tauri::AppHandle) {
     let policy = policy(app);
     if policy.remember {
         app.state::<MarksState>()
-            .activate(policy.retention_days, now_ms());
+            .apply_retention(policy.retention_days, now_ms());
     }
 }
 
@@ -1093,6 +1113,38 @@ mod tests {
 
         state.clear().unwrap();
         assert_eq!(state.summary(0, NOW), (0, 0, 0));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn shortening_the_retention_prunes_right_away_as_the_settings_page_promised() {
+        let path = temp_path("retention-now");
+        let state = MarksState::open(Some(path.clone()), FOREVER, NOW);
+        let current = generation(&state);
+        state
+            .write(
+                "exercise:old",
+                current,
+                vec![[0, 1, 2, 0]],
+                0,
+                NOW - 40 * DAY_MS,
+            )
+            .unwrap();
+        state
+            .write("exercise:new", current, vec![[0, 1, 2, 0]], 0, NOW)
+            .unwrap();
+        // 一直保存 → 30 天：设置页面按 summary(30) 确认「会删 1 份」，存下后当场删掉，不等下次启动
+        assert_eq!(state.summary(30, NOW), (2, 2, 1));
+        state.apply_retention(30, NOW);
+        assert_eq!(state.summary(0, NOW), (1, 1, 0));
+        let reopened = MarksState::open(Some(path.clone()), FOREVER, NOW);
+        assert!(read(&reopened, "exercise:old").is_empty(), "磁盘上也删了");
+        assert_eq!(read(&reopened, "exercise:new").len(), 1);
+        // 没改短（还是 30 天、没有过期的）：文件不动
+        let before = std::fs::read(&path).unwrap();
+        state.apply_retention(30, NOW);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        state.clear().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

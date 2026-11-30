@@ -345,6 +345,29 @@
     error: "检查更新失败，请稍后再试",
   };
 
+  /* 「发现新版」那一行在设置页面上显示满这么久，才算用户看过了（红点消失、记进 seen-version）。
+   * 不在「打开设置页面」时就算：粉笔页面也能用快捷键入口开关设置页面，一开一关不该把新版标成已读（WP-96 深审 #1）。 */
+  var SEEN_AFTER_MS = 1500;
+  var seenTimer = null;
+  function stopSeenTimer() {
+    if (seenTimer !== null) clearTimeout(seenTimer);
+    seenTimer = null;
+  }
+  function watchSeen(shown) {
+    if (!shown) {
+      stopSeenTimer();
+      return;
+    }
+    if (seenTimer !== null || !hasUpdate) return;
+    seenTimer = setTimeout(function () {
+      seenTimer = null;
+      if (!card) return;
+      call("mark_update_seen").then(refresh, function (error) {
+        console.error("记下已看过的新版失败", error);
+      });
+    }, SEEN_AFTER_MS);
+  }
+
   function paintCard() {
     if (!card) return;
     placeUpdateGroup();
@@ -359,6 +382,7 @@
     card.button.setAttribute("aria-disabled", checking ? "true" : "false");
 
     var kind = RESULTS[check] ? check : newerVersion && !checking ? "update" : null;
+    watchSeen(kind === "update");
     card.slot.textContent = "";
     if (!kind) return;
     var row = card.slot.appendChild(el("div", "fenbi-card-row fenbi-result"));
@@ -445,6 +469,7 @@
     if (wantSettings) host.setAttribute("data-fenbi-settings", "");
     else host.removeAttribute("data-fenbi-settings");
     if (settingsPage && !wantSettings) {
+      stopSeenTimer();
       if (features) features.detach();
       host.removeChild(settingsPage);
       settingsPage = null;

@@ -607,6 +607,7 @@ pub fn run() {
             marks::clear_practice_marks,
             marks::marks_summary,
             update::check_update,
+            update::mark_update_seen,
             update::open_release_page,
             #[cfg(debug_assertions)]
             debug_request_logout,

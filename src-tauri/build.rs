@@ -67,6 +67,7 @@ fn main() {
                 "clear_practice_marks",
                 "marks_summary",
                 "check_update",
+                "mark_update_seen",
                 "open_release_page",
             ])),
     )

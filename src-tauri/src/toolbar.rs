@@ -60,10 +60,6 @@ impl ToolbarState {
             target: target.into(),
         }
     }
-
-    pub fn settings_open(&self) -> bool {
-        self.view.lock().is_ok_and(|view| view.settings_open)
-    }
 }
 
 fn state_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -187,10 +183,9 @@ pub async fn toggle_settings(webview: Webview, app: tauri::AppHandle) -> Result<
             }
             view.settings_open
         };
-        // 打开设置页面就算看过了新版：红点消失，出了更高的版本再亮。
-        if open {
-            handle.state::<super::update::UpdateState>().mark_seen();
-        }
+        // 打开设置页面不再直接算「看过了新版」：粉笔页面也能调这条命令（快捷键入口），
+        // 页面脚本一开一关就能把新版标成已读。改由本地工具栏在新版那一行真的显示了一会儿后
+        // 调 `mark_update_seen`（WP-96 深审 #1）。
         if let Some(window) = handle.get_window(super::WINDOW_LABEL)
             && let Err(e) = layout(&window)
         {
