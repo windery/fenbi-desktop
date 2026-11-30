@@ -16,22 +16,20 @@
   var hasUpdate = false;
   var settingsOpen = false;
   var settingsPage = null;
-  /* 设置页面里「版本与更新」下面的几组（feature-settings.js）：界面只在设置页面开着时有，
+  /* 设置页面（feature-settings.js 画的对话框）：界面只在设置页面开着时有，
    * 数据和保存队列（featureStore）跟着这个工具栏 WebView 活着，关掉设置页面再打开不会丢、不会被旧队列盖掉。
    * 工具栏一启动就读一次：按钮上的快捷键提示和这里的快捷键匹配要按用户改过的键位，每次存下后重画提示。 */
   var features = null;
   var featureStore = window.__fenbiFeatureStore(call);
-  /* 「版本与更新」卡片的状态。check 只管手动检查：idle / checking / ok / error；
+  /* 设置页面上次停在哪一页：只记在这次运行里，重启应用后从第一页开始。有没看过的新版时打开直接停在「关于」。 */
+  var lastPage = "mark";
+  /* 「关于」那一页的状态。check 只管手动检查：idle / checking / ok / error；
      已知的新版记在 newerVersion，启动时查到的和手动查到的都算。 */
   var currentVersion = "";
   var newerVersion = null;
   var check = "idle";
   var checkRun = 0;
   var card = null;
-  /* 设置页面那一列和其中「版本与更新」一组：平时放最底下，有新版时挪到最上面。 */
-  var column = null;
-  var updateGroup = null;
-  var updateOnTop = false;
   var status = null;
   var toggleLabel = null;
   var hintText = "";
@@ -178,10 +176,11 @@
       revision = snapshot[0];
       hasUpdate = snapshot[2] === true;
       settingsOpen = snapshot[3] === true;
-      /* 设置页面本来就开着时，Rust 叫重读多半是版本有了变化（启动时的检查这会儿才查到新版）：版本卡片跟着重读。 */
+      /* 设置页面本来就开着时，Rust 叫重读多半是版本有了变化（启动时的检查这会儿才查到新版）：「关于」跟着重读。 */
       var wasOpen = !!settingsPage;
       render(snapshot[1] ? "collapsed" : "expanded");
       if (wasOpen && settingsPage) readVersion();
+      if (features) features.dot("about", hasUpdate);
     }).catch(function (error) {
       console.error("工具栏状态读取失败", error);
       if (thisRequest === requestId) render("error");
@@ -209,8 +208,8 @@
     button.appendChild(dot);
   }
 
-  /* 工具栏这边开关设置页面（齿轮、标题行箭头、Esc、工具栏获得焦点时按的快捷键）。这些都是用户在本地工具栏里
-   * 真的按的，粉笔页面造不出来：用户自己关掉设置页面时，「发现新版」那一行正显示着，就算看过了新版（深审 #1 及定向复核）。
+  /* 工具栏这边开关设置页面（齿轮、设置页面右上角的 ×、Esc、工具栏获得焦点时按的快捷键）。这些都是用户在本地工具栏里
+   * 真的按的，粉笔页面造不出来：用户自己关掉设置页面时，「关于」页上的新版正显示着，就算看过了新版（深审 #1 及定向复核）。
    * 粉笔页面经快捷键入口开关设置页面（init.js → toggle_settings）不算，开着多久都不算。 */
   function toggleSettings() {
     clearError();
@@ -271,45 +270,37 @@
     return button;
   }
 
-  /* 设置页面的骨架照 DESIGN.md：标题行是关闭箭头紧挨「设置」；「版本与更新」平时在最底下（paintCard 按有没有新版摆）。 */
+  /* 设置页面是一个模态对话框（feature-settings.js 画，样子照 DESIGN.md）：开着时顶上的工具栏点不了，关它靠 ×、Esc 或快捷键。
+   * 「关于」那一页的内容在这里画，版本号和检查更新的逻辑都在这个文件里。 */
   function buildSettingsPage() {
-    var page = document.createElement("main");
-    page.className = "fenbi-settings";
-    column = document.createElement("div");
-    column.className = "fenbi-settings-col";
-    var head = document.createElement("div");
-    head.className = "fenbi-settings-head";
-    var back = document.createElement("button");
-    back.className = "fenbi-settings-back";
-    back.setAttribute("type", "button");
-    back.setAttribute("title", "关闭设置 (Esc)");
-    back.setAttribute("aria-label", "关闭设置 (Esc)");
-    back.appendChild(icon("chevron"));
-    back.addEventListener("click", toggleSettings);
-    var title = document.createElement("h1");
-    title.className = "fenbi-settings-title";
-    title.textContent = "设置";
-    head.appendChild(back);
-    head.appendChild(title);
-    column.appendChild(head);
-    features = window.__fenbiFeatureSettings({ store: featureStore, call: call, keys: keys });
-    column.appendChild(features.element);
-    updateOnTop = false;
-    column.appendChild(buildUpdateGroup());
+    /* 打开时停的这一页也算「上次那页」：因为新版停在「关于」、没切页就关掉的，下次照样停在「关于」。 */
+    lastPage = hasUpdate ? "about" : lastPage;
+    features = window.__fenbiFeatureSettings({
+      store: featureStore,
+      call: call,
+      keys: keys,
+      about: buildAbout(),
+      page: lastPage,
+      onClose: toggleSettings,
+      onPage: function (page) {
+        lastPage = page;
+        paintCard();
+      },
+    });
+    var dialog = features.element;
+    features.dot("about", hasUpdate);
+    /* Esc 平时由下面 window 上的按键处理先接住（录键、提问时一层层退），不会走到这里；
+     * 别的「关闭请求」（读屏软件的手势等）也一样走包装层自己的关法，让 Rust 知道设置页面关了。 */
+    dialog.addEventListener("cancel", function (event) {
+      event.preventDefault();
+      if (dialog === settingsPage) toggleSettings();
+    });
+    /* 万一对话框被浏览器自己关掉（拦不住的连续关闭请求）：照样告诉 Rust，免得窗口停在空白的设置页面上。 */
+    dialog.addEventListener("close", function () {
+      if (dialog === settingsPage && settingsOpen) toggleSettings();
+    });
     features.load();
-    page.appendChild(column);
-    return page;
-  }
-
-  /* 有新版时「版本与更新」置顶，没有时放最底下。 */
-  function placeUpdateGroup() {
-    if (!column || !updateGroup || !features) return;
-    var top = !!newerVersion;
-    if (top === updateOnTop) return;
-    column.removeChild(updateGroup);
-    if (top) column.insertBefore(updateGroup, features.element);
-    else column.appendChild(updateGroup);
-    updateOnTop = top;
+    return dialog;
   }
 
   function el(tag, className, text) {
@@ -319,78 +310,70 @@
     return node;
   }
 
-  /* 「版本与更新」一组：组名加一张卡片。会变的部分留在 card 里，由 paintCard 填。 */
-  function buildUpdateGroup() {
-    var group = el("section", "fenbi-settings-section");
-    group.appendChild(el("h2", "fenbi-settings-group", "版本与更新"));
-    var box = el("div", "fenbi-card");
-    var row = el("div", "fenbi-card-row");
-    var image = el("img", "fenbi-card-icon");
+  /* 「关于」：图标、名称、版本号，检查更新的结果跟在版本号后面；有新版时按钮换成「下载 v…」。会变的部分留在 card 里，由 paintCard 填。 */
+  function buildAbout() {
+    var wrap = el("div", "fenbi-about");
+    var image = el("img", "fenbi-about-icon");
     image.setAttribute("src", "app-icon.png");
     image.setAttribute("alt", "");
-    image.setAttribute("width", "40");
-    image.setAttribute("height", "40");
-    var text = el("div", "fenbi-card-text");
-    text.appendChild(el("div", "fenbi-card-name", "粉笔刷题"));
-    var version = text.appendChild(el("div", "fenbi-card-sub"));
+    image.setAttribute("width", "64");
+    image.setAttribute("height", "64");
+    var text = el("div", "fenbi-about-text");
+    text.appendChild(el("div", "fenbi-about-name", "粉笔刷题"));
+    var line = text.appendChild(el("div", "fenbi-about-ver"));
+    var version = line.appendChild(el("span", "fenbi-about-num"));
+    /* 结果的位置一直在，读屏软件才会在结果出来时播报。 */
+    var result = line.appendChild(el("span", "fenbi-about-result"));
+    result.setAttribute("role", "status");
     var button = el("button", "fenbi-btn fenbi-check");
     button.setAttribute("type", "button");
-    button.addEventListener("click", checkUpdate);
-    row.appendChild(image);
-    row.appendChild(text);
-    row.appendChild(button);
-    box.appendChild(row);
-    /* 结果行的容器一直在，读屏软件才会在结果出来时播报。 */
-    var slot = box.appendChild(el("div", "fenbi-result-slot"));
-    slot.setAttribute("role", "status");
-    group.appendChild(box);
-    updateGroup = group;
-    card = { version: version, button: button, slot: slot };
+    button.addEventListener("click", function () {
+      if (shownKind === "update") download();
+      else checkUpdate();
+    });
+    wrap.appendChild(image);
+    wrap.appendChild(text);
+    wrap.appendChild(button);
+    card = { version: version, result: result, button: button };
     paintCard();
-    return group;
+    return wrap;
   }
 
   var RESULTS = {
-    ok: "已是最新版本",
-    error: "检查更新失败，请稍后再试",
+    ok: "· 已是最新",
+    error: "· 检查失败，请稍后再试",
   };
 
-  /* 设置页面上「发现新版」那一行此刻显示着没有。 */
+  /* 「关于」页上的新版此刻显示着没有（设置页面开着、停在「关于」、写着「新版 v…」）。 */
   var shownKind = null;
   function updateShown() {
-    return !!card && shownKind === "update";
+    return !!card && shownKind === "update" && !!features && features.page() === "about";
+  }
+
+  function download() {
+    clearError();
+    call("open_release_page").catch(report);
+    /* 点了「下载」一定是用户自己看到了新版。 */
+    markSeen();
   }
 
   function paintCard() {
     if (!card) return;
-    placeUpdateGroup();
-    card.version.textContent = currentVersion ? "当前版本 v" + currentVersion : "";
+    card.version.textContent = currentVersion ? "v" + currentVersion : "";
     var checking = check === "checking";
+    var kind = RESULTS[check] ? check : newerVersion && !checking ? "update" : null;
+    shownKind = kind;
+    card.result.textContent = kind ? RESULTS[kind] || "· 新版 v" + newerVersion : "";
+    card.result.setAttribute("data-kind", kind || "");
     card.button.textContent = "";
     if (checking) {
       var spinner = card.button.appendChild(el("span", "fenbi-spinner"));
       spinner.setAttribute("aria-hidden", "true");
     }
-    card.button.appendChild(el("span", "", checking ? "正在检查更新…" : "检查更新"));
+    var update = kind === "update";
+    card.button.appendChild(el("span", "", checking ? "检查中…" : update ? "下载 v" + newerVersion : "检查更新"));
+    card.button.className = "fenbi-btn fenbi-check" + (update ? " fenbi-btn-primary" : "");
     card.button.setAttribute("aria-disabled", checking ? "true" : "false");
-
-    var kind = RESULTS[check] ? check : newerVersion && !checking ? "update" : null;
-    shownKind = kind;
-    card.slot.textContent = "";
-    if (!kind) return;
-    var row = card.slot.appendChild(el("div", "fenbi-card-row fenbi-result"));
-    row.setAttribute("data-kind", kind);
-    row.appendChild(el("span", "fenbi-result-dot")).setAttribute("aria-hidden", "true");
-    row.appendChild(el("span", "fenbi-result-text", RESULTS[kind] || "发现新版 v" + newerVersion));
-    if (kind !== "update") return;
-    var download = row.appendChild(el("button", "fenbi-btn fenbi-btn-primary fenbi-download", "前往下载 v" + newerVersion));
-    download.setAttribute("type", "button");
-    download.addEventListener("click", function () {
-      clearError();
-      call("open_release_page").catch(report);
-      /* 点了「前往下载」一定是用户自己看到了新版。 */
-      markSeen();
-    });
   }
 
   /* 打开设置页面时读一次版本号。上一次留下的「已是最新」「失败」不带进来。 */
@@ -464,15 +447,17 @@
     if (wantSettings) host.setAttribute("data-fenbi-settings", "");
     else host.removeAttribute("data-fenbi-settings");
     if (settingsPage && !wantSettings) {
-      if (features) features.detach();
-      host.removeChild(settingsPage);
+      var closing = settingsPage;
       settingsPage = null;
+      if (features) features.detach();
+      if (closing.open && closing.close) closing.close();
+      host.removeChild(closing);
       features = null;
       card = null;
-      column = null;
-      updateGroup = null;
     } else if (wantSettings && !settingsPage) {
       settingsPage = host.appendChild(buildSettingsPage());
+      /* 模态打开：顶上的工具栏和对话框外面的灰底都点不了，焦点留在对话框里。 */
+      if (settingsPage.showModal) settingsPage.showModal();
       loadSettingsInfo();
     }
     if (state === "loading") {
@@ -554,6 +539,9 @@
     return event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
   }
   window.addEventListener("keydown", function (event) {
+    /* 输入法正在组字（快捷键页的搜索框里打拼音）：Esc 是取消候选词，回车是上屏，都交给输入法。
+     * WebKit 里这时 key 还是 "Escape"、isComposing 常常已经是 false，只有 keyCode 是 229。 */
+    if (event.isComposing || event.keyCode === 229) return;
     if (features && features.handleKey(event)) return;
     var closing = settingsOpen && isPlainEscape(event);
     var mine = bound(keys.isMac());
@@ -569,7 +557,7 @@
 
   /* 浏览器自带按键（Backspace 后退、刷新、打印…）兜底屏蔽，和粉笔页面同一份规则（shortcuts.js 的 nativeBlocked）。
    * 设置页面的录入框在上面 window 的捕获阶段先吃掉按键（录 Backspace 清空、录 F5 都不受影响）。 */
-  keys.guardNative(featureStore.confirmed);
+  keys.guardNative();
 
   /* 设置读到、每次存下之后：工具栏按钮上的快捷键提示按新键位重画（设置页面开着时不重建它，见 render）。 */
   featureStore.listen(function () {

@@ -76,9 +76,6 @@ pub struct Shortcuts {
     pub question: bool,
     /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
     pub escape: bool,
-    /// 屏蔽 WebView 自带的、会打断刷题的按键（没在打字时 Backspace 后退、刷新、打印、保存网页…），
-    /// 规则在 `toolbar/shortcuts.js` 的 `nativeBlocked`。
-    pub block_browser_keys: bool,
     /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
     pub keys: BTreeMap<String, Keys>,
 }
@@ -152,7 +149,6 @@ impl Default for Shortcuts {
         Self {
             question: true,
             escape: true,
-            block_browser_keys: true,
             keys: TABLE
                 .entries
                 .iter()
@@ -908,7 +904,6 @@ mod tests {
         settings.split.left_percent = 41;
         settings.solution.expand = "collapse".into();
         settings.shortcuts.escape = false;
-        settings.shortcuts.block_browser_keys = false;
         set_key(&mut settings, "collect", "Shift+KeyS", "Alt+KeyS");
         write_atomically(&path, &settings).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -921,33 +916,34 @@ mod tests {
     }
 
     #[test]
-    fn wp126_files_from_before_the_browser_keys_switch_block_them() {
-        // 加开关之前存的第一版文件没有 blockBrowserKeys：读出来按默认的「屏蔽」，自选的 30 天等其余设置照旧。
+    fn the_retired_browser_keys_switch_is_ignored_and_dropped_on_the_next_write() {
+        // 0.3.0 去掉了「屏蔽浏览器自带按键」开关，屏蔽一直开（docs/adr/0007）。存过开关的文件照样读，
+        // 其余设置不受影响；文件里的旧字段不认，下次写盘时消失。
         let dir = store::temp_dir("settings-browser-keys");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
         let mut old = serde_json::to_value(Settings::default()).unwrap();
-        assert_eq!(old["version"], SETTINGS_VERSION);
         old["highlight"]["retentionDays"] = 30.into();
         old["shortcuts"]["escape"] = false.into();
-        old["shortcuts"]
-            .as_object_mut()
-            .unwrap()
-            .remove("blockBrowserKeys");
+        old["shortcuts"]["blockBrowserKeys"] = false.into();
         std::fs::write(&path, old.to_string()).unwrap();
         let loaded = Settings::load(&path);
-        assert!(loaded.shortcuts.block_browser_keys);
         assert_eq!(
             loaded.highlight.retention_days, 30,
-            "第一版文件的 30 天是用户自选，不迁移"
+            "有版本号的 30 天是用户自选"
         );
         assert!(!loaded.shortcuts.escape);
+        write_atomically(&path, &loaded).unwrap();
+        let disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(disk["shortcuts"].get("blockBrowserKeys").is_none());
+        assert_eq!(Settings::load(&path), loaded);
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn wp126_legacy_retention_migration_keeps_an_explicit_browser_keys_off() {
-        // 无版本旧文件 30 → 0 的迁移写回，不能把用户显式关掉的「屏蔽浏览器自带按键」改回默认开。
+    fn the_legacy_retention_migration_drops_the_retired_browser_keys_switch() {
+        // 无版本旧文件 30 → 0 的迁移写回时，旧的「屏蔽浏览器自带按键」字段一并消失。
         let dir = store::temp_dir("settings-browser-keys-legacy");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
@@ -958,12 +954,11 @@ mod tests {
         std::fs::write(&path, legacy.to_string()).unwrap();
         let loaded = Settings::load(&path);
         assert_eq!(loaded.highlight.retention_days, 0);
-        assert!(!loaded.shortcuts.block_browser_keys);
         let disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(disk["version"], SETTINGS_VERSION);
         assert_eq!(disk["highlight"]["retentionDays"], 0);
-        assert_eq!(disk["shortcuts"]["blockBrowserKeys"], false);
+        assert!(disk["shortcuts"].get("blockBrowserKeys").is_none());
         assert_eq!(Settings::load(&path), loaded, "写回后再读不变");
         let _ = std::fs::remove_dir_all(dir);
     }

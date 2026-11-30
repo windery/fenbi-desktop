@@ -1,4 +1,4 @@
-/* 「此刻没用的就不出现」：藏起来的行和按钮。压过 .fenbi-card-row 这类的 display: flex。 */
+/* 「此刻用不上的按钮不出现」：藏起来的行和按钮。压过各处的 display: flex / grid。 */
 [hidden] {
   display: none !important;
 }
@@ -210,391 +210,967 @@ html, body {
   cursor: pointer;
 }
 
-/* 设置页面：开着时这个 WebView 撑满窗口，页面画在工具栏下面。样式照 DESIGN.md。 */
+/* ── 设置页面：模态对话框（样子照 DESIGN.md）──────────────────────────────
+ * 开着时这个 WebView 撑满窗口（ADR 0002）。对话框盖住工具栏下面的整块，浅灰底，正中一个框：
+ * 侧栏 200 + 内容区最宽 840 = 1040 宽，高 708（最高的快捷键页正好放下：v4 定的 680，加上 × 那一行让出的 28）；
+ * 窗口放不下时四周各留 24，框缩小，内容区自己滚。 */
 .fenbi-settings {
+  --bg: #ffffff;
+  --well: #eceef2;
+  --hover: #f5f6f9;
+  --line: #e6e8ec;
+  --edge: #cdd1d9;
+  --ink: #1a1c21;
+  --sub: #5a5e69;
+  --off: #8e929e;
+  --accent: #285fb8;
+  --accent-deep: #214f9a;
+  --accent-weak: #e9f0fb;
+  --accent-soft: #c4d5f1;
+  --danger: #c42b2b;
+  --danger-deep: #a32222;
+  --danger-weak: #fdeeee;
+  --dot: #e5484d;
+  --on-fill: #ffffff;
+  --tint: rgb(26 28 33 / .06);
+  --tint-strong: rgb(26 28 33 / .1);
+  --swatch-edge: rgb(26 28 33 / .2);
+  --shadow: rgb(26 28 33 / .16);
+  --stage: #e9ebef;
+  --r-sm: 6px;
+  --r-lg: 10px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  color: var(--ink);
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+  -webkit-font-smoothing: antialiased;
+}
+
+.fenbi-settings[open] {
+  position: fixed;
+  inset: 36px 0 0;
   box-sizing: border-box;
-  height: calc(100vh - 36px);
-  overflow: auto;
-  background: #f6f6f7;
-  font: 13px/1.5 -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  color: #3f3f46;
-}
-
-.fenbi-settings-col {
-  box-sizing: border-box;
-  max-width: 592px;
-  margin: 0 auto;
-  padding: 28px 16px 0;
-}
-
-.fenbi-settings-head {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin: 0 0 22px -13px;
-}
-
-.fenbi-settings-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #52525b;
-  cursor: pointer;
-  transition: background-color 120ms ease-out;
-}
-
-.fenbi-settings-back:hover {
-  background: #e7e7ea;
-}
-
-.fenbi-settings-back:focus-visible {
-  outline: 2px solid #285fb8;
-  outline-offset: 2px;
-}
-
-.fenbi-settings-back svg {
-  width: 20px;
-  height: 20px;
-}
-
-.fenbi-settings-title {
+  display: grid;
+  /* 一个定死大小的格子：框的 min(…, 100%) 才按灰底的大小算，窗口矮时框跟着缩。 */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: #18181b;
+  padding: 24px;
+  border: 0;
+  background: var(--stage);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* 顶上的工具栏照样看得见（只是点不了），所以遮罩透明；灰底画在对话框自己身上。 */
+.fenbi-settings::backdrop {
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.fenbi-settings *,
+.fenbi-settings *::before,
+.fenbi-settings *::after {
+  box-sizing: border-box;
 }
 
 .fenbi-settings ::selection {
-  background: #dbe8ff;
+  background: var(--accent-soft);
+  color: var(--ink);
 }
 
-/* 一组设置：组名加一张卡片（DESIGN.md「页面骨架」「卡片」）。 */
-.fenbi-settings-group {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #6b6b74;
+.fenbi-settings button,
+.fenbi-settings input {
+  font: inherit;
+  color: inherit;
 }
 
-.fenbi-card {
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(24, 24, 27, .11), 0 1px 2px rgba(24, 24, 27, .06);
+.fenbi-settings button {
+  cursor: pointer;
 }
 
-.fenbi-card-row {
+.fenbi-settings h1,
+.fenbi-settings h2,
+.fenbi-settings h3,
+.fenbi-settings p {
+  margin: 0;
+}
+
+.fenbi-settings fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fenbi-settings :focus {
+  outline: none;
+}
+
+.fenbi-settings :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fenbi-settings svg {
+  display: block;
+  flex: none;
+}
+
+.fenbi-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.fenbi-settings-box {
+  position: relative;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  width: min(1040px, 100%);
+  height: min(708px, 100%);
+  overflow: clip;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--tint-strong), 0 8px 28px var(--shadow);
+}
+
+/* 右上角的 ×：和侧栏的「设置」在同一条顶行；页面标题从下一行起（和第一个侧栏项齐平），不和标题行右边的开关挤在一起。 */
+.fenbi-settings-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--sub);
+  transition: background-color .12s ease-out;
+}
+
+.fenbi-settings-close:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.fenbi-settings-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  padding: 12px 8px;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.fenbi-settings-title {
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-height: 72px;
-  padding: 0 20px;
-}
-
-.fenbi-card-icon {
-  flex: none;
-  width: 40px;
-  height: 40px;
-}
-
-.fenbi-card-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.fenbi-card-name {
-  font-size: 14px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 15px;
   font-weight: 600;
-  color: #18181b;
 }
 
-.fenbi-card-sub {
-  min-height: 1.5em;
-  color: #52525b;
-  font-variant-numeric: tabular-nums;
+.fenbi-settings-nav {
+  display: grid;
+  gap: 4px;
 }
 
-/* 附加行：检查结果。圆点在 40px 图标那一列里靠左，和图标左缘对齐。 */
-.fenbi-result {
-  min-height: 56px;
-  border-top: 1px solid #ececee;
-  font-variant-numeric: tabular-nums;
+.fenbi-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: left;
+  transition: background-color .12s ease-out;
 }
 
-.fenbi-result-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
+.fenbi-nav-item svg {
+  color: var(--sub);
+}
+
+.fenbi-nav-item:hover {
+  background: var(--tint);
+}
+
+.fenbi-nav-item[aria-current='page'] {
+  background: var(--tint-strong);
+  font-weight: 500;
+}
+
+.fenbi-nav-item[aria-current='page'] svg {
+  color: var(--accent);
+}
+
+/* 有没看过的新版时「关于」旁的小红点（和齿轮上的同一种）。 */
+.fenbi-nav-dot {
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
+  background: var(--dot);
 }
 
-.fenbi-result[data-kind="ok"] .fenbi-result-dot { background: #16a34a; }
-.fenbi-result[data-kind="update"] .fenbi-result-dot { background: #285fb8; }
-.fenbi-result[data-kind="error"] .fenbi-result-dot { background: #dc2626; }
+/* 内容区最宽 840 = 776 的内容 + 左右各 32 的边距；快捷键两栏。框变窄时内容跟着变窄。 */
+.fenbi-settings-main {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--edge) transparent;
+}
 
-.fenbi-result-text {
+.fenbi-page {
+  max-width: 840px;
+  margin-inline: auto;
+  padding: 52px 32px 32px;
+}
+
+.fenbi-page-keys {
+  container-type: inline-size;
+}
+
+.fenbi-settings .fenbi-page-title {
+  margin-bottom: 16px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* 标题行：名称在左，这一页的总开关在右。 */
+.fenbi-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.fenbi-settings .fenbi-page-head .fenbi-page-title {
+  margin-bottom: 0;
+}
+
+.fenbi-settings .fenbi-page-sub {
+  margin: -8px 0 12px;
+  color: var(--sub);
+  font-size: 12px;
+}
+
+/* ── 设置行：名称在左、控件在右，行与行之间一条细线 ── */
+.fenbi-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 52px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.fenbi-row-first {
+  border-top: 0;
+}
+
+.fenbi-row-text {
   flex: 1;
   min-width: 0;
 }
 
-.fenbi-btn {
+.fenbi-row-name {
+  display: block;
+  font-weight: 500;
+}
+
+.fenbi-row-master .fenbi-row-name {
+  font-weight: 600;
+}
+
+.fenbi-row-ctl {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 12px;
+}
+
+.fenbi-settings .fenbi-indent {
+  padding-left: 16px;
+}
+
+.fenbi-clear-row:focus-visible {
+  outline: none;
+}
+
+/* 总开关关着时，下面的各项换成明确的禁用颜色（不是整块变淡）。 */
+fieldset:disabled .fenbi-row-name,
+fieldset:disabled .fenbi-value,
+fieldset:disabled .fenbi-unit {
+  color: var(--off);
+}
+
+/* 开关：原生复选框（role="switch"）画成 36×20 的拨钮。圆钮用渐变画：WebKit 不给 <input> 画 ::before / ::after。 */
+.fenbi-switch {
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  border-radius: 10px;
+  background: radial-gradient(circle at 10px 50%, var(--on-fill) 7.5px, transparent 8px), var(--off);
+  cursor: pointer;
+  transition: background-color .15s ease-out;
+}
+
+.fenbi-switch:checked {
+  background: radial-gradient(circle at 26px 50%, var(--on-fill) 7.5px, transparent 8px), var(--accent);
+}
+
+.fenbi-switch:disabled {
+  background: radial-gradient(circle at 10px 50%, var(--on-fill) 7.5px, transparent 8px), var(--well);
+  cursor: default;
+}
+
+.fenbi-switch:disabled:checked {
+  background: radial-gradient(circle at 26px 50%, var(--on-fill) 7.5px, transparent 8px), var(--edge);
+}
+
+/* 分段选项：原生单选，全部选项直接摆出来。 */
+.fenbi-seg {
+  display: inline-grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+}
+
+.fenbi-seg label {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+
+.fenbi-seg input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fenbi-seg span {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: calc(var(--r-sm) - 2px);
+  color: var(--sub);
+  white-space: nowrap;
+  transition: background-color .12s ease-out, color .12s ease-out;
+}
+
+.fenbi-seg label:hover span {
+  color: var(--ink);
+}
+
+.fenbi-seg label:has(:checked) span {
+  background: var(--bg);
+  box-shadow: 0 1px 2px var(--shadow);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.fenbi-seg label:has(:focus-visible) span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+fieldset:disabled .fenbi-seg label,
+fieldset:disabled .fenbi-seg input {
+  cursor: default;
+}
+
+fieldset:disabled .fenbi-seg span,
+fieldset:disabled .fenbi-seg label:hover span {
+  color: var(--off);
+}
+
+fieldset:disabled .fenbi-seg label:has(:checked) span {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+/* 按钮 */
+.fenbi-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  box-sizing: border-box;
-  height: 32px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(24, 24, 27, .14), 0 1px 1px rgba(24, 24, 27, .05);
-  color: #18181b;
-  font: inherit;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-sm);
+  background: var(--bg);
   font-weight: 500;
   white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 120ms ease-out;
+  transition: background-color .12s ease-out, border-color .12s ease-out;
 }
 
 .fenbi-btn:hover {
-  background: #f4f4f5;
+  background: var(--hover);
 }
 
-.fenbi-btn:focus-visible {
-  outline: 2px solid #285fb8;
-  outline-offset: 2px;
+.fenbi-btn:active {
+  background: var(--well);
+}
+
+.fenbi-btn:disabled,
+.fenbi-btn[aria-disabled='true'] {
+  border-color: var(--line);
+  background: var(--hover);
+  color: var(--off);
+  cursor: default;
 }
 
 .fenbi-btn-primary {
-  background: #285fb8;
-  box-shadow: none;
-  color: #fff;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-fill) !important;
 }
 
 .fenbi-btn-primary:hover {
-  background: #2457a3;
+  border-color: var(--accent-deep);
+  background: var(--accent-deep);
 }
 
-/* 危险按钮：清掉数据、整份恢复默认的确认（「确认清除」「确认恢复」），和蓝色主按钮区分。 */
 .fenbi-btn-danger {
-  background: #dc2626;
-  box-shadow: none;
-  color: #fff;
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--on-fill) !important;
 }
 
 .fenbi-btn-danger:hover {
-  background: #b91c1c;
+  border-color: var(--danger-deep);
+  background: var(--danger-deep);
 }
 
-.fenbi-btn[aria-disabled="true"] {
-  background: #f4f4f5;
-  color: #52525b;
+.fenbi-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent-deep);
+}
+
+.fenbi-link {
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--accent) !important;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.fenbi-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.fenbi-link:disabled {
+  color: var(--off) !important;
+  text-decoration: none;
   cursor: default;
+}
+
+/* 紧贴着行出现的提问 / 报错 / 结果 */
+.fenbi-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  font-size: 12px;
+  animation: fenbi-note-in .18s var(--ease);
+}
+
+.fenbi-note-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.fenbi-note-btns {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.fenbi-note .fenbi-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.fenbi-note-error {
+  color: var(--danger-deep);
+}
+
+@keyframes fenbi-note-in {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+
+/* 颜色：平时只有三个色块，点一个才弹出预设色。 */
+.fenbi-wells {
+  display: flex;
+  gap: 8px;
+}
+
+.fenbi-well,
+.fenbi-chip {
+  padding: 0;
+  border: 1px solid var(--swatch-edge);
+  border-radius: var(--r-sm);
+  background: var(--c);
+}
+
+.fenbi-well {
+  width: 28px;
+  height: 28px;
+}
+
+.fenbi-well:disabled {
+  cursor: default;
+}
+
+fieldset:disabled .fenbi-well {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--c) 40%, var(--bg));
+}
+
+.fenbi-palette {
+  position: fixed;
+  inset: auto;
+  z-index: 10;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  box-shadow: 0 1px 4px var(--shadow), 0 8px 24px var(--shadow);
+  color: var(--ink);
+}
+
+.fenbi-palette:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fenbi-chips {
+  display: flex;
+  gap: 8px;
+}
+
+.fenbi-chip {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--ink);
+}
+
+.fenbi-chip svg {
+  visibility: hidden;
+}
+
+.fenbi-chip[aria-checked='true'] svg {
+  visibility: visible;
+}
+
+.fenbi-pal-input {
+  position: fixed;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 滑块、数字框（数字在左，右边上下两个小箭头）。 */
+.fenbi-range {
+  width: 180px;
+  margin: 0;
+}
+
+.fenbi-value {
+  width: 40px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fenbi-stepper {
+  display: inline-grid;
+  grid-template-columns: 60px 20px;
+  grid-template-rows: 1fr 1fr;
+  height: 28px;
+  overflow: clip;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+}
+
+.fenbi-stepper .fenbi-number {
+  grid-area: 1 / 1 / 3 / 2;
+  width: auto;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fenbi-stepper .fenbi-number:focus-visible {
+  outline-offset: -2px;
+}
+
+.fenbi-step {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: none;
+  color: var(--sub);
+}
+
+.fenbi-step-up {
+  grid-area: 1 / 2;
+}
+
+.fenbi-step-down {
+  grid-area: 2 / 2;
+  border-top: 1px solid var(--line);
+}
+
+.fenbi-step:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.fenbi-step:disabled {
+  background: none;
+  color: var(--edge);
+  cursor: default;
+}
+
+fieldset:disabled .fenbi-stepper {
+  border-color: var(--line);
+  background: var(--hover);
+  color: var(--off);
+}
+
+.fenbi-unit {
+  margin-left: -4px;
+  color: var(--sub);
+}
+
+/* ── 快捷键页 ── */
+.fenbi-kb-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.fenbi-search {
+  position: relative;
+  flex: 0 1 240px;
+}
+
+.fenbi-search svg {
+  position: absolute;
+  top: calc(50% - 7px);
+  left: 8px;
+  color: var(--sub);
+  pointer-events: none;
+}
+
+.fenbi-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 28px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.fenbi-search-input::placeholder {
+  color: var(--sub);
+}
+
+.fenbi-search-input:focus-visible {
+  outline-offset: 0;
+}
+
+.fenbi-grow {
+  flex: 1;
+}
+
+.fenbi-kb-tools .fenbi-kb-lookup svg {
+  color: var(--sub);
+}
+
+/* 两栏：「做题」占左栏，另外两节叠在右栏；左栏那一节没有结果时，剩下的叠在左栏。 */
+.fenbi-kb-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  column-gap: 40px;
+  row-gap: 16px;
+}
+
+.fenbi-kb-cols > .fenbi-kb-sec {
+  min-width: 0;
+}
+
+.fenbi-kb-cols > .sec-question {
+  grid-row: 1 / span 2;
+}
+
+.fenbi-kb-cols:has(> .sec-question[hidden]) > .fenbi-kb-sec {
+  grid-column: 1;
+}
+
+/* 一栏：内容区不到 620 宽。 */
+@container (max-width: 620px) {
+  .fenbi-kb-cols {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+
+  .fenbi-kb-cols > .fenbi-kb-sec {
+    grid-row: auto !important;
+    grid-column: 1 !important;
+  }
+}
+
+.fenbi-kb-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.fenbi-kb-sec-head h3 {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fenbi-kb-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fenbi-kb-row {
+  border-bottom: 1px solid var(--line);
+}
+
+.fenbi-kb-row:last-child {
+  border-bottom: 0;
+}
+
+.fenbi-kb-line {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.fenbi-kb-row:not(.fenbi-kb-off):hover .fenbi-kb-line,
+.fenbi-kb-rec .fenbi-kb-line {
+  background: var(--hover);
+}
+
+.fenbi-kb-off .fenbi-kb-line,
+.fenbi-kb-fixed .fenbi-kb-line {
+  cursor: default;
+}
+
+.fenbi-kb-fixed:hover .fenbi-kb-line {
+  background: none !important;
+}
+
+.fenbi-kb-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fenbi-kb-hint {
+  color: var(--sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.fenbi-kb-off .fenbi-kb-name {
+  color: var(--off);
+}
+
+/* 键位：一段字，靠右。 */
+.fenbi-keycap {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 44px;
+  height: 28px;
+  margin-right: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fenbi-keycap-unset {
+  color: var(--sub);
+  font-weight: 400;
+}
+
+.fenbi-keycap:disabled,
+.fenbi-kb-off .fenbi-keycap-fixed {
+  color: var(--off);
+  cursor: default;
+}
+
+.fenbi-keycap[aria-pressed='true'] {
+  justify-content: center;
+  background: var(--accent-weak);
+  color: var(--accent-deep);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.fenbi-kb-row .fenbi-note {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  margin: 4px 0 8px;
+}
+
+.fenbi-kb-row .fenbi-note-text {
+  flex: 1 1 200px;
+  padding-top: 3px;
+}
+
+.fenbi-kb-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 0;
+  color: var(--sub);
+}
+
+.fenbi-page-keys > .fenbi-note-slot .fenbi-note {
+  margin-bottom: 12px;
+}
+
+/* ── 关于 ── */
+.fenbi-about {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 0 16px;
+}
+
+.fenbi-about-icon {
+  width: 64px;
+  height: 64px;
+}
+
+.fenbi-about-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.fenbi-about-ver {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.fenbi-about-result:not(:empty) {
+  margin-left: 4px;
+}
+
+.fenbi-about-result[data-kind='error'] {
+  color: var(--danger-deep);
 }
 
 /* 文字会变的按钮宽度固定，文字变了按钮不动。 */
 .fenbi-check {
-  width: 140px;
-  padding: 0;
+  width: 132px;
+  margin-left: auto;
 }
 
 .fenbi-spinner {
-  box-sizing: border-box;
   width: 12px;
   height: 12px;
-  border: 1.5px solid #c5ccd6;
-  border-top-color: #52525b;
+  border: 2px solid var(--edge);
+  border-top-color: var(--accent);
   border-radius: 50%;
-  animation: fenbi-spin 800ms linear infinite;
+  animation: fenbi-spin .7s linear infinite;
 }
 
 @keyframes fenbi-spin {
-  to { rotate: 1turn; }
+  to { transform: rotate(1turn); }
 }
-
-/* 组和组之间、最后一组到页面底部的间距。 */
-.fenbi-settings-section {
-  margin-bottom: 28px;
-}
-
-/* 设置行（「划词标记」「解析页左右分栏」两组）：附加行的高度和分隔线，第一行（总开关）不带线。 */
-.fenbi-setting {
-  min-height: 56px;
-  border-top: 1px solid #ececee;
-}
-
-.fenbi-setting-main,
-.fenbi-card > .fenbi-setting:first-child {
-  border-top: 0;
-}
-
-.fenbi-setting-main {
-  min-height: 72px;
-}
-
-.fenbi-setting-name {
-  font-size: 14px;
-  color: #18181b;
-}
-
-.fenbi-setting-main .fenbi-setting-name {
-  font-weight: 600;
-}
-
-/* 主行的副文字可能折成两行（划词的用法说明）：上下留白，行跟着长高。 */
-.fenbi-setting-main .fenbi-card-text {
-  padding: 12px 0;
-}
-
-/* 开关：原生复选框（role="switch"）画成 36×20 的拨钮；圆钮用渐变画，不靠伪元素。 */
-.fenbi-switch {
-  flex: none;
-  -webkit-appearance: none;
-  appearance: none;
-  width: 36px;
-  height: 20px;
-  margin: 0;
-  border-radius: 10px;
-  background: radial-gradient(circle at 10px 50%, #fff 7px, transparent 7.5px), #d4d4d8;
-  cursor: pointer;
-  transition: background-color 120ms ease-out;
-}
-
-.fenbi-switch:checked {
-  background: radial-gradient(circle at 26px 50%, #fff 7px, transparent 7.5px), #285fb8;
-}
-
-.fenbi-switch[disabled] {
-  opacity: .5;
-  cursor: default;
-}
-
-/* 下拉框、数字框：和普通按钮同一个轮廓。 */
-.fenbi-select,
-.fenbi-number {
-  flex: none;
-  box-sizing: border-box;
-  height: 32px;
-  border: 0;
-  border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(24, 24, 27, .14), 0 1px 1px rgba(24, 24, 27, .05);
-  color: #18181b;
-  font: inherit;
-}
-
-.fenbi-select {
-  -webkit-appearance: none;
-  appearance: none;
-  min-width: 140px;
-  padding: 0 30px 0 12px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2352525b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5.2 7.6 4.8 4.8 4.8-4.8'/%3E%3C/svg%3E") no-repeat right 8px center / 16px, #fff;
-  cursor: pointer;
-}
-
-.fenbi-number {
-  width: 88px;
-  padding: 0 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-.fenbi-select:focus-visible,
-.fenbi-number:focus-visible,
-.fenbi-switch:focus-visible,
-.fenbi-color:focus-visible,
-.fenbi-range:focus-visible {
-  outline: 2px solid #285fb8;
-  outline-offset: 2px;
-}
-
-.fenbi-select[disabled],
-.fenbi-number[disabled],
-.fenbi-btn[disabled] {
-  background-color: #f4f4f5;
-  color: #71717a;
-  cursor: default;
-}
-
-/* 快捷键录入框：固定宽度，录入时换成蓝色轮廓。 */
-.fenbi-key {
-  width: 120px;
-  padding: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.fenbi-key[aria-pressed="true"] {
-  box-shadow: 0 0 0 2px #285fb8;
-  color: #285fb8;
-}
-
-.fenbi-colors {
-  display: flex;
-  gap: 8px;
-}
-
-/* 快捷键一行右边：这一项的「恢复默认」（改过才有）+ 贴右的录入框。 */
-.fenbi-key-controls {
-  display: flex;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.fenbi-color {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  box-shadow: 0 0 0 1px rgba(24, 24, 27, .14);
-  cursor: pointer;
-}
-
-.fenbi-color::-webkit-color-swatch-wrapper {
-  padding: 0;
-}
-
-.fenbi-color::-webkit-color-swatch {
-  border: 0;
-  border-radius: 8px;
-}
-
-.fenbi-range {
-  flex: none;
-  width: 200px;
-  margin: 0;
-  accent-color: #285fb8;
-}
-
-.fenbi-setting-value,
-.fenbi-setting-unit {
-  flex: none;
-  color: #3f3f46;
-  font-variant-numeric: tabular-nums;
-}
-
-.fenbi-setting-value {
-  width: 40px;
-  text-align: right;
-}
-
-.fenbi-result[data-kind="hint"] .fenbi-result-dot { background: #a1a1aa; }
 
 @media (prefers-reduced-motion: reduce) {
   .fenbi-toolbar-btn,
   .fenbi-toolbar-toggle,
-  .fenbi-settings-back,
-  .fenbi-btn,
-  .fenbi-switch { transition: none; }
-  .fenbi-spinner { animation: none; }
+  .fenbi-settings *,
+  .fenbi-settings *::before,
+  .fenbi-settings *::after {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+  }
+
+  .fenbi-spinner {
+    animation: none;
+  }
 }
