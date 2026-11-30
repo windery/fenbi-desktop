@@ -922,20 +922,49 @@ mod tests {
 
     #[test]
     fn wp126_files_from_before_the_browser_keys_switch_block_them() {
-        // 加开关之前存的设置文件没有 blockBrowserKeys：读出来按默认的「屏蔽」，其余设置照旧。
+        // 加开关之前存的第一版文件没有 blockBrowserKeys：读出来按默认的「屏蔽」，自选的 30 天等其余设置照旧。
         let dir = store::temp_dir("settings-browser-keys");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
         let mut old = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(old["version"], SETTINGS_VERSION);
+        old["highlight"]["retentionDays"] = 30.into();
         old["shortcuts"]["escape"] = false.into();
         old["shortcuts"]
             .as_object_mut()
             .unwrap()
             .remove("blockBrowserKeys");
         std::fs::write(&path, old.to_string()).unwrap();
-        let loaded = Settings::load(Some(&path));
+        let loaded = Settings::load(&path);
         assert!(loaded.shortcuts.block_browser_keys);
+        assert_eq!(
+            loaded.highlight.retention_days, 30,
+            "第一版文件的 30 天是用户自选，不迁移"
+        );
         assert!(!loaded.shortcuts.escape);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wp126_legacy_retention_migration_keeps_an_explicit_browser_keys_off() {
+        // 无版本旧文件 30 → 0 的迁移写回，不能把用户显式关掉的「屏蔽浏览器自带按键」改回默认开。
+        let dir = store::temp_dir("settings-browser-keys-legacy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        let legacy = serde_json::json!({
+            "highlight": { "retentionDays": 30 },
+            "shortcuts": { "blockBrowserKeys": false }
+        });
+        std::fs::write(&path, legacy.to_string()).unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded.highlight.retention_days, 0);
+        assert!(!loaded.shortcuts.block_browser_keys);
+        let disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(disk["version"], SETTINGS_VERSION);
+        assert_eq!(disk["highlight"]["retentionDays"], 0);
+        assert_eq!(disk["shortcuts"]["blockBrowserKeys"], false);
+        assert_eq!(Settings::load(&path), loaded, "写回后再读不变");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -443,7 +443,8 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
 | 快捷键（每个动作） | 快捷键表的默认（见下） | 快捷键或未设置，mac / Windows·Linux 各一份 |
 
 **浏览器自带按键**（WP-126，`shortcuts.js` 的 `nativeBlocked` / `guardNative`）：WebView 自己会响应、会打断刷题的键，粉笔页面（`init.js`，装在域名判断之前）和工具栏 / 设置页面（`toolbar.js`）都只调这一份规则，不各写一套。
-兜底挂在 `document` 的捕获阶段，晚于 `window` 上所有快捷键处理（工具栏、划词、题目快捷键、设置页面录入框），所以用户绑的快捷键先执行、录入框照常录；没人处理的才 `preventDefault`（例如本题没有标记时的 `⇧⌫`，以前会漏给 WebKit 去前进）。只认 `isTrusted` 的按键。
+兜底挂在 `document` 的捕获阶段，晚于 `window` 捕获阶段的快捷键处理（工具栏、划词、题目快捷键、设置页面录入框），所以用户绑的快捷键先执行、录入框照常录；没人处理的才 `preventDefault`（例如本题没有标记时的 `⇧⌫`，以前会漏给 WebKit 去前进）。只认 `isTrusted` 的按键。
+排在兜底之后的处理器（`window` 冒泡阶段的 Esc 关弹层，用户可以把它改绑到 F7 / Backspace）判断「站点或别的处理器处理过没有」一律用 `__fenbiKeys.handled(e)`，不直接看 `defaultPrevented`：兜底的 `preventDefault` 不算，站点之后再 `preventDefault` 才算（`tests/js/browser-keys.test.mjs` 有守卫测试；测试替身 `press` 按 window 捕获 → document 捕获 → 目标 → document 冒泡 → window 冒泡的真实顺序调用）。
 没在打字时拦 `Backspace`（带不带修饰键）和 mac 的 `⌘←` / `⌘→` / `⌥←` / `⌥→`，打字时它们是删字、跳行首尾，照常交给输入框；打字时也拦的：Windows / Linux 的 `Alt+←` / `Alt+→`（原生后退 / 前进），`F5` / `Ctrl+F5` / `Shift+F5`、`⌘⇧R` / `Ctrl+Shift+R`（原生强制刷新，会绕开自定义刷新键和笔记防离开提示），`⌘P` / `⌘S` / `⌘O`（Windows / Linux 是 `Ctrl`）、`Ctrl+U`、`F7`。
 `⌘F`、缩放、空格、剪贴板、撤销重做不在里面。核查过的同源入口：Tauri 2.11 默认菜单（`tauri::menu::Menu::default`）只有应用、文件、编辑、视图、窗口、帮助几项，没有后退 / 前进；
 触控板双指滑动后退（WKWebView `allowsBackForwardNavigationGestures`、WebView2 `IsSwipeNavigationEnabled`）在 wry 里默认关，Tauri 没有打开它的入口。

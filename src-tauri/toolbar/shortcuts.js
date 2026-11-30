@@ -232,8 +232,10 @@
    *     F5 / Ctrl+F5 / Shift+F5、⌘⇧R / Ctrl+Shift+R（原生强制刷新，会绕开自定义的刷新键和笔记防离开提示）；
    *     ⌘P / ⌘S / ⌘O（Windows / Linux 是 Ctrl）打印、保存网页、打开文件，Ctrl+U 查看源码，F7 光标浏览。
    * ⌘F、缩放、空格翻页、剪贴板和撤销重做都不在里面。用户绑成快捷键的照常执行：guardNative 挂在 document 的捕获阶段，
-   * 晚于 window 上所有快捷键处理（工具栏、划词、题目快捷键、设置页面录入框都挂在 window 上），它们处理过的这里只多一次
-   * preventDefault；没人处理的（例如本题没有标记时的清本题键 ⇧⌫）才轮到这里兜底，不会漏给 WebKit。 */
+   * 晚于 window 捕获阶段的快捷键处理（工具栏、划词、题目快捷键、设置页面录入框），它们处理过的这里不再动；没人处理的
+   * （例如本题没有标记时的清本题键 ⇧⌫）才轮到这里兜底，不会漏给 WebKit。排在兜底之后的处理器（window 冒泡阶段的
+   * Esc 关弹层，改绑到 F7 / Backspace 时）用 handled(e) 判断「站点或别的处理器处理过没有」：兜底的 preventDefault 不算，
+   * 不然用户的绑定会被兜底吃掉（WP-135）。 */
   function nativeBlocked(e, settings, mac) {
     if (settings && settings.shortcuts && settings.shortcuts.blockBrowserKeys === false) return false;
     var code = codeOf(e);
@@ -253,21 +255,37 @@
     return code === "KeyP" || code === "KeyS" || code === "KeyO" || (!mac && code === "KeyU");
   }
 
+  /* 只被兜底 preventDefault 过的事件：之后站点或别的处理器再 preventDefault 就从这里划掉，算它们处理过。 */
+  var guarded = new WeakSet();
+
   /* 在这个文档上装兜底：settingsOf() 返回此刻的设置（还没读到时可以是 null，按默认的「屏蔽」）。 */
   function guardNative(settingsOf) {
     var mac = isMacPlatform();
     document.addEventListener(
       "keydown",
       function (e) {
-        // 页面脚本造的键盘事件本来就不会触发浏览器默认动作，原样交给页面。
-        if (e.isTrusted && nativeBlocked(e, settingsOf(), mac)) e.preventDefault();
+        // 页面脚本造的键盘事件本来就不会触发浏览器默认动作，原样交给页面；前面已经有人处理过的不用再记。
+        if (!e.isTrusted || e.defaultPrevented || !nativeBlocked(e, settingsOf(), mac)) return;
+        var prevent = e.preventDefault;
+        prevent.call(e);
+        guarded.add(e);
+        e.preventDefault = function () {
+          guarded.delete(e);
+          prevent.call(e);
+        };
       },
       true
     );
   }
 
+  /* 按键处理器问「站点或别的处理器已经处理过这个键没有」一律用它，不直接看 defaultPrevented（有守卫测试）。 */
+  function handled(e) {
+    return !!e.defaultPrevented && !guarded.has(e);
+  }
+
   window.__fenbiKeys = {
     guardNative: guardNative,
+    handled: handled,
     typing: typing,
     multiline: multiline,
     inLayer: inLayer,

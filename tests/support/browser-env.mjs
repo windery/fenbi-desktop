@@ -250,8 +250,8 @@ class Element {
     return null;
   }
 
-  addEventListener(type, fn) {
-    (this.listeners[type] ??= []).push(fn);
+  addEventListener(type, fn, options) {
+    (this.listeners[type] ??= []).push(listenerEntry(fn, options));
   }
 
   dispatch(type, event = {}) {
@@ -463,6 +463,17 @@ function matches(element, selectorList) {
   });
 }
 
+/**
+ * 监听器登记项：转调 fn，另记下是不是挂在捕获阶段（capture）。
+ * 普通 dispatch 不分阶段；按键替身（boot.mjs 的 press）按 window 捕获 → document 捕获 → 目标 → document 冒泡 → window 冒泡依次调用。
+ */
+function listenerEntry(fn, options) {
+  const entry = (event) => fn(event);
+  entry.original = fn;
+  entry.capture = options === true || (!!options && typeof options === "object" && options.capture === true);
+  return entry;
+}
+
 /** 鼠标事件替身：记下有没有被 preventDefault / 拦下传播。 */
 /** 交给 passive 监听器的事件：其余照旧，只有 preventDefault() 是空操作。 */
 function passiveView(event) {
@@ -588,11 +599,11 @@ export function createEnv(options = {}) {
     createElementNS(_namespace, tag) {
       return new Element(tag);
     },
-    addEventListener(type, fn) {
-      (document.listeners[type] ??= []).push(fn);
+    addEventListener(type, fn, options) {
+      (document.listeners[type] ??= []).push(listenerEntry(fn, options));
     },
     removeEventListener(type, fn) {
-      document.listeners[type] = (document.listeners[type] ?? []).filter((f) => f !== fn);
+      document.listeners[type] = (document.listeners[type] ?? []).filter((f) => f.original !== fn);
     },
     dispatch(type, event = {}) {
       for (const fn of document.listeners[type] ?? []) fn({ target: document, ...event });
@@ -657,7 +668,7 @@ export function createEnv(options = {}) {
     /* 和真浏览器一样：passive 监听器里的 preventDefault() 不生效。 */
     addEventListener(type, fn, options) {
       const passive = !!options && typeof options === "object" && options.passive === true;
-      (window.listeners[type] ??= []).push(passive ? (event) => fn(passiveView(event)) : fn);
+      (window.listeners[type] ??= []).push(listenerEntry(passive ? (event) => fn(passiveView(event)) : fn, options));
     },
     dispatch(type, event) {
       for (const fn of window.listeners[type] ?? []) fn(event);
