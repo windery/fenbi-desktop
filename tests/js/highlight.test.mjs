@@ -18,6 +18,9 @@ const SHIFT_DELETE = { code: "Delete", key: "Delete", shiftKey: true };
 const SHIFT_BACKSPACE = { code: "Backspace", key: "Backspace", shiftKey: true };
 /* 清除本题标记的默认键：mac Shift+⌫（harness 默认是 mac），Windows / Linux Shift+Delete（shortcuts.js 的快捷键表）。 */
 const CLEAR = SHIFT_BACKSPACE;
+/* 撤销上一步划词标记、系统复制键（harness 默认是 mac）。 */
+const UNDO = { code: "KeyZ", key: "z", metaKey: true };
+const COPY = { code: "KeyC", key: "c", metaKey: true };
 
 /** 默认设置上改几项划词设置。 */
 function withHighlight(changes) {
@@ -253,18 +256,19 @@ test("切换标记颜色键（默认 C）：之后新标的用下一种颜色，
   assert.deepEqual(counts(env), [2, 1, 1], "3 种颜色循环");
 });
 
-test("显示 / 隐藏键（默认 V）：一键藏起全部标记、数据留着，再按恢复；藏着时拖选和右键都不生效", async () => {
-  const { env, t1, t2 } = await practicePage();
+test("显示 / 隐藏键（默认 V）：一键藏起全部标记、数据留着，再按恢复；藏着时右键、换色、清本题、撤销都不生效", async () => {
+  const { env, q1, t1, t2 } = await practicePage();
   env.drag(t1, 0, 5, at(10, 10));
   env.contextMenu(20, 15, { shiftKey: true });
   env.drag(t2, 0, 5, at(10, 100));
 
   assert.equal(press(env, V).defaultPrevented, true);
   assert.deepEqual(counts(env), [0, 0, 0], "隐藏 = 清掉 ::highlight() 样式");
-  const { click } = env.drag(t2, 6, 9, at(80, 100));
-  assert.equal(click.defaultPrevented, false, "藏着时拖选不标、不吞 click");
   assert.equal(env.contextMenu(20, 15).defaultPrevented, false, "藏着时右键照常弹菜单");
   assert.equal(press(env, C).defaultPrevented, false);
+  env.hover(300, 40, q1);
+  assert.equal(press(env, CLEAR).defaultPrevented, false);
+  assert.equal(press(env, UNDO).defaultPrevented, false);
 
   press(env, V);
   assert.deepEqual(counts(env), [1, 1, 0], "再按恢复，原来的颜色都在");
@@ -699,7 +703,11 @@ test("不联网、不写站点的存储、不读选中的文字，只调按练�
   assert.equal(env.localStorage.size, 0);
   assert.equal(env.sessionStorage.size, 0);
   assert.deepEqual(env.logs, []);
-  assert.deepEqual([...new Set(env.invocations)].sort(), ["read_practice_marks", "write_practice_marks"]);
+  assert.deepEqual([...new Set(env.invocations)].sort(), ["page_hint", "read_practice_marks", "write_practice_marks"]);
+  for (const { args } of env.calls.filter((c) => c.command === "page_hint")) {
+    assert.deepEqual(Object.keys(args).sort(), ["kind", "value"], "page_hint 只带固定的 kind 和一个小整数");
+    assert.equal(typeof args.value, "number");
+  }
 });
 
 /* ── 第 1 轮审查退回的守卫（WP-74） ─────────────────────── */
@@ -1978,3 +1986,348 @@ for (const [residue, target, sameTask] of [
     assert.deepEqual(store.get(A), [[0, 0, 5, 0], [1, 2, 7, 0]], "A 的存档停在第一笔落盘时（回执前那处改动按 ADR 0004 作废）");
   });
 }
+
+/* ── WP-96：按键有回应、撤销上一步、松手标记后能复制、草稿纸让路、深色底反白字 ── */
+
+/** 页面经 page_hint 让工具栏回的话：[kind, value]。 */
+const hints = (env) => env.calls.filter((c) => c.command === "page_hint").map((c) => [c.args.kind, c.args.value]);
+
+/** 让写盘回执跑完（单飞：一笔回来才发下一笔）。 */
+async function flushWrites(env) {
+  for (let i = 0; i < 4; i++) await env.tick();
+}
+
+test("WP-96 按键有回应：V 隐藏 / 显示、C 换笔色（新下标）、清本题（清掉的处数）、撤销 / 没得撤都经 page_hint 回一句", async () => {
+  const { env, q1, t1, t2 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  env.drag(t1, 6, 9, at(80, 10));
+  env.drag(t2, 0, 5, at(10, 100));
+  assert.deepEqual(hints(env), [], "标记本身看得见，不另外回话");
+
+  press(env, V);
+  press(env, V);
+  press(env, C);
+  press(env, C);
+  press(env, C);
+  env.hover(300, 40, q1);
+  press(env, CLEAR);
+  press(env, UNDO);
+  assert.deepEqual(hints(env), [
+    ["marksHidden", 0],
+    ["marksShown", 0],
+    ["penColor", 1],
+    ["penColor", 2],
+    ["penColor", 0],
+    ["questionCleared", 2],
+    ["markUndone", 0],
+  ]);
+  assert.deepEqual(counts(env), [3, 0, 0], "撤销把清掉的两处画回来");
+});
+
+test("WP-96 page_hint 调用失败（拒绝或同步抛错）：静默忽略，按键照常生效", async () => {
+  for (const fail of [() => Promise.reject(new Error("no toolbar")), () => { throw new Error("ipc gone"); }]) {
+    const store = new Map();
+    const backend = marksBackend(store);
+    const invoke = (command, args, context) => (command === "page_hint" ? fail() : backend(command, args, context));
+    const { env, t1 } = await practicePage({ store, invoke });
+    env.drag(t1, 0, 5, at(10, 10));
+    assert.equal(press(env, V).defaultPrevented, true);
+    assert.deepEqual(counts(env), [0, 0, 0]);
+    press(env, V);
+    assert.equal(press(env, UNDO).defaultPrevented, true);
+    await flushWrites(env);
+    assert.deepEqual(counts(env), [0, 0, 0], "撤销照常");
+    assert.equal(store.has(PRACTICE), false);
+    assert.deepEqual(env.logs, []);
+  }
+});
+
+test("WP-96 隐藏时又拖选松手：取消隐藏、照常标上，回 marksShown；按住 ⌥ / Alt 拖选不算", async () => {
+  const { env, t1, t2 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  press(env, V);
+
+  env.mouseDown();
+  env.select(t2, 0, 5, at(10, 100));
+  env.mouseUp(0, 0, { altKey: true });
+  assert.deepEqual(counts(env), [0, 0, 0], "⌥ 拖选：不标、不取消隐藏");
+  assert.equal(env.selection.rangeCount, 1, "⌥ 拖选：原生选区留着");
+
+  const { click } = env.drag(t2, 6, 9, at(10, 100));
+  assert.deepEqual(counts(env), [2, 0, 0], "取消隐藏，原有的和新标的都看得见");
+  assert.equal(click.defaultPrevented, true);
+  assert.deepEqual(hints(env), [["marksHidden", 0], ["marksShown", 0]]);
+  await flushWrites(env);
+  assert.deepEqual(env.store.get(PRACTICE), [[0, 0, 5, 0], [1, 6, 9, 0]]);
+});
+
+test("WP-96 按键模式下隐藏时选中按标记键：取消隐藏、照常标上；没有选区时不动、不拦", async () => {
+  const { env, t1, t2 } = await practicePage({ settings: KEY_MODE });
+  env.select(t1, 0, 5, at(10, 10));
+  press(env, H);
+  press(env, V);
+
+  env.hover(20, 15);
+  assert.equal(press(env, H).defaultPrevented, false, "没有选区：看不见的标记不换色");
+  assert.deepEqual(counts(env), [0, 0, 0], "仍然隐藏着");
+
+  env.select(t2, 0, 5, at(10, 100));
+  assert.equal(press(env, H).defaultPrevented, true);
+  assert.deepEqual(counts(env), [2, 0, 0]);
+  assert.deepEqual(hints(env), [["marksHidden", 0], ["marksShown", 0]]);
+});
+
+test("WP-96 按住 ⌥ / Alt 拖选：不标记、选区留着、click 照常交给站点", async () => {
+  const { env, t1 } = await practicePage();
+  env.mouseDown();
+  env.select(t1, 0, 5, at(10, 10));
+  env.mouseUp(0, 0, { altKey: true });
+  const click = env.click();
+  assert.deepEqual(counts(env), [0, 0, 0]);
+  assert.equal(env.selection.rangeCount, 1);
+  assert.equal(click.defaultPrevented, false);
+  assert.equal(writes(env).length, 0);
+});
+
+test("WP-96 撤销（默认 ⌘Z）：标记、右键删除、Shift+右键换色、清本题各算一步，逐步回退并写盘", async () => {
+  const { env, q1, t1, t2 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10)); // 1 标
+  env.drag(t2, 0, 5, at(10, 100)); // 2 标
+  env.contextMenu(20, 15, { shiftKey: true }); // 3 换色
+  env.contextMenu(20, 105); // 4 删
+  env.hover(300, 40, q1);
+  press(env, CLEAR); // 5 清本题
+  await flushWrites(env);
+  assert.equal(env.store.has(PRACTICE), false);
+
+  env.rectsFor(t1, at(10, 10));
+  env.rectsFor(t2, at(10, 100));
+  assert.equal(press(env, UNDO).defaultPrevented, true);
+  await flushWrites(env);
+  assert.deepEqual(env.store.get(PRACTICE), [[0, 0, 5, 1]], "撤销清本题：第 1 题那处回来，颜色是换过的");
+  assert.deepEqual(counts(env), [0, 1, 0]);
+
+  press(env, UNDO);
+  await flushWrites(env);
+  assert.deepEqual(env.store.get(PRACTICE).sort(), [[0, 0, 5, 1], [1, 0, 5, 0]].sort(), "撤销右键删除：第 2 题那处回来");
+
+  press(env, UNDO);
+  await flushWrites(env);
+  assert.deepEqual(env.store.get(PRACTICE).sort(), [[0, 0, 5, 0], [1, 0, 5, 0]].sort(), "撤销换色");
+
+  press(env, UNDO);
+  press(env, UNDO);
+  await flushWrites(env);
+  assert.equal(env.store.has(PRACTICE), false, "撤回到一处都没标");
+  assert.deepEqual(counts(env), [0, 0, 0]);
+
+  const nothing = press(env, UNDO);
+  assert.equal(nothing.defaultPrevented, false, "没得撤：不拦键");
+  assert.deepEqual(hints(env).at(-1), ["nothingToUndo", 0]);
+});
+
+test("WP-96 撤销：按键模式下按标记键换色也算一步；Windows 默认 Ctrl+Z；设置里改了键位按新的", async () => {
+  {
+    const { env, t1 } = await practicePage({ settings: KEY_MODE });
+    env.select(t1, 0, 5, at(10, 10));
+    press(env, H);
+    env.hover(20, 15);
+    press(env, H);
+    assert.deepEqual(counts(env), [0, 1, 0]);
+    press(env, UNDO);
+    assert.deepEqual(counts(env), [1, 0, 0], "撤销按键换色");
+  }
+  {
+    const { env, t1 } = await practicePage({ platform: "Win32" });
+    env.drag(t1, 0, 5, at(10, 10));
+    assert.equal(press(env, UNDO).defaultPrevented, false, "Windows 上 ⌘Z 不是撤销键");
+    assert.equal(press(env, { code: "KeyZ", key: "z", ctrlKey: true }).defaultPrevented, true);
+    assert.deepEqual(counts(env), [0, 0, 0]);
+  }
+  {
+    const { env, t1 } = await practicePage({ settings: withKeys({ undoMark: "Alt+KeyU" }) });
+    env.drag(t1, 0, 5, at(10, 10));
+    assert.equal(press(env, UNDO).defaultPrevented, false, "改了键位后 ⌘Z 不拦");
+    assert.equal(press(env, { code: "KeyU", key: "u", altKey: true }).defaultPrevented, true);
+    assert.deepEqual(counts(env), [0, 0, 0]);
+  }
+});
+
+test("WP-96 撤销只留最近 20 步", async () => {
+  const { env, t1 } = await practicePage();
+  for (let i = 0; i < 22; i++) {
+    const text = env.textNode(env.element("p", "", t1.parentNode.parentNode));
+    env.drag(text, 0, 5, at(10, 10 + i));
+  }
+  assert.deepEqual(counts(env), [22, 0, 0]);
+  for (let i = 0; i < 20; i++) assert.equal(press(env, UNDO).defaultPrevented, true, `第 ${i + 1} 次撤销`);
+  assert.equal(press(env, UNDO).defaultPrevented, false, "第 21 次没得撤");
+  assert.deepEqual(counts(env), [2, 0, 0], "最早的两步撤不回去");
+});
+
+test("WP-96 撤销：打字时、焦点在弹层里时不拦（⌘Z 归输入框 / 弹层），也不撤", async () => {
+  const { env, t1 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  const field = env.element("textarea", "solution-note-editor");
+  env.focus(field);
+  assert.equal(press(env, { ...UNDO, target: field }).defaultPrevented, false);
+  const layer = env.element("div", "login-web-modal");
+  const button = env.element("button", "", layer);
+  env.focus(button);
+  assert.equal(press(env, { ...UNDO, target: button }).defaultPrevented, false);
+  assert.deepEqual(counts(env), [1, 0, 0]);
+  assert.deepEqual(hints(env), [], "让路时一句话都不回");
+});
+
+test("WP-96 换练习、清除全部标记后撤销栈清空：回不到上一份练习 / 清除之前的标记", async () => {
+  {
+    const { env, q1, q2, t1 } = await practicePage();
+    env.drag(t1, 0, 5, at(10, 10));
+    env.history.pushState(null, "", "/ti/exam/exercise/another");
+    const next = renderQuestions(env, [q1, q2]);
+    env.hover(500, 500);
+    await env.tick();
+    assert.equal(press(env, UNDO).defaultPrevented, false, "新练习里没得撤");
+    env.drag(next.texts[0], 0, 5, at(10, 10));
+    assert.equal(press(env, UNDO).defaultPrevented, true, "新练习自己的步照常撤");
+    await flushWrites(env);
+    assert.deepEqual(env.store.get(PRACTICE), [[0, 0, 5, 0]], "上一份练习的存档没被撤");
+  }
+  {
+    const { env, t1 } = await practicePage();
+    env.drag(t1, 0, 5, at(10, 10));
+    env.clearAll();
+    assert.equal(press(env, UNDO).defaultPrevented, false, "清除全部之后没得撤");
+    await flushWrites(env);
+    assert.deepEqual(counts(env), [0, 0, 0]);
+    assert.equal(env.store.has(PRACTICE), false);
+  }
+});
+
+test("WP-96 鼠标指着草稿纸或弹层：清本题、标记键、撤销都不动、不拦键", async () => {
+  for (const make of [
+    (env, p1) => env.element("canvas", "", env.element("app-draft", "", p1)),
+    (env, p1) => {
+      const inner = env.element("div", "", p1);
+      inner.setAttribute("role", "dialog");
+      return env.element("button", "", inner);
+    },
+  ]) {
+    const { env, t1, p1 } = await practicePage({ settings: KEY_MODE });
+    env.select(t1, 0, 5, at(10, 10));
+    press(env, H);
+    const over = make(env, p1);
+    env.hover(20, 15, over);
+    env.select(t1, 6, 9, at(80, 10));
+    for (const key of [CLEAR, H, UNDO]) {
+      assert.equal(press(env, key).defaultPrevented, false, `${over.tagName} 上按 ${key.code}`);
+    }
+    assert.deepEqual(counts(env), [1, 0, 0], "没清、没新标、没撤销");
+    assert.equal(env.selection.rangeCount, 1, "选区原样留给草稿纸 / 弹层");
+    assert.deepEqual(hints(env), []);
+
+    env.hover(20, 15, p1);
+    assert.equal(press(env, UNDO).defaultPrevented, true, "鼠标回到题干上照常撤销");
+  }
+});
+
+test("WP-96 松手即标记后按 ⌘C：刚标的那段塞回选区、不拦键（浏览器原生复制），下一拍清掉选区", async () => {
+  const { env, t1 } = await practicePage();
+  env.drag(t1, 2, 7, at(10, 10));
+  assert.equal(env.selection.rangeCount, 0);
+
+  const copy = press(env, COPY);
+  assert.equal(copy.defaultPrevented, false, "不 preventDefault，复制交给浏览器");
+  assert.equal(env.selection.rangeCount, 1);
+  const range = env.selection.getRangeAt(0);
+  assert.deepEqual([range.startContainer, range.startOffset, range.endContainer, range.endOffset], [t1, 2, t1, 7]);
+  env.advance(0);
+  assert.equal(env.selection.rangeCount, 0, "下一拍清掉选区，底色露出来");
+  assert.deepEqual(counts(env), [1, 0, 0]);
+  assert.equal(writes(env).length, 1, "复制不改标记");
+
+  press(env, COPY);
+  assert.equal(env.selection.rangeCount, 1, "再按一次照样能复制");
+  env.advance(0);
+  assert.equal(press(env, { code: "KeyC", key: "c", ctrlKey: true }).defaultPrevented, false);
+  assert.equal(env.selection.rangeCount, 0, "mac 上 Ctrl+C 不是复制键");
+});
+
+test("WP-96 松手标记后的复制：Windows 用 Ctrl+C；打字时、已有选区、按过鼠标、那段已被摘掉、换页或清除后都不动选区", async () => {
+  {
+    const { env, t1 } = await practicePage({ platform: "Win32" });
+    env.drag(t1, 2, 7, at(10, 10));
+    assert.equal(press(env, COPY).defaultPrevented, false);
+    assert.equal(env.selection.rangeCount, 0, "Windows 上 ⌘C 不是复制键");
+    press(env, { code: "KeyC", key: "c", ctrlKey: true });
+    assert.equal(env.selection.rangeCount, 1);
+  }
+  {
+    const { env, t1 } = await practicePage();
+    env.drag(t1, 2, 7, at(10, 10));
+    const field = Object.assign(env.element("input"), { type: "text" });
+    env.focus(field);
+    press(env, { ...COPY, target: field });
+    assert.equal(env.selection.rangeCount, 0, "打字时 ⌘C 归输入框");
+  }
+  {
+    const { env, t1, t2 } = await practicePage();
+    env.drag(t1, 2, 7, at(10, 10));
+    const other = env.select(t2, 0, 3);
+    press(env, COPY);
+    assert.equal(env.selection.getRangeAt(0), other, "用户此刻另有选区：复制它，不换");
+    env.advance(0);
+    assert.equal(env.selection.rangeCount, 1, "也不清掉用户的选区");
+  }
+  {
+    const { env, t1 } = await practicePage();
+    env.drag(t1, 2, 7, at(10, 10));
+    env.mouseDown();
+    env.mouseUp();
+    press(env, COPY);
+    assert.equal(env.selection.rangeCount, 0, "按过鼠标就忘掉");
+  }
+  {
+    const { env, q1, t1 } = await practicePage();
+    env.drag(t1, 2, 7, at(10, 10));
+    env.remove(q1);
+    press(env, COPY);
+    assert.equal(env.selection.rangeCount, 0, "那段已不在页面上");
+  }
+  {
+    const { env, q1, q2, t1 } = await practicePage();
+    env.drag(t1, 2, 7, at(10, 10));
+    env.history.pushState(null, "", "/ti/exam/exercise/another");
+    renderQuestions(env, [], 1);
+    env.hover(500, 500);
+    await env.tick();
+    assert.ok(q1.isConnected && q2.isConnected);
+    press(env, COPY);
+    assert.equal(env.selection.rangeCount, 0, "换页后忘掉");
+  }
+  {
+    const { env, t1 } = await practicePage();
+    env.drag(t1, 2, 7, at(10, 10));
+    env.clearAll();
+    press(env, COPY);
+    assert.equal(env.selection.rangeCount, 0, "清除全部后忘掉");
+  }
+  {
+    const { env, t1 } = await practicePage({ settings: KEY_MODE });
+    env.select(t1, 2, 7, at(10, 10));
+    press(env, H);
+    press(env, COPY);
+    assert.equal(env.selection.rangeCount, 0, "按键模式本来就是先选中再标，不接管复制");
+  }
+});
+
+test("WP-96 标记底色深就用白字、浅就用深字（亮度 0.299r + 0.587g + 0.114b < 145 算深）", async () => {
+  const { env, t1 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  const colorOf = (name) => new RegExp(`::highlight\\(${name}\\) \\{ background-color: #[0-9a-f]{6}; color: (#[0-9a-f]{6}); \\}`).exec(markStyle(env).textContent)[1];
+  assert.deepEqual(MARKS.map(colorOf), ["#1f2328", "#1f2328", "#1f2328"], "默认三种浅色底：深字");
+
+  // #909090 亮度 144（深），#919191 亮度 145（浅），#3355aa 偏蓝的深色
+  env.applySettings(withHighlight({ colors: ["#909090", "#919191", "#3355aa"] }));
+  assert.deepEqual(MARKS.map(colorOf), ["#ffffff", "#1f2328", "#ffffff"]);
+});
