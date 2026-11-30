@@ -11,7 +11,8 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 const clone = (value) => structuredClone(value);
 const SEARCH = "/spa/tiku/guide/question/search";
 const PRACTICE_URL = "https://spa.fenbi.com/ti/exam/exercise/1_3e_2k95rs8?routecs=syzc";
-const OFF = { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, blockBrowserKeys: false } };
+/* 0.3.0 之前的设置可以带「屏蔽浏览器自带按键」开关；现在一直屏蔽，旧字段不认。 */
+const LEGACY_OFF = { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, blockBrowserKeys: false } };
 
 function withKeys(changes, base = DEFAULT_SETTINGS) {
   const keys = clone(base.shortcuts.keys);
@@ -218,20 +219,13 @@ test("兜底之后的按键处理器都经 handled(e) 判断「别人处理过�
   }
 });
 
-test("设置里关掉「屏蔽浏览器自带按键」：全部放行，推来新设置立即生效；用户绑的快捷键不受影响", async () => {
+test("屏蔽一直开着，没有开关：旧设置里存过的 blockBrowserKeys: false 也不放行（0.3.0 去掉开关，docs/adr/0007）", async () => {
   for (const { platform, edit, always } of PLATFORMS) {
-    const env = await bootSite({ platform, settings: OFF });
+    const env = await bootSite({ platform, settings: LEGACY_OFF });
     for (const key of [...edit, ...always]) {
-      assert.equal(press(env, key).defaultPrevented, false, `${platform} ${name(key)}`);
+      assert.equal(press(env, key).defaultPrevented, true, `${platform} ${name(key)}`);
     }
-    env.applySettings(DEFAULT_SETTINGS);
-    assert.equal(press(env, k("Backspace")).defaultPrevented, true, `${platform} 打开后立即拦`);
-    env.applySettings(OFF);
-    assert.equal(press(env, k("Backspace")).defaultPrevented, false, `${platform} 关掉后立即放行`);
   }
-  const bound = await bootSite({ settings: withKeys({ reload: "F5" }, OFF) });
-  assert.equal(press(bound, k("F5")).defaultPrevented, true);
-  assert.equal(bound.reloads.length, 1);
 });
 
 test("页面脚本造的键盘事件（isTrusted 为 false）不拦：浏览器本来就不会拿它后退、刷新", async () => {
@@ -260,30 +254,35 @@ async function bootSettings({ platform = "MacIntel", current = DEFAULT_SETTINGS 
     },
   });
   await settle();
-  const all = (selector) => env.document.querySelectorAll(selector);
-  const rowOf = (text) => all(".fenbi-setting").find((line) => line.children[0].children[0].textContent === text) ?? null;
   return Object.assign(env, {
     saved,
-    rowOf,
-    key: (id) => all(".fenbi-key").find((node) => node.getAttribute("data-fenbi-key") === id),
-    switchOf: (text) => all(".fenbi-switch").find((node) => rowOf(text).contains(node)),
+    /** 设置页面切到某一页（侧栏那一项）。 */
+    go: (page) => env.settingsNav(page).click(),
+    /** 快捷键页上某个动作的键位按钮（点它开始录入）。 */
+    key: (id) => env.document.querySelectorAll(".fenbi-keycap").find((node) => node.getAttribute("data-fenbi-key") === id),
   });
 }
 
-test("工具栏 / 设置页面也用同一份规则：没在打字时 Backspace、打印、强制刷新拦下；设置页面的数字框里删字照常", async () => {
+test("工具栏 / 设置页面也用同一份规则：没在打字时 Backspace、打印、强制刷新拦下；设置页面的宽度框、快捷键搜索框里删字照常", async () => {
   for (const { platform, edit, always, keep } of PLATFORMS) {
     const env = await bootSettings({ platform });
     assert.ok(env.settingsPage(), "设置页面开着");
     for (const key of [...edit, ...always]) assert.equal(press(env, key).defaultPrevented, true, `${platform} ${name(key)}`);
     for (const key of keep) assert.equal(press(env, key).defaultPrevented, false, `${platform} ${name(key)}`);
+    env.go("review");
     const width = env.document.querySelectorAll(".fenbi-number")[0];
     env.focus(width);
-    assert.equal(press(env, { ...k("Backspace"), target: width }).defaultPrevented, false, `${platform} 数字框里删字`);
+    assert.equal(press(env, { ...k("Backspace"), target: width }).defaultPrevented, false, `${platform} 宽度框里删字`);
+    env.go("keys");
+    const search = env.document.querySelectorAll(".fenbi-search-input")[0];
+    env.focus(search);
+    assert.equal(press(env, { ...k("Backspace"), target: search }).defaultPrevented, false, `${platform} 搜索框里删字`);
   }
 });
 
 test("快捷键录入框不受兜底影响：录入时裸按 Backspace 设为未设置，F5、F7、Alt+← 这些被屏蔽的键也能录成自定义键", async () => {
   const env = await bootSettings();
+  env.go("keys");
   env.key("back").click();
   assert.equal(press(env, k("Backspace")).defaultPrevented, true);
   await settle();
@@ -296,22 +295,4 @@ test("快捷键录入框不受兜底影响：录入时裸按 Backspace 设为未
     assert.equal(env.saved.at(-1).shortcuts.keys[id].mac, stored, id);
   }
   assert.equal(env.key("reload").textContent, "F5");
-});
-
-test("设置页面「工具栏快捷键」一组里有「屏蔽浏览器自带按键」开关，默认开；关掉存进设置，工具栏 WebView 立即放行", async () => {
-  const env = await bootSettings();
-  const toggle = env.switchOf("屏蔽浏览器自带按键");
-  assert.ok(toggle);
-  assert.equal(toggle.checked, true);
-  const card = env.document.querySelectorAll(".fenbi-settings-group").find((h) => h.textContent === "工具栏快捷键").parentNode.children[1];
-  assert.ok(card.contains(toggle));
-
-  toggle.checked = false;
-  toggle.dispatch("change");
-  await settle();
-  assert.equal(env.saved.at(-1).shortcuts.blockBrowserKeys, false);
-  assert.equal(press(env, k("Backspace")).defaultPrevented, false);
-
-  const off = await bootSettings({ current: OFF });
-  assert.equal(off.switchOf("屏蔽浏览器自带按键").checked, false, "存过的关读回来还是关");
 });

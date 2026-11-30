@@ -30,28 +30,30 @@
    * question 题目快捷键（作用在鼠标指着的那道题上，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）；
    * page 页面上的弹层（Esc 关闭草稿、放大图和弹窗）。
    * 默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发），
-   * 只有「撤销上一步划词标记」照系统习惯用 ⌘Z / Ctrl+Z（打字时同样不触发，归输入框自己撤销）。 */
+   * 只有「撤销标记」照系统习惯用 ⌘Z / Ctrl+Z（打字时同样不触发，归输入框自己撤销）。
+   * name 是设置页面「快捷键」那一页里每一行的名称：那一页按「做题」「划词标记」「通用」分节，节名已经说过的不再重复
+   * （「划词标记」节里写「显示标记」，不写「显示 / 隐藏划词标记」），一按一切换的动作只写名词（「答题卡」）。 */
   var SHORTCUTS = /* 快捷键表 JSON 开始 */ [
-    { "id": "back", "group": "toolbar", "name": "返回上一页", "mac": "Meta+BracketLeft", "win": "Alt+ArrowLeft" },
+    { "id": "back", "group": "toolbar", "name": "后退", "mac": "Meta+BracketLeft", "win": "Alt+ArrowLeft" },
     { "id": "forward", "group": "toolbar", "name": "前进", "mac": "Meta+BracketRight", "win": "Alt+ArrowRight" },
     { "id": "reload", "group": "toolbar", "name": "刷新", "mac": "Meta+KeyR", "win": "Ctrl+KeyR" },
     { "id": "catalog", "group": "toolbar", "name": "回题库", "mac": "Shift+Meta+BracketLeft", "win": "Ctrl+Shift+BracketLeft" },
-    { "id": "toggle", "group": "toolbar", "name": "展开 / 收起工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
-    { "id": "settings", "group": "toolbar", "name": "打开 / 关闭设置", "mac": "Meta+Comma", "win": "Ctrl+Comma" },
-    { "id": "toggleMarks", "group": "highlight", "name": "显示 / 隐藏划词标记", "mac": "KeyV", "win": "KeyV" },
-    { "id": "nextColor", "group": "highlight", "name": "切换标记颜色", "mac": "KeyC", "win": "KeyC" },
-    { "id": "markKey", "group": "highlight", "name": "标记文字（按键模式下）", "mac": "KeyH", "win": "KeyH" },
-    { "id": "clearQuestion", "group": "highlight", "name": "清除本题划词标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
-    { "id": "undoMark", "group": "highlight", "name": "撤销上一步划词标记", "mac": "Meta+KeyZ", "win": "Ctrl+KeyZ" },
-    { "id": "collect", "group": "question", "name": "收藏 / 取消收藏", "mac": "KeyS", "win": "KeyS" },
-    { "id": "note", "group": "question", "name": "写笔记（解析页）", "mac": "KeyN", "win": "KeyN" },
-    { "id": "draft", "group": "question", "name": "打开草稿", "mac": "KeyD", "win": "KeyD" },
-    { "id": "flag", "group": "question", "name": "标记本题（题号旁）", "mac": "KeyM", "win": "KeyM" },
-    { "id": "solution", "group": "question", "name": "展开 / 折叠解析", "mac": "KeyE", "win": "KeyE" },
+    { "id": "toggle", "group": "toolbar", "name": "工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
+    { "id": "settings", "group": "toolbar", "name": "设置", "mac": "Meta+Comma", "win": "Ctrl+Comma" },
+    { "id": "toggleMarks", "group": "highlight", "name": "显示标记", "mac": "KeyV", "win": "KeyV" },
+    { "id": "nextColor", "group": "highlight", "name": "切换颜色", "mac": "KeyC", "win": "KeyC" },
+    { "id": "markKey", "group": "highlight", "name": "标记选中文字", "mac": "KeyH", "win": "KeyH" },
+    { "id": "clearQuestion", "group": "highlight", "name": "清除本题标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
+    { "id": "undoMark", "group": "highlight", "name": "撤销标记", "mac": "Meta+KeyZ", "win": "Ctrl+KeyZ" },
+    { "id": "collect", "group": "question", "name": "收藏", "mac": "KeyS", "win": "KeyS" },
+    { "id": "note", "group": "question", "name": "写笔记", "mac": "KeyN", "win": "KeyN" },
+    { "id": "draft", "group": "question", "name": "草稿", "mac": "KeyD", "win": "KeyD" },
+    { "id": "flag", "group": "question", "name": "标记本题", "mac": "KeyM", "win": "KeyM" },
+    { "id": "solution", "group": "question", "name": "展开解析", "mac": "KeyE", "win": "KeyE" },
     { "id": "prev", "group": "question", "name": "上一题", "mac": "KeyK", "win": "KeyK" },
     { "id": "next", "group": "question", "name": "下一题", "mac": "KeyJ", "win": "KeyJ" },
-    { "id": "answerCard", "group": "question", "name": "打开 / 收起答题卡", "mac": "KeyA", "win": "KeyA" },
-    { "id": "closeLayer", "group": "page", "name": "关闭草稿、大图与弹窗", "mac": "Escape", "win": "Escape" }
+    { "id": "answerCard", "group": "question", "name": "答题卡", "mac": "KeyA", "win": "KeyA" },
+    { "id": "closeLayer", "group": "page", "name": "关闭弹窗", "mac": "Escape", "win": "Escape" }
   ] /* 快捷键表 JSON 结束 */;
 
   /* 字母 KeyA–KeyZ、数字 Digit0–Digit9、F1–F12 之外能录的键。不收 Tab / 空格 / 回车：那是键盘操作页面的基本键。 */
@@ -79,9 +81,12 @@
   var MAC_FACES = { Delete: "⌦", Backspace: "⌫" };
   var WIN_FACES = { Delete: "Delete", Backspace: "Backspace" };
 
-  /* 提示文字里修饰键的写法和顺序：mac 用符号直接串接（⌘[ / ⌘⇧B），Windows / Linux 用 + 串接、修饰键写英文（Alt+← / Ctrl+Shift+[）。 */
-  var MAC_MODS = [["Meta", "⌘"], ["Ctrl", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"]];
-  var WIN_MODS = [["Ctrl", "Ctrl"], ["Alt", "Alt"], ["Shift", "Shift"], ["Meta", "Win"]];
+  /* 提示文字里修饰键的写法和顺序：mac 照 Apple 菜单的写法 ⌃⌥⇧⌘、符号直接串接（⌘[ / ⇧⌘B），
+   * Windows / Linux 用 + 串接、修饰键写英文（Alt+← / Ctrl+Shift+[）。第三列是读屏念的名字。 */
+  var MAC_MODS = [["Ctrl", "⌃", "Control"], ["Alt", "⌥", "Option"], ["Shift", "⇧", "Shift"], ["Meta", "⌘", "Command"]];
+  var WIN_MODS = [["Ctrl", "Ctrl", "Ctrl"], ["Alt", "Alt", "Alt"], ["Shift", "Shift", "Shift"], ["Meta", "Win", "Win"]];
+  /* 读屏念键名：符号念出名字。 */
+  var SPOKEN_FACES = { "⌫": "Delete", "⌦": "Forward Delete", "←": "左方向键", "→": "右方向键", "↑": "上方向键", "↓": "下方向键" };
 
   function validCode(code) {
     return /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/.test(code) || NAMED_KEYS.indexOf(code) >= 0;
@@ -132,19 +137,31 @@
     return !/(^|\+)(Ctrl|Alt|Meta)\+/.test(String(shortcut));
   }
 
-  /* 「Shift+Meta+KeyB」→ mac「⌘⇧B」/ Windows「Ctrl+Shift+B」；空串（未设置）→「未设置」。 */
-  function label(shortcut, mac) {
-    if (!shortcut) return "未设置";
-    var parts = String(shortcut).split("+");
-    var code = parts.pop();
+  /* 键位拆成一个个键：修饰键按平台的顺序在前，最后是键本身。spoken 为真时给读屏念的名字。 */
+  function parts(shortcut, mac, spoken) {
+    var list = String(shortcut).split("+");
+    var code = list.pop();
     var face = FACES[code] || (mac ? MAC_FACES : WIN_FACES)[code] || code.replace(/^Key|^Digit/, "");
     var mods = mac ? MAC_MODS : WIN_MODS;
     var out = [];
-    for (var i = 0; i < mods.length; i++) if (parts.indexOf(mods[i][0]) >= 0) out.push(mods[i][1]);
-    return mac ? out.join("") + face : out.concat(face).join("+");
+    for (var i = 0; i < mods.length; i++) if (list.indexOf(mods[i][0]) >= 0) out.push(mods[i][spoken ? 2 : 1]);
+    out.push(spoken ? SPOKEN_FACES[face] || face : face);
+    return out;
   }
 
-  /* 系统 / 编辑常用键不能占。唯一的例外是动作自己的默认键就是它（「撤销上一步划词标记」默认 ⌘Z / Ctrl+Z：
+  /* 「Shift+Meta+KeyB」→ mac「⇧⌘B」/ Windows「Ctrl+Shift+B」；空串（未设置）→「未设置」。 */
+  function label(shortcut, mac) {
+    if (!shortcut) return "未设置";
+    return parts(shortcut, mac).join(mac ? "" : "+");
+  }
+
+  /* 给读屏的念法：「Shift+Meta+KeyB」→ mac「Shift Command B」/ Windows「Ctrl Shift B」。 */
+  function spoken(shortcut, mac) {
+    if (!shortcut) return "未设置";
+    return parts(shortcut, mac, true).join(" ");
+  }
+
+  /* 系统 / 编辑常用键不能占。唯一的例外是动作自己的默认键就是它（「撤销标记」默认 ⌘Z / Ctrl+Z：
    * 它只在没在打字时生效，打字时 ⌘Z 照常归输入框）。id 不传时不放行任何例外。settings.rs 的 validate_keys 同一条。 */
   function isSystem(shortcut, mac, id) {
     if (SYSTEM_SHORTCUTS[mac ? "mac" : "win"].indexOf(shortcut) < 0) return false;
@@ -225,7 +242,7 @@
   }
 
   /* 浏览器自带按键（WP-126）：WebView 自己会响应、但会打断刷题的键。粉笔页面和工具栏 / 设置页面两个 WebView
-   * 都只经 guardNative() 用这一份规则，设置里「屏蔽浏览器自带按键」（shortcuts.blockBrowserKeys）关掉时全部放行。
+   * 都只经 guardNative() 用这一份规则，一直开着，不给开关（见 docs/adr/0007）。
    *   - 编辑键：Backspace（带不带修饰键）、mac 的 ⌘← / ⌘→ 和 ⌥← / ⌥→（可加 ⇧）。没在打字时 WebKit 会拿来后退 / 前进，
    *     打字时是删字、跳行首尾、按词移动，照常交给输入框。
    *   - 其余打字时也拦：Windows / Linux 的 Alt+← / Alt+→（原生后退 / 前进，输入框里一样生效）；
@@ -236,8 +253,7 @@
    * （例如本题没有标记时的清本题键 ⇧⌫）才轮到这里兜底，不会漏给 WebKit。排在兜底之后的处理器（window 冒泡阶段的
    * Esc 关弹层，改绑到 F7 / Backspace 时）用 handled(e) 判断「站点或别的处理器处理过没有」：兜底的 preventDefault 不算，
    * 不然用户的绑定会被兜底吃掉（WP-135）。 */
-  function nativeBlocked(e, settings, mac) {
-    if (settings && settings.shortcuts && settings.shortcuts.blockBrowserKeys === false) return false;
+  function nativeBlocked(e, mac) {
     var code = codeOf(e);
     var arrow = code === "ArrowLeft" || code === "ArrowRight";
     var ctrl = !!e.ctrlKey;
@@ -258,14 +274,14 @@
   /* 只被兜底 preventDefault 过的事件：之后站点或别的处理器再 preventDefault 就从这里划掉，算它们处理过。 */
   var guarded = new WeakSet();
 
-  /* 在这个文档上装兜底：settingsOf() 返回此刻的设置（还没读到时可以是 null，按默认的「屏蔽」）。 */
-  function guardNative(settingsOf) {
+  /* 在这个文档上装兜底。 */
+  function guardNative() {
     var mac = isMacPlatform();
     document.addEventListener(
       "keydown",
       function (e) {
         // 页面脚本造的键盘事件本来就不会触发浏览器默认动作，原样交给页面；前面已经有人处理过的不用再记。
-        if (!e.isTrusted || e.defaultPrevented || !nativeBlocked(e, settingsOf(), mac)) return;
+        if (!e.isTrusted || e.defaultPrevented || !nativeBlocked(e, mac)) return;
         var prevent = e.preventDefault;
         prevent.call(e);
         guarded.add(e);
@@ -298,6 +314,7 @@
     hits: hits,
     plain: plain,
     label: label,
+    spoken: spoken,
     isSystem: isSystem,
     bindings: bindings,
     match: match,

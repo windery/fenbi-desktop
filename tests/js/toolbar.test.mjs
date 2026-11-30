@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { boot, bootToolbar, DEFAULT_SETTINGS, press } from "../support/boot.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const sent = (env, command) => env.calls.filter((call) => call.command === command);
 
 test("本地工具栏默认展开，启动只读取状态和功能设置（按钮上的快捷键提示要按用户改过的键位）、不导航", async () => {
   const env = await bootToolbar();
@@ -168,9 +170,9 @@ test("有没看过的新版时：展开时齿轮带红点；收起时「展开�
   snapshot = [1, true, true];
   await env.refreshToolbar();
   assert.ok(hasDot(env.toolbarToggle()), "收起时看得见有新版");
-  assert.equal(env.toolbarToggle().getAttribute("aria-label"), "展开工具栏（有新版） (⌘⇧B)");
-  assert.equal(env.toolbarToggle().getAttribute("title"), "展开工具栏（有新版） (⌘⇧B)");
-  assert.equal(env.hintText(env.toolbarToggle()), "⌘⇧B", "键位照旧在最后");
+  assert.equal(env.toolbarToggle().getAttribute("aria-label"), "展开工具栏（有新版） (⇧⌘B)");
+  assert.equal(env.toolbarToggle().getAttribute("title"), "展开工具栏（有新版） (⇧⌘B)");
+  assert.equal(env.hintText(env.toolbarToggle()), "⇧⌘B", "键位照旧在最后，mac 的修饰键按 ⌃⌥⇧⌘ 排");
 });
 
 test("没有新版时齿轮和展开把手都不带红点", async () => {
@@ -225,18 +227,46 @@ test("设置页面关着时没有设置页面的内容，齿轮不是按下状�
   assert.equal(env.calls.length, before);
 });
 
-test("设置页面开着时有关闭箭头和「设置」标题，齿轮是按下状态", async () => {
+test("设置页面开着时：是一个模态对话框（showModal 调了一次）、右上角有 ×、侧栏顶上是「设置」标题，齿轮是按下状态", async () => {
   const env = await bootToolbar({ invoke: () => Promise.resolve(SETTINGS_OPEN) });
-  assert.ok(env.settingsPage(), "工具栏下面画出设置页面");
-  const back = env.settingsBack();
-  assert.ok(back.children.some((child) => child.tagName === "SVG"), "只用箭头");
-  assert.equal(back.textContent.trim(), "");
-  assert.equal(back.getAttribute("title"), "关闭设置 (Esc)");
-  assert.equal(back.getAttribute("aria-label"), "关闭设置 (Esc)");
+  const dialog = env.settingsPage();
+  assert.ok(dialog, "工具栏下面画出设置页面");
+  assert.equal(dialog.tagName, "DIALOG");
+  assert.equal(dialog.modalShown, 1, "模态打开：顶上的工具栏和灰底都点不了，焦点留在对话框里");
+  assert.equal(dialog.open, true);
+  const close = env.settingsClose();
+  assert.ok(close.children.some((child) => child.tagName === "SVG"), "只用 × 图标");
+  assert.equal(close.textContent.trim(), "");
+  assert.equal(close.getAttribute("title"), "关闭设置 (Esc)");
+  assert.equal(close.getAttribute("aria-label"), "关闭设置 (Esc)");
   const title = env.document.querySelector(".fenbi-settings-title");
   assert.equal(title.tagName, "H1");
   assert.equal(title.textContent, "设置");
   assert.equal(env.toolbarSettings().getAttribute("aria-pressed"), "true");
+});
+
+test("关掉设置页面：先 close() 对话框再摘掉，不多发开关命令；浏览器自己发的关闭请求（cancel）和 close 也走包装层的关法、告诉 Rust", async () => {
+  let snapshot = SETTINGS_OPEN;
+  const env = await bootToolbar({ invoke: (command) => Promise.resolve(command === "toolbar_state" ? snapshot : null) });
+  const first = env.settingsPage();
+  snapshot = [2, false, false, false];
+  await env.refreshToolbar();
+  assert.equal(env.settingsPage(), null);
+  assert.equal(first.closed, 1);
+  assert.equal(first.open, false);
+  assert.equal(sent(env, "toggle_settings").length, 0, "Rust 那边关的，不再回头叫 Rust 关");
+
+  snapshot = [3, false, false, true];
+  await env.refreshToolbar();
+  const dialog = env.settingsPage();
+  assert.ok(dialog !== first, "每次打开新画一份");
+  assert.equal(dialog.modalShown, 1);
+  const cancel = { defaultPrevented: false, preventDefault() { cancel.defaultPrevented = true; } };
+  dialog.dispatch("cancel", cancel);
+  assert.equal(cancel.defaultPrevented, true, "不让浏览器自己关掉对话框");
+  assert.equal(sent(env, "toggle_settings").length, 1);
+  dialog.close();
+  assert.equal(sent(env, "toggle_settings").length, 2, "万一浏览器自己关了，照样告诉 Rust，免得窗口停在空白的设置页面上");
 });
 
 test("设置页面开着时顶栏只留齿轮：不画返回、前进、刷新、回题库和收起按钮（展开、收起时都一样）", async () => {
@@ -282,12 +312,12 @@ test("设置页面开着时，五个快捷键被吞掉、不发任何命令", as
   }
 });
 
-test("设置页面开着时，按 Esc、点返回箭头、再点齿轮，各发一次开关设置页面", async () => {
+test("设置页面开着时，按 Esc、点 ×、再点齿轮，各发一次开关设置页面", async () => {
   const env = await bootToolbar({ invoke: () => Promise.resolve(SETTINGS_OPEN) });
   const before = env.calls.length;
   const event = press(env, { code: "Escape", key: "Escape" });
   assert.equal(event.defaultPrevented, true);
-  env.settingsBack().click();
+  env.settingsClose().click();
   env.toolbarSettings().click();
   assert.deepEqual(env.calls.slice(before), Array(3).fill({ command: "toggle_settings", args: undefined }));
 });
@@ -303,77 +333,102 @@ test("设置页面关掉后，设置页面的内容消失，按钮回来", async
   assert.deepEqual(env.calls.at(-1), { command: "toolbar_action", args: { action: "back" } });
 });
 
-/* 设置页面开着的工具栏。`newer` 是启动时已经查到的新版；`check` 决定点「检查更新」后 Rust 怎么答。 */
+/* 设置页面开着的工具栏（功能设置没读到，只看「关于」和开关）。
+ * `newer` 是启动时已经查到的新版（有就算「没看过」，mark_update_seen 之后不算）；`check` 决定点「检查更新」后 Rust 怎么答。 */
 async function bootSettings({ current = "0.1.3", newer = null, check } = {}) {
-  const view = { open: true, revision: 0 };
+  const view = { open: true, revision: 0, newer, unseen: newer !== null };
   const env = await bootToolbar({
     invoke(command) {
-      if (command === "toolbar_state") return Promise.resolve([++view.revision, false, newer !== null, view.open]);
-      if (command === "settings_info") return Promise.resolve([current, newer]);
+      if (command === "toolbar_state") return Promise.resolve([++view.revision, false, view.unseen, view.open]);
+      if (command === "settings_info") return Promise.resolve([current, view.newer]);
       if (command === "check_update") return check();
+      if (command === "mark_update_seen") view.unseen = false;
       return Promise.resolve(null);
     },
   });
   await settle();
-  return Object.assign(env, { view });
+  return Object.assign(env, {
+    view,
+    /** Rust 那边开关设置页面后叫工具栏重读。 */
+    async setOpen(open) {
+      view.open = open;
+      await env.refreshToolbar();
+      await settle();
+    },
+  });
 }
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-const sent = (env, command) => env.calls.filter((call) => call.command === command);
+const dotShown = (env, page) => env.settingsNavDot(page).getAttribute("hidden") === null;
 
-test("设置页面有「版本与更新」一组：应用名、当前版本号、「检查更新」按钮，没有结果行", async () => {
+test("「关于」页：应用图标、名称、版本号和「检查更新」按钮，结果位空着；打开设置页面不自己联网", async () => {
   const env = await bootSettings({ current: "0.1.3" });
-  const group = env.document.querySelector(".fenbi-settings-group");
-  assert.equal(group.tagName, "H2");
-  assert.equal(group.textContent, "版本与更新");
-  const card = env.settingsCard();
-  assert.match(card.textContent, /粉笔刷题/);
-  assert.match(card.textContent, /当前版本 v0\.1\.3/);
+  assert.equal(env.settingsCurrent(), "mark", "没有新版时不停在「关于」");
+  env.settingsNav("about").click();
+  assert.equal(env.settingsCurrent(), "about");
+  assert.equal(env.settingsSection("about").getAttribute("hidden"), null);
+  assert.equal(env.settingsSection("about").querySelector(".fenbi-page-title").textContent, "关于");
+  const about = env.settingsAbout();
+  const icon = about.querySelector(".fenbi-about-icon");
+  assert.deepEqual([icon.tagName, icon.getAttribute("src"), icon.getAttribute("alt")], ["IMG", "app-icon.png", ""]);
+  assert.equal(about.querySelector(".fenbi-about-name").textContent, "粉笔刷题");
+  assert.equal(about.querySelector(".fenbi-about-num").textContent, "v0.1.3");
   assert.equal(env.settingsCheck().textContent, "检查更新");
-  assert.equal(env.settingsResult(), null);
+  assert.equal(env.settingsResult().textContent, "", "没有结果时结果位空着");
+  assert.equal(env.settingsResult().getAttribute("role"), "status", "结果位一直在，结果出来时读屏才会播报");
   assert.equal(env.settingsDownload(), null);
+  assert.ok(!dotShown(env, "about"));
   assert.deepEqual(sent(env, "check_update"), [], "打开设置页面不自己联网");
 });
 
-test("启动时已经查到新版：打开设置页面就有「发现新版」和「前往下载」", async () => {
+test("有没看过的新版时打开设置页面直接停在「关于」、焦点在这一项上，侧栏「关于」带红点；写着「· 新版 v…」，按钮换成「下载 v…」", async () => {
   const env = await bootSettings({ newer: "0.1.4" });
+  assert.equal(env.settingsCurrent(), "about");
+  assert.equal(env.settingsSection("about").getAttribute("hidden"), null);
+  assert.ok(env.document.activeElement === env.settingsNav("about"), "showModal 把焦点交给「关于」");
+  assert.ok(dotShown(env, "about"));
+  for (const page of ["mark", "review", "keys"]) assert.ok(!dotShown(env, page), `${page} 不带红点`);
   assert.equal(env.settingsResult().getAttribute("data-kind"), "update");
-  assert.match(env.settingsResult().textContent, /发现新版 v0\.1\.4/);
-  assert.equal(env.settingsDownload().textContent, "前往下载 v0.1.4");
+  assert.equal(env.settingsResult().textContent, "· 新版 v0.1.4");
+  assert.equal(env.settingsDownload().textContent, "下载 v0.1.4");
+  assert.match(env.settingsDownload().className, /fenbi-btn-primary/, "下载是主按钮");
   assert.deepEqual(sent(env, "check_update"), []);
 });
 
-test("点「检查更新」只发一次检查命令；等待中按钮禁用、写着「正在检查更新…」，再点不再发", async () => {
+test("点「检查更新」只发一次检查命令；等待中按钮禁用、写着「检查中…」带转圈，再点不再发", async () => {
   let answer;
   const env = await bootSettings({ check: () => new Promise((resolve) => { answer = resolve; }) });
+  env.settingsNav("about").click();
   env.settingsCheck().click();
   assert.deepEqual(sent(env, "check_update"), [{ command: "check_update", args: undefined }]);
   assert.equal(env.settingsCheck().getAttribute("aria-disabled"), "true");
-  assert.equal(env.settingsCheck().textContent, "正在检查更新…");
+  assert.equal(env.settingsCheck().textContent, "检查中…");
+  assert.ok(env.settingsCheck().querySelector(".fenbi-spinner"), "转圈");
   env.settingsCheck().click();
   assert.equal(sent(env, "check_update").length, 1);
   answer(null);
   await settle();
   assert.equal(env.settingsCheck().getAttribute("aria-disabled"), "false");
   assert.equal(env.settingsCheck().textContent, "检查更新");
+  assert.equal(env.settingsCheck().querySelector(".fenbi-spinner"), null);
 });
 
-test("检查更新的三种结果各有一行；只有发现新版带下载按钮", async () => {
-  for (const [check, kind, text, download] of [
-    [() => Promise.resolve(null), "ok", "已是最新版本", null],
-    [() => Promise.resolve("0.2.0"), "update", "发现新版 v0.2.0", "前往下载 v0.2.0"],
-    [() => Promise.reject(new Error("超时")), "error", "检查更新失败，请稍后再试", null],
+test("检查更新的三种结果跟在版本号后面；只有查到新版时按钮换成「下载 v…」", async () => {
+  for (const [check, kind, text, button] of [
+    [() => Promise.resolve(null), "ok", "· 已是最新", "检查更新"],
+    [() => Promise.resolve("0.2.0"), "update", "· 新版 v0.2.0", "下载 v0.2.0"],
+    [() => Promise.reject(new Error("超时")), "error", "· 检查失败，请稍后再试", "检查更新"],
   ]) {
     const env = await bootSettings({ check });
+    env.settingsNav("about").click();
     env.settingsCheck().click();
     await settle();
     assert.equal(env.settingsResult().getAttribute("data-kind"), kind, text);
-    assert.equal(env.settingsResult().textContent.replace(download ?? "", ""), text);
-    assert.equal(env.settingsDownload()?.textContent ?? null, download, text);
+    assert.equal(env.settingsResult().textContent, text);
+    assert.equal(env.settingsCheck().textContent, button, text);
     assert.equal(env.document.querySelector(".fenbi-toolbar-status").textContent, "", "工具栏不出字");
   }
 });
 
-test("点「前往下载」只发一次打开发布页的命令，不带任何网址（顺带记下看过了新版）", async () => {
+test("点「下载 v…」只发一次打开发布页的命令，不带任何网址；顺带记下看过了新版，侧栏的红点随之消失", async () => {
   const env = await bootSettings({ newer: "0.1.4" });
   const before = env.calls.length;
   env.settingsDownload().click();
@@ -381,79 +436,92 @@ test("点「前往下载」只发一次打开发布页的命令，不带任何�
     { command: "open_release_page", args: undefined },
     { command: "mark_update_seen", args: undefined },
   ]);
+  await settle();
+  assert.ok(!dotShown(env, "about"), "记下看过后重读状态，红点消失");
+  assert.equal(env.settingsDownload().textContent, "下载 v0.1.4", "新版还在，按钮照旧");
   assert.deepEqual(env.navigations, [], "不能在工具栏 WebView 自身导航");
 });
 
-test("关掉设置页面再打开，「已是最新版本」和「检查更新失败」不再显示", async () => {
+test("关掉设置页面再打开，「已是最新」和「检查失败」不再显示（重开仍停在「关于」）", async () => {
   for (const check of [() => Promise.resolve(null), () => Promise.reject(new Error("超时"))]) {
     const env = await bootSettings({ check });
+    env.settingsNav("about").click();
     env.settingsCheck().click();
     await settle();
-    assert.ok(env.settingsResult());
-    env.view.open = false;
-    await env.refreshToolbar();
-    env.view.open = true;
-    await env.refreshToolbar();
-    await settle();
-    assert.ok(env.settingsCard());
-    assert.equal(env.settingsResult(), null);
+    assert.notEqual(env.settingsResult().textContent, "");
+    await env.setOpen(false);
+    await env.setOpen(true);
+    assert.equal(env.settingsCurrent(), "about");
+    assert.equal(env.settingsResult().textContent, "");
+    assert.equal(env.settingsCheck().textContent, "检查更新");
   }
 });
 
-test("设置页面开着时启动检查才查到新版（Rust 灭了红点、叫工具栏重读）：版本卡片跟着刷新，不冲掉手动检查的结果", async () => {
-  let newer = null;
-  const env = await bootToolbar({
-    invoke(command) {
-      if (command === "toolbar_state") return Promise.resolve([1, false, false, true]);
-      if (command === "settings_info") return Promise.resolve(["0.1.3", newer]);
-      if (command === "check_update") return Promise.resolve(null);
-      return Promise.resolve(null);
-    },
-  });
-  await settle();
-  assert.equal(env.settingsResult(), null, "前提：打开时还没有新版");
-  newer = "0.2.0";
+test("设置页面开着时启动检查才查到新版（Rust 叫工具栏重读）：侧栏「关于」补上红点、不硬切页；「关于」的内容跟着刷新，不冲掉手动检查的结果", async () => {
+  const env = await bootSettings();
+  assert.equal(env.settingsResult().textContent, "", "前提：打开时还没有新版");
+  env.view.newer = "0.2.0";
+  env.view.unseen = true;
   await env.refreshToolbar();
   await settle();
-  assert.match(env.settingsResult().textContent, /^发现新版 v0\.2\.0/);
-  assert.equal(env.settingsDownload().textContent, "前往下载 v0.2.0");
+  assert.ok(dotShown(env, "about"), "红点提示有新版");
+  assert.equal(env.settingsCurrent(), "mark", "用户正看着的那一页不被切走");
+  env.settingsNav("about").click();
+  assert.equal(env.settingsResult().textContent, "· 新版 v0.2.0");
+  assert.equal(env.settingsDownload().textContent, "下载 v0.2.0");
 
   // 手动查出「已是最新」后又被叫重读：结果照旧
   const manual = await bootSettings({ check: () => Promise.resolve(null) });
+  manual.settingsNav("about").click();
   manual.settingsCheck().click();
   await settle();
-  assert.equal(manual.settingsResult().textContent, "已是最新版本");
+  assert.equal(manual.settingsResult().textContent, "· 已是最新");
   await manual.refreshToolbar();
   await settle();
-  assert.equal(manual.settingsResult().textContent, "已是最新版本");
+  assert.equal(manual.settingsResult().textContent, "· 已是最新");
   assert.equal(sent(manual, "settings_info").length, 2, "重读时顺带重读了版本");
 });
 
-test("新版只在用户自己在工具栏里关掉设置页面（当时显示着新版）、或点了「前往下载」时才记成看过（深审 #1 及定向复核：粉笔页面开着设置页面多久都不算）", async () => {
+test("新版只在用户自己在工具栏里关掉设置页面、且当时「关于」页正显示着新版，或点了「下载」时才记成看过（深审 #1 及定向复核：粉笔页面开着设置页面多久都不算）", async () => {
   const env = await bootSettings({ newer: "0.2.0" });
-  assert.match(env.settingsResult().textContent, /^发现新版 v0\.2\.0/);
+  assert.equal(env.settingsResult().textContent, "· 新版 v0.2.0");
   env.advance(60000);
   assert.equal(sent(env, "mark_update_seen").length, 0, "开着多久都不算（谁打开的都一样）");
-  env.settingsBack().click();
-  assert.equal(sent(env, "mark_update_seen").length, 1, "用户自己点箭头关掉：显示着新版，记下看过");
+  env.settingsClose().click();
+  assert.equal(sent(env, "mark_update_seen").length, 1, "用户自己点 × 关掉：显示着新版，记下看过");
+  assert.equal(sent(env, "toggle_settings").length, 1);
 
   const esc = await bootSettings({ newer: "0.2.0" });
   press(esc, { code: "Escape", key: "Escape" });
   assert.equal(sent(esc, "mark_update_seen").length, 1, "在工具栏里按 Esc 关掉也算");
 
+  const gear = await bootSettings({ newer: "0.2.0" });
+  gear.toolbarSettings().click();
+  assert.equal(sent(gear, "mark_update_seen").length, 1, "点齿轮关掉也算");
+
+  const shortcut = await bootSettings({ newer: "0.2.0" });
+  press(shortcut, { code: "Comma", key: ",", metaKey: true });
+  assert.equal(sent(shortcut, "toggle_settings").length, 1);
+  assert.equal(sent(shortcut, "mark_update_seen").length, 1, "在工具栏里按设置的快捷键关掉也算");
+
+  const elsewhere = await bootSettings({ newer: "0.2.0" });
+  elsewhere.settingsNav("keys").click();
+  elsewhere.settingsClose().click();
+  assert.equal(sent(elsewhere, "toggle_settings").length, 1);
+  assert.equal(sent(elsewhere, "mark_update_seen").length, 0, "切到别的页再关：新版此刻没显示着，不算看过");
+
   const remote = await bootSettings({ newer: "0.2.0" });
-  remote.view.open = false;
-  await remote.refreshToolbar();
-  await settle();
+  await remote.setOpen(false);
   assert.equal(sent(remote, "mark_update_seen").length, 0, "Rust 那边关掉（粉笔页面经快捷键入口）不算");
 
   const download = await bootSettings({ newer: "0.2.0" });
   download.settingsDownload().click();
   await settle();
-  assert.equal(sent(download, "mark_update_seen").length, 1, "点了「前往下载」算");
+  assert.equal(sent(download, "mark_update_seen").length, 1, "点了「下载」算");
 
   const none = await bootSettings({ newer: null });
-  none.settingsBack().click();
+  none.settingsNav("about").click();
+  none.settingsClose().click();
   assert.equal(sent(none, "mark_update_seen").length, 0, "没有新版时关掉不发");
 
   // Rust 那边：开关设置页面不再记已读；记已读的命令只给本地工具栏
@@ -464,6 +532,31 @@ test("新版只在用户自己在工具栏里关掉设置页面（当时显示�
     .map((file) => readFileSync(path.join(REPO_ROOT, file), "utf8"));
   assert.ok(remoteCaps.every((text) => !text.includes("allow-mark-update-seen")));
   assert.match(readFileSync(path.join(REPO_ROOT, "src-tauri/capabilities/toolbar.json"), "utf8"), /allow-mark-update-seen/);
+});
+
+test("上次那页只记在这次运行里：因为有新版停在「关于」、没切页就关掉的，看过之后再打开照样停在「关于」；切到别的页再关的，下次停在那一页", async () => {
+  const env = await bootSettings({ newer: "0.2.0" });
+  assert.equal(env.settingsCurrent(), "about");
+  env.settingsClose().click();
+  await settle();
+  assert.equal(env.view.unseen, false, "前提：关掉时记下看过了");
+  await env.setOpen(false);
+  await env.setOpen(true);
+  assert.equal(env.settingsCurrent(), "about", "打开时停的那一页也算上次那页");
+  assert.ok(!dotShown(env, "about"));
+
+  const moved = await bootSettings({ newer: "0.2.0" });
+  moved.settingsNav("review").click();
+  await moved.setOpen(false);
+  moved.view.unseen = false;
+  await moved.setOpen(true);
+  assert.equal(moved.settingsCurrent(), "review");
+
+  const unseen = await bootSettings({ newer: "0.2.0" });
+  unseen.settingsNav("review").click();
+  await unseen.setOpen(false);
+  await unseen.setOpen(true);
+  assert.equal(unseen.settingsCurrent(), "about", "新版还没看过：再打开仍先停在「关于」");
 });
 
 /* 把按钮上显示出来的键位文字，按"用户读标签、照着自己按"的方式翻成事件。

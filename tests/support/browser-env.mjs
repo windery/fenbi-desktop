@@ -112,7 +112,7 @@ class Element {
     this.clicks = 0;
     this.onClick = null;
     this.listeners = {};
-    this.style = {};
+    this.style = fakeStyle();
     this.shadowRoot = null;
   }
 
@@ -258,7 +258,9 @@ class Element {
     for (const fn of this.listeners[type] ?? []) fn({ target: this, ...event });
   }
 
+  /* 和真浏览器一样：禁用的表单控件（自己带 disabled，或在带 disabled 的 <fieldset> 里）点了什么都不发生。 */
   click() {
+    if (formControlDisabled(this)) return;
     this.clicks++;
     if (this.onClick) this.onClick(this);
     this.dispatch("click");
@@ -268,6 +270,79 @@ class Element {
   scrollIntoView(options) {
     this.scrolledIntoView = options ?? true;
   }
+
+  /* <dialog> 的模态打开 / 关闭：按真浏览器的语义切 open 属性，记下调了几次。
+   * showModal 和真的一样要求已挂进文档，打开后把焦点交给里面第一个带 autofocus 的元素；close 发 close 事件。 */
+  get open() {
+    return this.getAttribute("open") !== null;
+  }
+
+  showModal() {
+    if (this.open) return;
+    if (!this.isConnected) throw new Error("InvalidStateError：showModal 要求对话框已挂进文档");
+    this.modalShown = (this.modalShown ?? 0) + 1;
+    this.setAttribute("open", "");
+    const autofocus = findDescendant(this, (node) => node.getAttribute("autofocus") !== null);
+    if (autofocus) autofocus.focus();
+  }
+
+  close() {
+    if (!this.open) return;
+    this.closed = (this.closed ?? 0) + 1;
+    this.removeAttribute("open");
+    this.dispatch("close");
+  }
+
+  /* popover 弹层：替身没有顶层，只记下现在开没开、开过几次。 */
+  showPopover() {
+    this.popoverOpen = true;
+    this.popoverShown = (this.popoverShown ?? 0) + 1;
+  }
+
+  hidePopover() {
+    this.popoverOpen = false;
+  }
+
+  /* <input type="color"> 打开系统取色器：替身只记次数。 */
+  showPicker() {
+    this.pickerShown = (this.pickerShown ?? 0) + 1;
+  }
+}
+
+/** 元素的 style：普通属性照旧可读写，另有 setProperty / getPropertyValue（CSS 自定义属性 --c 这类走它们）。 */
+function fakeStyle() {
+  return Object.defineProperties({}, {
+    setProperty: {
+      value(name, value) {
+        this[name] = String(value);
+      },
+    },
+    getPropertyValue: {
+      value(name) {
+        return this[name] ?? "";
+      },
+    },
+  });
+}
+
+/** 表单控件是否被禁用：自己带 disabled，或某个祖先 <fieldset> 带 disabled（替身不区分 <legend> 例外）。 */
+function formControlDisabled(element) {
+  if (!/^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(element.tagName)) return false;
+  for (let at = element; at && at.nodeType === 1; at = at.parentNode) {
+    if ((at === element || at.tagName === "FIELDSET") && at.getAttribute("disabled") !== null) return true;
+  }
+  return false;
+}
+
+/** 先序遍历 root 的后代元素，返回第一个满足 test 的。 */
+function findDescendant(root, test) {
+  for (const child of root.children ?? []) {
+    if (child.nodeType !== 1) continue;
+    if (test(child)) return child;
+    const found = findDescendant(child, test);
+    if (found) return found;
+  }
+  return null;
 }
 
 /** MutationObserver 的替身：增删子节点时把记录交给挂在 <html> 上的观察者。
@@ -668,7 +743,12 @@ export function createEnv(options = {}) {
     /* 和真浏览器一样：passive 监听器里的 preventDefault() 不生效。 */
     addEventListener(type, fn, options) {
       const passive = !!options && typeof options === "object" && options.passive === true;
-      (window.listeners[type] ??= []).push(listenerEntry(passive ? (event) => fn(passiveView(event)) : fn, options));
+      const entry = listenerEntry(passive ? (event) => fn(passiveView(event)) : fn, options);
+      entry.original = fn;
+      (window.listeners[type] ??= []).push(entry);
+    },
+    removeEventListener(type, fn) {
+      window.listeners[type] = (window.listeners[type] ?? []).filter((entry) => entry.original !== fn);
     },
     dispatch(type, event) {
       for (const fn of window.listeners[type] ?? []) fn(event);
@@ -954,34 +1034,55 @@ export function createEnv(options = {}) {
       return document.querySelectorAll(".fenbi-toolbar-settings")[0] ?? null;
     },
 
-    /** 设置页面：开着时画在工具栏下面，关着时不存在。 */
+    /** 设置页面（模态 <dialog>）：开着时挂在工具栏下面，关着时不存在。 */
     settingsPage() {
       return document.querySelectorAll(".fenbi-settings")[0] ?? null;
     },
 
-    /** 设置页面左上的返回箭头。 */
-    settingsBack() {
-      return document.querySelectorAll(".fenbi-settings-back")[0] ?? null;
+    /** 设置页面右上角的 ×。 */
+    settingsClose() {
+      return document.querySelectorAll(".fenbi-settings-close")[0] ?? null;
     },
 
-    /** 设置页面里「版本与更新」那张卡片。 */
-    settingsCard() {
-      return document.querySelectorAll(".fenbi-card")[0] ?? null;
+    /** 侧栏里某一页的那一项（mark / review / keys / about）。 */
+    settingsNav(page) {
+      return document.querySelectorAll(".fenbi-nav-item").find((el) => el.getAttribute("data-page") === page) ?? null;
     },
 
-    /** 卡片第一行右边的「检查更新」按钮。 */
+    /** 侧栏那一项上的小红点（有没看过的新版时「关于」带它）。 */
+    settingsNavDot(page) {
+      return env.settingsNav(page)?.querySelector(".fenbi-nav-dot") ?? null;
+    },
+
+    /** 某一页的内容区（mark / review / keys / about）。 */
+    settingsSection(page) {
+      return document.querySelectorAll(`.fenbi-page-${page}`)[0] ?? null;
+    },
+
+    /** 现在停在哪一页：侧栏里 aria-current="page" 的那一项。 */
+    settingsCurrent() {
+      return document.querySelectorAll(".fenbi-nav-item").find((el) => el.getAttribute("aria-current") === "page")?.getAttribute("data-page") ?? null;
+    },
+
+    /** 「关于」那一页的内容（图标、名称、版本号、检查更新）。 */
+    settingsAbout() {
+      return document.querySelectorAll(".fenbi-about")[0] ?? null;
+    },
+
+    /** 「关于」页上的按钮：平时是「检查更新」，已知有新版时是「下载 v…」。 */
     settingsCheck() {
       return document.querySelectorAll(".fenbi-check")[0] ?? null;
     },
 
-    /** 卡片第二行（检查结果）；没有结果时不存在。 */
+    /** 版本号后面的检查结果位：一直在，没有结果时是空的。 */
     settingsResult() {
-      return document.querySelectorAll(".fenbi-result")[0] ?? null;
+      return document.querySelectorAll(".fenbi-about-result")[0] ?? null;
     },
 
-    /** 结果行右边的「下载新版」按钮；只有发现新版本时存在。 */
+    /** 写着「下载 v…」的那个按钮；没有已知的新版时不存在。 */
     settingsDownload() {
-      return document.querySelectorAll(".fenbi-download")[0] ?? null;
+      const button = env.settingsCheck();
+      return button && /^下载 v/.test(button.textContent) ? button : null;
     },
 
     /** 从按钮的无障碍名称读取快捷键；可见提示在悬停/聚焦时显示在栏内。 */

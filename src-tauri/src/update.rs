@@ -455,7 +455,7 @@ pub async fn check_update(
     Ok(found)
 }
 
-/// 本地工具栏：设置页面里「发现新版」那一行已经在屏幕上显示了一会儿（`toolbar.js` 的 SEEN_AFTER_MS），
+/// 本地工具栏：用户在设置页面「关于」页上看着新版时自己关掉设置页面，或点了「下载」（`toolbar.js` 的 toggleSettings / download），
 /// 算用户看过了这个新版，红点消失。只给工具栏：粉笔页面不能替用户把新版标成已读（WP-96 深审 #1）。
 #[tauri::command]
 pub fn mark_update_seen(

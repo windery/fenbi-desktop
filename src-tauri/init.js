@@ -273,11 +273,9 @@
 
   var pageSettings = window.__fenbiSettings || null;
   var keys = window.__fenbiKeys;
-  /* 浏览器自带按键（Backspace 后退、刷新、打印…）兜底屏蔽，规则和开关见 shortcuts.js 的 nativeBlocked。
+  /* 浏览器自带按键（Backspace 后退、刷新、打印…）兜底屏蔽，规则见 shortcuts.js 的 nativeBlocked。
    * 装在域名判断之前：窗口里不论停在哪个站点，误按 Backspace 都不该把人带离当前页。 */
-  keys.guardNative(function () {
-    return pageSettings ? pageSettings.get() : null;
-  });
+  keys.guardNative();
 
   var host = location.hostname;
   var isFenbi = /(^|\.)fenbi\.com$/i.test(host);

@@ -23,7 +23,6 @@
   "shortcuts": {
     "question": true,
     "escape": true,
-    "blockBrowserKeys": true,
     "keys": {
       "answerCard": {
         "mac": "KeyA",
