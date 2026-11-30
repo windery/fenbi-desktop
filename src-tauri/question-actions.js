@@ -10,7 +10,7 @@
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
  *
  * 题目快捷键（键位在设置页面的「题目快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表，group 是 question）：
- *   优先作用在鼠标指着的那道题（<app-ti>）上。没有指着题目时，草稿、解析、笔记按阅读位置，收藏和标记本题只提示。
+ *   收藏、草稿、标记、解析和笔记只作用在鼠标指着的那道题（<app-ti>）上。
  *   上一题 / 下一题按阅读位置（视口顶上那道题）滚过去；答题卡点页面底部的答题卡。
  *   这道题上没有那个按钮（例如没开「标记」的练习、做题页没有笔记框）就什么都不做，按键照常交给页面。
  * Esc（closeLayer）：关掉开着的放大图、提问老师 / 会员 / 确认弹窗、草稿；焦点在笔记框里时让它失焦（不丢已写的字，
@@ -131,12 +131,6 @@
     return -1;
   }
 
-  function readingQuestion() {
-    var all = document.querySelectorAll(QUESTION);
-    var question = all[readingIndex(all)];
-    return question && question.getBoundingClientRect().top < window.innerHeight ? question : null;
-  }
-
   function forgetStep() {
     stepTarget = null;
   }
@@ -194,18 +188,16 @@
     if (action === "next") return step(1);
     if (action === "answerCard") return click(document.querySelector(ANSWER_CARD));
     var question = questionAtPointer();
-    var pointerOnly = action === "collect" || action === "flag";
-    if (!question && pointerOnly) {
+    if (!question) {
       if (document.querySelector(QUESTION)) hint("hoverQuestion");
       return false;
     }
-    if (!question) question = readingQuestion();
-    if (!question) return false;
     if (action === "note") return editNote(question);
     var button = question.querySelector(BUTTONS[action]);
     if (action === "solution" && button) userToggled(button);
     if (!click(button)) return false;
-    if (pointerOnly) hint(action === "collect" ? "collected" : "flagged");
+    if (action === "collect") hint("collected");
+    if (action === "flag") hint("flagged");
     return true;
   }
 
@@ -225,17 +217,18 @@
    * 题目快捷键在捕获阶段先看一眼（站点在做题页不处理这些字母）；Esc 在冒泡阶段最后看：站点的放大图等自己处理了 Esc
    * （preventDefault）就不重复关。 */
   function onKeyDown(e) {
-    if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.repeat || !source.ready()) return;
+    if (!e.isTrusted || e.defaultPrevented || e.isComposing || !source.ready()) return;
     var current = settings();
     if (!current.shortcuts || !current.shortcuts.question) return;
     var keys = KEYS.bindings(current, MAC);
-    var action = KEYS.match(e, keys, "question");
-    // 已改绑成上一题 / 下一题的方向键或翻页键也可以连按。
-    if (stepTarget && !action && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) forgetStep();
-    if (!action || KEYS.typing(e) || KEYS.inLayer(e.target) || KEYS.inLayer(document.activeElement) || openCloser()) return;
-    if (runQuestion(action)) {
+    var action = !e.repeat && KEYS.match(e, keys, "question");
+    if (action && !KEYS.typing(e) && !KEYS.inLayer(e.target) && !KEYS.inLayer(document.activeElement) &&
+        !openCloser() && runQuestion(action)) {
       e.preventDefault();
       e.stopPropagation();
+    } else if (stepTarget && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) {
+      // 交还给页面的键可能触发原生滚动，即使它绑定了当前不可用的动作。
+      forgetStep();
     }
   }
 

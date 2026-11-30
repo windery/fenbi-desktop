@@ -1,7 +1,7 @@
 /* 网站侧快捷键与导航：保留历史，且不越过工具栏权限边界。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boot, CATALOG_PATH, DEFAULT_SETTINGS, LONG_ENOUGH_MS, press, TARGET_URL } from "../support/boot.mjs";
+import { boot, bootBlurredNote, CATALOG_PATH, DEFAULT_SETTINGS, LONG_ENOUGH_MS, press, TARGET_URL } from "../support/boot.mjs";
 
 /** 粉笔页面：和生产一样，文档提交后 Rust 推一次当前设置（lib.rs 的 on_page_load），工具栏快捷键在那之后才响应。 */
 async function bootSite(options = {}) {
@@ -216,6 +216,18 @@ test("WP-86 #3 焦点在多行输入（笔记框 textarea、可编辑区域）�
   assert.equal(press(env, { code: "KeyR", key: "r", metaKey: true, target: search }).defaultPrevented, true, "单行输入框里 ⌘R 照常刷新");
   assert.equal(env.reloads.length, 1);
   assert.equal(env.calls.filter((call) => call.command === "page_hint").length, 8);
+});
+
+test("Esc 失焦后笔记仍在编辑：刷新快捷键提示先保存，站点保存成功后一次即可刷新", async () => {
+  const { env, save } = await bootBlurredNote();
+  assert.equal(env.document.activeElement, env.document.body);
+  const reload = { code: "KeyR", key: "r", metaKey: true };
+  assert.equal(press(env, reload).defaultPrevented, true, "也要阻止浏览器默认的刷新");
+  assert.deepEqual(env.reloads, []);
+  assert.deepEqual(env.calls.at(-1), { command: "page_hint", args: { kind: "leaveBlocked", value: 0 } });
+  save.click();
+  press(env, reload);
+  assert.equal(env.reloads.length, 1);
 });
 
 test("改绑刷新后在笔记里打字保持安静，按 F5 才提示", async () => {
