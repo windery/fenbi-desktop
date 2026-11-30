@@ -147,7 +147,7 @@
     lastQuestion: function () { return "已经是最后一题"; },
     collected: function (n, key) { return "已点本题的收藏，再按 " + key("collect") + " 撤回"; },
     flagged: function (n, key) { return "已点本题的标记，再按 " + key("flag") + " 撤回"; },
-    leaveBlocked: function () { return "正在写笔记，先保存或按 Esc 退出输入框再离开"; },
+    leaveBlocked: function () { return "笔记还没保存，先保存或取消再离开"; },
     leaveConfirm: function () { return "笔记还没保存，再点一次就离开本页"; },
   };
   var noticeText = "";
