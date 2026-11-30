@@ -70,7 +70,7 @@
     "#285fb8": DEFAULT_MARKER_ALPHA,
     "#2b8a3e": [0.034, 0.044, 0.24],
     "#e8590c": [0.028, 0.036, 0.21],
-    "#7048e8": [0.026, 0.034, 0.18],
+    "#7048e8": [0.032, 0.034, 0.18],
   };
   var EXPAND_MS = 400;
   /* 点了一个折叠箭头后，等它的状态（class）真的变过来再看下一道，最多等这么久（站点改状态可能晚一拍，
@@ -254,26 +254,44 @@
     }
   }
 
+  /* 按纯白底（255）把半透明衬底预混合为不透明实色 rgb(r, g, b)：
+   * 材料题吸顶标题栏 .title.sticky 位于 z-index: 110 且滚动态需保持不透明（避免题干透出），不用 color-mix()。 */
+  function blendOnWhite(r, g, b, alpha) {
+    return Math.round(255 * (1 - alpha) + r * alpha) + ", " +
+      Math.round(255 * (1 - alpha) + g * alpha) + ", " +
+      Math.round(255 * (1 - alpha) + b * alpha);
+  }
+
   /* 加进页面的唯一一条样式：题号滚过去不被顶栏挡住；当前题标识（B 弱化版，DESIGN.md，WP-179）。
    * 用 ::before 绝对定位画在卡片安全区内（不占布局高度、不挪动页面、不被卡片 overflow: hidden 裁切）；
    * 跟随（auto）只铺极淡衬底、无边线，点选锁定（chosen）衬底略深一格并加 1px 圆角内细实线、无光晕。
-   * 颜色只收 #rrggbb（Rust 也按固定几种校验过），拼进样式前再看一遍；淡色用 rgba 写，
+   * 材料题页 .ti-container > .title.sticky 自带不透明白底会盖住 ::before 顶部，同步用白底预混合实色覆盖其底色，
+   * 并在锁定态用 inset 顶边补齐 1px 细实线；不占用 app-ti::after（粉笔用于题间分隔线）。
+   * 颜色只收 #rrggbb（Rust 也按固定几种校验过），拼进样式前再看一遍；淡色用 rgba / 预混合 rgb 写，
    * 不用 color-mix()、:has() 或 inset 简写，兼容支持的 macOS 10.15 老系统网页内核（WP-169 #4）。 */
   function ensureStyle(color) {
     var text = QUESTION + " { scroll-margin-top: " + TOP_GAP + "px; }";
     /* 只收字符串：设置对象和站点脚本共用，换成带 toString 的对象可能校验时一个样、拼的时候另一个样（WP-173 建议）。
-     * 衬底和内边线都用校验出来的三段数字重新拼，不再拼原值。 */
+     * 衬底、吸顶标题栏实色和内边线都用校验出来的三段数字重新拼，不再拼原值。 */
     var hex = typeof color === "string" ? /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(color) : null;
     if (hex) {
-      var rgb = parseInt(hex[1], 16) + ", " + parseInt(hex[2], 16) + ", " + parseInt(hex[3], 16);
+      var r = parseInt(hex[1], 16);
+      var g = parseInt(hex[2], 16);
+      var b = parseInt(hex[3], 16);
+      var rgb = r + ", " + g + ", " + b;
       var alpha = MARKER_ALPHA[color.toLowerCase()] || DEFAULT_MARKER_ALPHA;
+      var autoSolid = blendOnWhite(r, g, b, alpha[0]);
+      var chosenSolid = blendOnWhite(r, g, b, alpha[1]);
       var base = QUESTION + "[" + CURRENT_ATTR + "]";
       var locked = QUESTION + "[" + CURRENT_ATTR + '="chosen"]';
+      var sticky = " .ti-container > .title.sticky";
       text +=
         "\n" + base + " { position: relative; }" +
         "\n" + base + '::before { content: ""; position: absolute; top: 0; right: 8px; bottom: 6px; left: 8px; border-radius: 6px; background-color: rgba(' + rgb + ", " + alpha[0] + "); box-shadow: none; pointer-events: none; transition: background-color 120ms ease-out, box-shadow 120ms ease-out; }" +
         "\n" + locked + "::before { background-color: rgba(" + rgb + ", " + alpha[1] + "); box-shadow: inset 0 0 0 1px rgba(" + rgb + ", " + alpha[2] + "); }" +
-        "\n@media (prefers-reduced-motion: reduce) { " + base + "::before { transition: none; } }";
+        "\n" + base + sticky + " { background-color: rgb(" + autoSolid + "); border-top-left-radius: 4px; border-top-right-radius: 4px; box-shadow: none; transition: background-color 120ms ease-out, box-shadow 120ms ease-out; }" +
+        "\n" + locked + sticky + " { background-color: rgb(" + chosenSolid + "); box-shadow: inset 0 1px 0 0 rgba(" + rgb + ", " + alpha[2] + "); }" +
+        "\n@media (prefers-reduced-motion: reduce) { " + base + "::before, " + base + sticky + " { transition: none; } }";
     }
     try {
       if (!style) {

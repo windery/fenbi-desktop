@@ -78,11 +78,12 @@
 
 包装层在粉笔页面上只画这一样东西：在当前题（`<app-ti data-fenbi-current>`）里铺一层极淡的浅色衬底，锁定时再加一根极细的圆角内边线。考公做题高度紧张，它的视觉权重保持为整个画面里最弱的一层（弱于题干文字、选项控件和全部划词标记）：余光能感觉到当前是哪道题，正眼看题时不抢视线。只做浅色。
 
-- **位置与画法**：保持粉笔页面 DOM 不变，只在 `app-ti[data-fenbi-current]` 设 `position: relative`，用伪元素 `::before` 绘制（`position: absolute; pointer-events: none;`），不占布局高度、不挪动页面元素。四边显式写 `top: 0; right: 8px; bottom: 6px; left: 8px;`、圆角 `6px`（同控件圆角）：左右缩进 `8px` 落在粉笔白卡片（`div.questions-single-container`，带 `overflow: hidden`）安全区内，不被裁切；底缩 `6px` 在材料题 `0px` 间距连续小题之间留出白隙。颜色一律用固定 `rgba(...)` 写出，兼容支持的旧 WebKit（含 macOS 10.15）。
+- **位置与画法**：保持粉笔页面 DOM 不变，只在 `app-ti[data-fenbi-current]` 设 `position: relative`，用伪元素 `::before` 绘制（`position: absolute; pointer-events: none;`），不占布局高度、不挪动页面元素。四边显式写 `top: 0; right: 8px; bottom: 6px; left: 8px;`、圆角 `6px`（同控件圆角）：左右缩进 `8px` 落在粉笔白卡片（`div.questions-single-container`，带 `overflow: hidden`）安全区内，不被裁切；底缩 `6px` 在材料题 `0px` 间距连续小题之间留出白隙。颜色一律用固定 `rgba(...)`（及纯白预混合 `rgb(...)`）写出，兼容支持的旧 WebKit（含 macOS 10.15）。
+- **材料题吸顶标题栏**：真实材料题页的小题标题栏 `app-ti .ti-container > .title.sticky` 自带不透明白底（`z-index: 110`），会盖住 `::before` 顶部。当前题状态同步作用到 `app-ti[data-fenbi-current] .ti-container > .title.sticky`：背景按白底（`255`）预混合为不透明实色 `rgb(...)`（吸顶滚动时防止下方题干透出），顶角收为 `4px` 圆角以贴合 `::before` 的 `6px` 外圆角，跟随态无边线（`box-shadow: none`），锁定态用 `box-shadow: inset 0 1px 0 0 rgba(...)` 补齐顶边 `1px` 细实线。不占用 `app-ti::after`（粉笔用于题间分隔线），关掉开关后标题栏完全恢复原样。
 - **两种状态（不靠文字一眼可分）**：
   - **跟随（`data-fenbi-current="auto"`）**：只铺一层极淡衬底，无边线（`box-shadow: none`），无光晕。
   - **锁定（`data-fenbi-current="chosen"`）**：衬底略实极微一格，配唯一一根 `1px` 低饱和圆角内细实线（`box-shadow: inset 0 0 0 1px rgba(...)`），无光晕（细实线与光晕只取细实线，不叠加）。
-- **动效**：两态切换只做 `transition: background-color 120ms ease-out, box-shadow 120ms ease-out`；`@media (prefers-reduced-motion: reduce)` 下设 `transition: none` 直接切换。
+- **动效**：`::before` 与材料题 `.title.sticky` 的两态切换均只做 `transition: background-color 120ms ease-out, box-shadow 120ms ease-out`；`@media (prefers-reduced-motion: reduce)` 下两者均设 `transition: none` 直接切换。
 - **开关与关闭态**：沿用现有开关「标出当前题」（配置键 `shortcuts.currentBox`，默认开）和 4 种预设色（配置键 `shortcuts.currentColor`，默认蓝 `#285fb8`），底层配置键保持不变。关掉「标出当前题」（或关掉题目快捷键总开关 `shortcuts.question`）后移除 `data-fenbi-current`，页面上什么都不画。
 
 4 种预设色按浅底感知等响校准，使蓝、绿、橙、紫在画面里保持同等安静（若校验通过的 `#rrggbb` 不在预设表内，按默认蓝的透明度 `0.032` / `0.042` / `0.24` 套用）：
@@ -92,7 +93,7 @@
 | 蓝（默认） | `#285fb8`（`40, 95, 184`） | `rgba(40, 95, 184, 0.032)`（白底实显 `#f8fafd`） | 无 / 无 | `rgba(40, 95, 184, 0.042)`（白底实显 `#f6f8fc`） | `rgba(40, 95, 184, 0.24)`（实显 `#c5d3ec`） | 无 |
 | 绿 | `#2b8a3e`（`43, 138, 62`） | `rgba(43, 138, 62, 0.034)`（白底实显 `#f8fbf8`） | 无 / 无 | `rgba(43, 138, 62, 0.044)`（白底实显 `#f6faf7`） | `rgba(43, 138, 62, 0.24)`（实显 `#c5dfcb`） | 无 |
 | 橙 | `#e8590c`（`232, 89, 12`） | `rgba(232, 89, 12, 0.028)`（白底实显 `#fefaf8`） | 无 / 无 | `rgba(232, 89, 12, 0.036)`（白底实显 `#fef9f6`） | `rgba(232, 89, 12, 0.21)`（实显 `#f9d7c5`） | 无 |
-| 紫 | `#7048e8`（`112, 72, 232`） | `rgba(112, 72, 232, 0.026)`（白底实显 `#fbfafe`） | 无 / 无 | `rgba(112, 72, 232, 0.034)`（白底实显 `#faf9fe`） | `rgba(112, 72, 232, 0.18)`（实显 `#e1d9fa`） | 无 |
+| 紫 | `#7048e8`（`112, 72, 232`） | `rgba(112, 72, 232, 0.032)`（白底实显 `#faf9fe`） | 无 / 无 | `rgba(112, 72, 232, 0.034)`（白底实显 `#faf9fe`） | `rgba(112, 72, 232, 0.18)`（实显 `#e1d9fa`） | 无 |
 
 ## 颜色和字
 

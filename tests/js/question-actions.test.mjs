@@ -241,39 +241,155 @@ test("WP-165 页面脚本造的点击（isTrusted 为 false）挪不动当前题
   assert.equal(qs[2].buttons.draft.clicks, 0);
 });
 
-test("WP-165 / WP-179 当前题标识（B 弱化版）：跟随态仅极淡衬底无边线，锁定态加深衬底并加 1px 圆角内细实线无光晕；4 色按表用对透明度；关掉开关不留任何当前题样式", async () => {
+test("WP-165 / WP-179 / WP-198 当前题标识（B 弱化版 + 材料题吸顶标题栏）：跟随态仅极淡衬底无边线，锁定态加深衬底并加 1px 圆角内细实线无光晕；吸顶标题栏同步不透明实色并补齐顶边细线；4 色按表用对透明度；关掉开关不留任何当前题样式", async () => {
   const env = await bootPage({ url: SOLUTION });
   const qs = readingPage(env);
   env.advance(400); // 题目画出来不发滚动事件：定时看一眼时把标识画上
   assert.deepEqual(boxes(qs), [null, "auto", null]);
   const style = () => env.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "question-actions");
 
+  const parseDecls = (body) =>
+    body
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((item) => {
+        const colon = item.indexOf(":");
+        assert.ok(colon > 0, `合法 CSS 声明：${item}`);
+        return [item.slice(0, colon).trim().toLowerCase(), item.slice(colon + 1).trim()];
+      });
+
+  // 解析顶层规则与 @media (...) 块内规则，按层叠先后保留每条声明，防止后置覆盖（如追加 box-shadow: none）绕过断言。
+  const parseSheet = (css) => {
+    const top = [];
+    const media = [];
+    let i = 0;
+    const readBlock = (src, start) => {
+      let depth = 1;
+      let j = start;
+      while (j < src.length && depth > 0) {
+        if (src[j] === "{") depth++;
+        else if (src[j] === "}") depth--;
+        j++;
+      }
+      assert.equal(depth, 0, "CSS 花括号配对");
+      return [src.slice(start, j - 1), j];
+    };
+    const pushRule = (target, selText, body) => {
+      const decls = parseDecls(body);
+      for (const selector of selText.split(",").map((s) => s.trim()).filter(Boolean)) {
+        target.push({ selector, decls });
+      }
+    };
+    while (i < css.length) {
+      while (i < css.length && /\s/.test(css[i])) i++;
+      if (i >= css.length) break;
+      const open = css.indexOf("{", i);
+      assert.ok(open > i, "CSS 规则头完整");
+      const header = css.slice(i, open).trim();
+      const [body, next] = readBlock(css, open + 1);
+      i = next;
+      if (header.startsWith("@media")) {
+        const inner = [];
+        let k = 0;
+        while (k < body.length) {
+          while (k < body.length && /\s/.test(body[k])) k++;
+          if (k >= body.length) break;
+          const innerOpen = body.indexOf("{", k);
+          assert.ok(innerOpen > k, "@media 内规则头完整");
+          const innerSel = body.slice(k, innerOpen).trim();
+          const [innerBody, innerNext] = readBlock(body, innerOpen + 1);
+          k = innerNext;
+          pushRule(inner, innerSel, innerBody);
+        }
+        media.push({ condition: header, rules: inner });
+      } else {
+        pushRule(top, header, body);
+      }
+    }
+    return { top, media };
+  };
+
+  // 按层叠顺序汇总匹配选择器列表在 prop 上的全部声明，返回最终生效值（以及声明列表）。
+  const effective = (rules, selectors, prop) => {
+    const set = new Set(selectors);
+    const values = [];
+    for (const rule of rules) {
+      if (!set.has(rule.selector)) continue;
+      for (const [k, v] of rule.decls) if (k === prop) values.push(v);
+    }
+    return { values, final: values.at(-1) };
+  };
+
+  const blend = (rgb, a) => rgb.split(",").map((n) => Math.round(255 * (1 - a) + Number(n.trim()) * a)).join(", ");
+
   const assertMarkerStyle = (rgb, [autoBg, chosenBg, chosenBorder], label) => {
     const css = style().textContent;
-    assert.match(css, /^app-ti \{ scroll-margin-top: 72px; \}/, `${label}：保留 TOP_GAP 滚动留空`);
-    assert.match(css, /app-ti\[data-fenbi-current\] \{ position: relative; \}/, `${label}：仅在当前题上设定位上下文`);
-    const autoRule = css.match(/app-ti\[data-fenbi-current\]::before \{([^}]+)\}/)?.[1];
-    assert.ok(autoRule, `${label}：有跟随态 ::before 规则`);
-    assert.match(autoRule, /content: "";/, `${label}：伪元素内容`);
-    assert.match(autoRule, /position: absolute;/, `${label}：绝对定位不占布局高度`);
-    assert.match(autoRule, /top: 0; right: 8px; bottom: 6px; left: 8px;/, `${label}：显式四边安全区`);
-    assert.match(autoRule, /border-radius: 6px;/, `${label}：6px 圆角`);
-    assert.ok(autoRule.includes(`background-color: rgba(${rgb}, ${autoBg});`), `${label}：跟随态衬底透明度 ${autoBg}`);
-    assert.match(autoRule, /box-shadow: none;/, `${label}：跟随态不画边线`);
-    assert.doesNotMatch(autoRule, /inset 0 0 0 1px/, `${label}：跟随态不得出现内细边线`);
-    assert.match(autoRule, /pointer-events: none;/, `${label}：不拦截点击`);
-    assert.match(autoRule, /transition: background-color 120ms ease-out, box-shadow 120ms ease-out;/, `${label}：120ms 平滑过渡`);
+    const { top, media } = parseSheet(css);
+    const base = "app-ti[data-fenbi-current]";
+    const baseBefore = `${base}::before`;
+    const chosenBefore = 'app-ti[data-fenbi-current="chosen"]::before';
+    const baseSticky = `${base} .ti-container > .title.sticky`;
+    const chosenSticky = 'app-ti[data-fenbi-current="chosen"] .ti-container > .title.sticky';
+    const autoSolid = blend(rgb, autoBg);
+    const chosenSolid = blend(rgb, chosenBg);
 
-    const chosenRule = css.match(/app-ti\[data-fenbi-current="chosen"\]::before \{([^}]+)\}/)?.[1];
-    assert.ok(chosenRule, `${label}：有锁定态 ::before 规则`);
-    assert.ok(chosenRule.includes(`background-color: rgba(${rgb}, ${chosenBg});`), `${label}：锁定态衬底透明度 ${chosenBg}`);
-    assert.ok(
-      chosenRule.includes(`box-shadow: inset 0 0 0 1px rgba(${rgb}, ${chosenBorder});`),
-      `${label}：锁定态仅有 1px 内细边线、无外光晕（透明度 ${chosenBorder}）`,
+    assert.equal(effective(top, ["app-ti"], "scroll-margin-top").final, "72px", `${label}：保留 TOP_GAP 滚动留空`);
+    assert.equal(effective(top, [base], "position").final, "relative", `${label}：仅在当前题上设定位上下文`);
+
+    // ::before 跟随态（auto）最终生效值
+    assert.equal(effective(top, [baseBefore], "content").final, '""', `${label}：伪元素内容`);
+    assert.equal(effective(top, [baseBefore], "position").final, "absolute", `${label}：绝对定位不占布局高度`);
+    assert.equal(effective(top, [baseBefore], "top").final, "0", `${label}：显式 top`);
+    assert.equal(effective(top, [baseBefore], "right").final, "8px", `${label}：显式 right`);
+    assert.equal(effective(top, [baseBefore], "bottom").final, "6px", `${label}：显式 bottom`);
+    assert.equal(effective(top, [baseBefore], "left").final, "8px", `${label}：显式 left`);
+    assert.equal(effective(top, [baseBefore], "border-radius").final, "6px", `${label}：6px 圆角`);
+    assert.equal(effective(top, [baseBefore], "background-color").final, `rgba(${rgb}, ${autoBg})`, `${label}：跟随态衬底透明度 ${autoBg}`);
+    assert.equal(effective(top, [baseBefore], "box-shadow").final, "none", `${label}：跟随态不画边线`);
+    assert.equal(effective(top, [baseBefore], "pointer-events").final, "none", `${label}：不拦截点击`);
+    assert.equal(effective(top, [baseBefore], "transition").final, "background-color 120ms ease-out, box-shadow 120ms ease-out", `${label}：120ms 平滑过渡`);
+
+    // ::before 锁定态（chosen）层叠后的最终生效值（WP-194 第 3 条：后置 box-shadow: none 必被拦住）
+    assert.equal(effective(top, [baseBefore, chosenBefore], "background-color").final, `rgba(${rgb}, ${chosenBg})`, `${label}：锁定态衬底透明度 ${chosenBg}`);
+    const chosenBoxShadow = effective(top, [baseBefore, chosenBefore], "box-shadow");
+    assert.equal(chosenBoxShadow.final, `inset 0 0 0 1px rgba(${rgb}, ${chosenBorder})`, `${label}：锁定态最终生效的边线为 1px 内细实线（透明度 ${chosenBorder}）`);
+    assert.deepEqual(
+      effective(top, [chosenBefore], "box-shadow").values,
+      [`inset 0 0 0 1px rgba(${rgb}, ${chosenBorder})`],
+      `${label}：锁定态 ::before 仅一条 box-shadow 声明，无后置覆盖`,
     );
 
-    assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ app-ti\[data-fenbi-current\]::before \{ transition: none; \} \}/, `${label}：遵守减少动态效果`);
-    // 硬护栏：禁用旧 outline / dashed / color-mix / :has / inset 简写
+    // 材料题吸顶标题栏 .title.sticky（WP-196 / WP-198）：不透明预混合实色 + 锁定态补齐顶边细线
+    assert.equal(effective(top, [baseSticky], "background-color").final, `rgb(${autoSolid})`, `${label}：吸顶标题栏跟随态用不透明预混合实色`);
+    assert.doesNotMatch(effective(top, [baseSticky], "background-color").final, /^rgba\(/, `${label}：吸顶标题栏跟随态必须不透明，滚动不透字`);
+    assert.equal(effective(top, [baseSticky], "border-top-left-radius").final, "4px", `${label}：吸顶标题栏左上圆角贴合 6px 外框`);
+    assert.equal(effective(top, [baseSticky], "border-top-right-radius").final, "4px", `${label}：吸顶标题栏右上圆角贴合 6px 外框`);
+    assert.equal(effective(top, [baseSticky], "box-shadow").final, "none", `${label}：吸顶标题栏跟随态无顶边细线`);
+    assert.equal(effective(top, [baseSticky], "transition").final, "background-color 120ms ease-out, box-shadow 120ms ease-out", `${label}：吸顶标题栏 120ms 过渡`);
+
+    assert.equal(effective(top, [baseSticky, chosenSticky], "background-color").final, `rgb(${chosenSolid})`, `${label}：吸顶标题栏锁定态用不透明预混合实色`);
+    assert.doesNotMatch(effective(top, [baseSticky, chosenSticky], "background-color").final, /^rgba\(/, `${label}：吸顶标题栏锁定态必须不透明`);
+    assert.equal(
+      effective(top, [baseSticky, chosenSticky], "box-shadow").final,
+      `inset 0 1px 0 0 rgba(${rgb}, ${chosenBorder})`,
+      `${label}：吸顶标题栏锁定态最终生效为顶边 1px 内细实线`,
+    );
+    assert.deepEqual(
+      effective(top, [chosenSticky], "box-shadow").values,
+      [`inset 0 1px 0 0 rgba(${rgb}, ${chosenBorder})`],
+      `${label}：吸顶标题栏锁定态仅一条 box-shadow 声明，无后置覆盖`,
+    );
+
+    // 减少动态效果同时关掉 ::before 与吸顶标题栏过渡
+    const reducedRules = media
+      .filter((m) => m.condition === "@media (prefers-reduced-motion: reduce)")
+      .flatMap((m) => m.rules);
+    assert.equal(effective(reducedRules, [baseBefore], "transition").final, "none", `${label}：::before 遵守减少动态效果`);
+    assert.equal(effective(reducedRules, [baseSticky], "transition").final, "none", `${label}：吸顶标题栏遵守减少动态效果`);
+
+    // 硬护栏：不占用 app-ti::after（粉笔题间分隔线）及禁用旧 outline / dashed / color-mix / :has / inset 简写
+    assert.doesNotMatch(css, /::after/, `${label}：不得占用 app-ti::after 或标题栏 ::after`);
     assert.doesNotMatch(css, /color-mix/, `${label}：兼容 macOS 10.15 不用 color-mix`);
     assert.doesNotMatch(css, /dashed/, `${label}：不再使用虚线`);
     assert.doesNotMatch(css, /\boutline\b/, `${label}：不再使用 outline`);
@@ -281,14 +397,16 @@ test("WP-165 / WP-179 当前题标识（B 弱化版）：跟随态仅极淡衬�
     assert.doesNotMatch(css, /\binset\s*:/, `${label}：不用 inset 简写`);
   };
 
-  // 默认蓝
+  // 默认蓝（并锁定预混合实色精确值）
   assertMarkerStyle("40, 95, 184", [0.032, 0.042, 0.24], "默认蓝");
+  assert.ok(style().textContent.includes("background-color: rgb(248, 250, 253);"), "默认蓝 auto 实色 #f8fafd");
+  assert.ok(style().textContent.includes("background-color: rgb(246, 248, 252);"), "默认蓝 chosen 实色 #f6f8fc");
 
-  // 其余 3 种预设色各自按表校准透明度
+  // 其余 3 种预设色各自按表校准透明度（WP-198：紫 auto 提至 0.032，其余三色不动）
   for (const [hex, rgb, alphas, name] of [
     ["#2b8a3e", "43, 138, 62", [0.034, 0.044, 0.24], "绿"],
     ["#e8590c", "232, 89, 12", [0.028, 0.036, 0.21], "橙"],
-    ["#7048e8", "112, 72, 232", [0.026, 0.034, 0.18], "紫"],
+    ["#7048e8", "112, 72, 232", [0.032, 0.034, 0.18], "紫"],
     ["#E8590C", "232, 89, 12", [0.028, 0.036, 0.21], "大写橙"],
     ["#123456", "18, 52, 86", [0.032, 0.042, 0.24], "表外合法颜色回落蓝色透明度"],
   ]) {
@@ -306,9 +424,10 @@ test("WP-165 / WP-179 当前题标识（B 弱化版）：跟随态仅极淡衬�
   pick(env, qs[1].text);
   assert.deepEqual(boxes(qs), [null, "chosen", null], "点了立刻挪过去进入锁定态");
 
-  // 关掉「标出当前题」：属性清掉、样式里不留任何当前题标识规则
+  // 关掉「标出当前题」：属性清掉、样式里不留任何当前题标识规则（含材料题吸顶标题栏规则）
   env.applySettings(withShortcuts({ currentBox: false }));
   assert.deepEqual(boxes(qs), [null, null, null]);
+  assert.doesNotMatch(style().textContent, /title\.sticky/, "关掉开关后不留材料题吸顶标题栏规则");
   assert.equal(style().textContent, "app-ti { scroll-margin-top: 72px; }", "关掉开关后不留任何当前题标识样式");
   // 重开后恢复锁定态与标识样式
   env.applySettings(withShortcuts({ currentBox: true }));
