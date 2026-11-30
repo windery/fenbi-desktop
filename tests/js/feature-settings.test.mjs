@@ -361,7 +361,7 @@ test("每个控件都有名字（读屏）：指向它那一行的名称或页�
   assert.equal(changed.cap("collect").getAttribute("aria-label"), "「收藏」的快捷键，现在是 Shift S，已改过。点一下重新设置");
 });
 
-test("快捷键页分三节：做题（8 个题目键、当前题标识设置和快捷键提示开关）、划词标记（5 个键 + 右键删除、⇧右键换色两行只读）、通用（工具栏 6 个 + 关闭弹窗）", async () => {
+test("快捷键页分三节：做题（8 个题目键、「标出当前题」+「颜色」和快捷键提示开关）、划词标记（5 个键 + 右键删除、⇧右键换色两行只读）、通用（工具栏 6 个 + 关闭弹窗）", async () => {
   const sections = (env) => env.all(".fenbi-kb-sec").map((section) => [
     section.querySelector("h3").textContent,
     env.within(section, ".fenbi-kb-row").map((li) => [env.one(li, ".fenbi-kb-name").textContent, env.one(li, ".fenbi-keycap")?.textContent ?? (env.one(li, ".fenbi-switch") ? "开关" : "色块")]),
@@ -369,7 +369,7 @@ test("快捷键页分三节：做题（8 个题目键、当前题标识设置和
   const env = await bootFeatures();
   env.go("keys");
   assert.deepEqual(sections(env), [
-    ["做题", [["收藏", "S"], ["写笔记", "N"], ["草稿", "D"], ["标记本题", "M"], ["展开解析", "E"], ["上一题", "K"], ["下一题", "J"], ["答题卡", "A"], ["标出当前题", "开关"], ["框的颜色", "色块"], ["做题时隐藏快捷键提示", "开关"]]],
+    ["做题", [["收藏", "S"], ["写笔记", "N"], ["草稿", "D"], ["标记本题", "M"], ["展开解析", "E"], ["上一题", "K"], ["下一题", "J"], ["答题卡", "A"], ["标出当前题", "开关"], ["颜色", "色块"], ["做题时隐藏快捷键提示", "开关"]]],
     ["划词标记", [["显示标记", "V"], ["切换颜色", "C"], ["标记选中文字", "H"], ["清除本题标记", "⇧⌫"], ["撤销标记", "⌘Z"], ["删除标记", "右键"], ["标记换色", "⇧右键"]]],
     ["通用", [["后退", "⌘["], ["前进", "⌘]"], ["刷新", "⌘R"], ["回题库", "⇧⌘["], ["工具栏", "⇧⌘B"], ["设置", "⌘,"], ["关闭弹窗", "Esc"]]],
   ]);
@@ -493,7 +493,7 @@ test("做题快捷键关掉：8 个题目键变灰，「关闭弹窗」有自己
   for (const id of TOOLBAR_KEYS) assert.equal(env.keyState(id), "亮", id);
 });
 
-test("WP-165「标出当前题」和「框的颜色」：默认开、蓝色；拨了、换色就存；框关着时颜色变灰，做题快捷键关着时两行都变灰；搜得到，按键查找时不出现", async () => {
+test("WP-165 / WP-179「标出当前题」和「颜色」：默认开、蓝色；拨了、换色就存；关着时颜色变灰，做题快捷键关着时两行都变灰；搜得到，按键查找时不出现", async () => {
   const env = await bootFeatures();
   env.go("keys");
   const on = () => env.all(".fenbi-current-on")[0];
@@ -508,7 +508,10 @@ test("WP-165「标出当前题」和「框的颜色」：默认开、蓝色；�
   same(list.at(-3), row());
   same(list.at(-2), colorRow());
   assert.equal(env.one(row(), "label").getAttribute("for"), on().getAttribute("id"), "点名称等于拨开关");
-  assert.equal(env.one(colorRow(), ".fenbi-current-colors").getAttribute("role"), "radiogroup");
+  const group = env.one(colorRow(), ".fenbi-current-colors");
+  assert.equal(group.getAttribute("role"), "radiogroup");
+  assert.equal(group.getAttribute("aria-label"), "当前题颜色");
+  assert.equal(group.getAttribute("aria-labelledby"), null, "不用 aria-labelledby 盖掉 aria-label");
 
   chips()[2].click();
   await settle();
@@ -522,7 +525,7 @@ test("WP-165「标出当前题」和「框的颜色」：默认开、蓝色；�
   changeTo(on(), false);
   await settle();
   assert.equal(env.saved.at(-1).shortcuts.currentBox, false);
-  assert.ok(chips().every((chip) => greyedOut(chip)) && !hidden(colorRow()), "框关着时颜色原地变灰");
+  assert.ok(chips().every((chip) => greyedOut(chip)) && !hidden(colorRow()), "「标出当前题」关着时颜色原地变灰");
   assert.ok(!greyedOut(on()), "开关自己能拨回来");
   changeTo(on(), true);
   await settle();
@@ -535,9 +538,9 @@ test("WP-165「标出当前题」和「框的颜色」：默认开、蓝色；�
 
   // WP-170 建议：两行是一组，搜到哪一行都两行一起出来（只看到灰掉的色块却找不到开关就不知道怎么办）
   typeInto(env.query, "当前题");
-  assert.deepEqual(env.visibleKeyRows(), ["标出当前题", "框的颜色"]);
-  typeInto(env.query, "框");
-  assert.deepEqual(env.visibleKeyRows(), ["标出当前题", "框的颜色"]);
+  assert.deepEqual(env.visibleKeyRows(), ["标出当前题", "颜色"]);
+  typeInto(env.query, "颜色");
+  assert.deepEqual(env.visibleKeyRows(), ["标出当前题", "颜色", "切换颜色"]);
   typeInto(env.query, "");
   env.lookup.click();
   press(env, { code: "KeyE", key: "e" });
@@ -550,7 +553,7 @@ test("WP-165「标出当前题」和「框的颜色」：默认开、蓝色；�
   assert.deepEqual(off.within(off.all(".fenbi-kb-current-color")[0], ".fenbi-chip").filter((c) => c.getAttribute("aria-checked") === "true").map((c) => c.getAttribute("aria-label")), ["紫"]);
 });
 
-test("WP-170 「框的颜色」照设计规范画：间距 4 的倍数、不用裸色值、变灰不靠整块变淡；整行点不了就没有手型和悬停底色；色块和预设弹层同尺寸", () => {
+test("WP-170 当前题「颜色」照设计规范画：间距 4 的倍数、不用裸色值、变灰不靠整块变淡；整行点不了就没有手型和悬停底色；色块和预设弹层同尺寸", () => {
   const css = readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar/toolbar.css"), "utf8");
   const rule = (selector) => {
     const at = css.indexOf(selector + " {");

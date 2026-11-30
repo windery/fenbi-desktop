@@ -74,9 +74,9 @@ pub struct Solution {
 pub struct Shortcuts {
     /// 题目快捷键（收藏、草稿、笔记…，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）总开关。
     pub question: bool,
-    /// 在粉笔页面上用一个框标出当前题（题目快捷键作用的那道，WP-165）。
+    /// 在粉笔页面上标出当前题（题目快捷键作用的那道，WP-165 / WP-179）。
     pub current_box: bool,
-    /// 当前题那个框的颜色，只能是 [`CURRENT_COLORS`] 里的一种（拼进页面样式，不收别的写法）。
+    /// 当前题标识的颜色，只能是 [`CURRENT_COLORS`] 里的一种（拼进页面样式，不收别的写法）。
     pub current_color: String,
     /// 练习、背题时收起提示中的快捷键，保留操作结果。
     pub hide_practice_key_hints: bool,
@@ -94,7 +94,7 @@ pub struct Keys {
 }
 
 pub const DEFAULT_COLORS: [&str; 3] = ["#ffd8a8", "#c3f0c8", "#ffc9de"];
-/// 当前题框的颜色：蓝、绿、橙、紫（和设置页面 feature-settings.js 的 CURRENT_COLORS 同一组，测试锁住）。
+/// 当前题标识颜色：蓝、绿、橙、紫（和设置页面 feature-settings.js 的 CURRENT_COLORS 同一组，测试锁住）。
 pub const CURRENT_COLORS: [&str; 4] = ["#285fb8", "#2b8a3e", "#e8590c", "#7048e8"];
 pub const LEFT_PERCENT: (u32, u32) = (30, 70);
 pub const MIN_WIDTH: (u32, u32) = (960, 2560);

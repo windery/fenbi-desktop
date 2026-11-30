@@ -42,10 +42,10 @@
   var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar", "page"]]];
   /* 划词标记的鼠标操作：快捷键页「划词标记」一节里两行只读的。 */
   var MOUSE = [["删除标记", false], ["标记换色", true]];
-  /* 「做题」一节末尾两行：当前题的框（shortcuts.currentBox）和框的颜色（shortcuts.currentColor，WP-165）。
+  /* 「做题」一节题目快捷键之后的两行（节末另有「做题时隐藏快捷键提示」）：当前题标识开关（shortcuts.currentBox）和颜色（shortcuts.currentColor，WP-165 / WP-179）。
    * 颜色和 settings.rs 的 CURRENT_COLORS 同一组（Rust 测试锁住）。 */
   var CURRENT_BOX = "标出当前题";
-  var CURRENT_COLOR = "框的颜色";
+  var CURRENT_COLOR = "颜色";
   var CURRENT_COLORS = [["#285fb8", "蓝"], ["#2b8a3e", "绿"], ["#e8590c", "橙"], ["#7048e8", "紫"]];
   var DONE_MS = 12000;
   var INFO_MS = 5000;
@@ -879,8 +879,8 @@
       ui.keyRows[item.id] = { item: item, li: li, name: name, hint: hint, reset: reset, cap: cap, note: where, list: list };
     }
 
-    /* 「做题」一节末尾：在粉笔页面上用框标出当前题（question-actions.js 的 currentQuestion），和框的颜色。
-     * 名称是 <label>，点名称等于拨开关。做题快捷键关着时两行都变灰；框关着时颜色那行变灰。 */
+    /* 「做题」一节题目快捷键之后（节末另有「做题时隐藏快捷键提示」）：在粉笔页面上标出当前题（question-actions.js 的 currentQuestion），和颜色。
+     * 名称是 <label>，点名称等于拨开关。做题快捷键关着时两行都变灰；「标出当前题」关着时颜色那行变灰。 */
     function currentRows(list) {
       var li = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-current"));
       var line = li.appendChild(el("div", "fenbi-kb-line"));
@@ -894,11 +894,10 @@
       });
       var colorLi = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-current-color"));
       var colorLine = colorLi.appendChild(el("div", "fenbi-kb-line"));
-      var colorName = colorLine.appendChild(el("span", "fenbi-kb-name", CURRENT_COLOR));
-      colorName.setAttribute("id", nextId());
+      colorLine.appendChild(el("span", "fenbi-kb-name", CURRENT_COLOR));
       var group = colorLine.appendChild(el("div", "fenbi-chips fenbi-current-colors"));
       group.setAttribute("role", "radiogroup");
-      named(group, colorName);
+      group.setAttribute("aria-label", "当前题颜色");
       var chips = CURRENT_COLORS.map(function (entry) {
         var chip = group.appendChild(button("", "fenbi-chip", function () {
           if (settings.shortcuts.currentColor === entry[0]) return;
