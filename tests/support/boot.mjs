@@ -29,7 +29,11 @@ export async function bootToolbar(options = {}) {
   return boot({ toolbar: true, invoke: () => Promise.resolve([0, false]), ...options });
 }
 
-/** 按一下键。默认是用户真的按的（isTrusted: true）；页面脚本 dispatchEvent 造的事件传 { isTrusted: false }。 */
+/**
+ * 按一下键，按浏览器真实的事件顺序调用 keydown 监听：window 捕获 → document 捕获 → 目标的祖先捕获 → 目标
+ * → 目标的祖先冒泡 → document 冒泡 → window 冒泡；stopPropagation 在当前对象的监听跑完后停，stopImmediatePropagation 立刻停。
+ * 默认是用户真的按的（isTrusted: true）；页面脚本 dispatchEvent 造的事件传 { isTrusted: false }。
+ */
 export function press(env, partial) {
   const event = {
     isTrusted: true,
@@ -41,9 +45,36 @@ export function press(env, partial) {
     stopPropagation() {
       event.propagationStopped = true;
     },
+    immediatePropagationStopped: false,
+    stopImmediatePropagation() {
+      event.propagationStopped = true;
+      event.immediatePropagationStopped = true;
+    },
     ...partial,
   };
-  env.window.dispatch("keydown", event);
+  const chain = [];
+  for (let el = event.target; el && el.nodeType === 1; el = el.parentNode) chain.push(el);
+  const [target, ...ancestors] = chain;
+  const of = (node) => node.listeners.keydown ?? [];
+  const steps = [
+    [env.window, (l) => l.capture],
+    [env.document, (l) => l.capture],
+    ...ancestors.reverse().map((el) => [el, (l) => l.capture]),
+    ...(target ? [[target, (l) => l.capture], [target, (l) => !l.capture]] : []),
+    ...ancestors.reverse().map((el) => [el, (l) => !l.capture]),
+    [env.document, (l) => !l.capture],
+    [env.window, (l) => !l.capture],
+  ];
+  for (let i = 0; i < steps.length; i++) {
+    const [node, phase] = steps[i];
+    for (const listener of of(node).filter(phase)) {
+      listener(event);
+      if (event.immediatePropagationStopped) return event;
+    }
+    // 目标上的捕获和冒泡监听是同一站，stopPropagation 不拦它们之间。
+    const sameTarget = target && node === target && steps[i + 1]?.[0] === target;
+    if (event.propagationStopped && !sameTarget) return event;
+  }
   return event;
 }
 

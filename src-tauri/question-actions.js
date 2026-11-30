@@ -217,7 +217,7 @@
    * 题目快捷键在捕获阶段先看一眼（站点在做题页不处理这些字母）；Esc 在冒泡阶段最后看：站点的放大图等自己处理了 Esc
    * （preventDefault）就不重复关。 */
   function onKeyDown(e) {
-    if (!e.isTrusted || e.defaultPrevented || e.isComposing || !source.ready()) return;
+    if (!e.isTrusted || KEYS.handled(e) || e.isComposing || !source.ready()) return;
     var current = settings();
     if (!current.shortcuts || !current.shortcuts.question) return;
     var keys = KEYS.bindings(current, MAC);
@@ -233,7 +233,7 @@
   }
 
   function onKeyDownLate(e) {
-    if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.repeat || !source.ready()) return;
+    if (!e.isTrusted || KEYS.handled(e) || e.isComposing || e.repeat || !source.ready()) return;
     var current = settings();
     if (!current.shortcuts || !current.shortcuts.escape) return;
     var keys = KEYS.bindings(current, MAC);

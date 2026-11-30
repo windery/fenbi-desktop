@@ -883,7 +883,7 @@
 
   /* 只认用户真的按的键：页面脚本造的键盘事件不能借划词去清本题、隐藏或改存档。 */
   function onKeyDown(e) {
-    if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.repeat) return;
+    if (!e.isTrusted || KEYS.handled(e) || e.isComposing || e.repeat) return;
     sync();
     if (!active() || typing(e) || inLayer(e.target) || inLayer(document.activeElement)) return;
     if (KEYS.hits(e, MAC ? "Meta+KeyC" : "Ctrl+KeyC")) {

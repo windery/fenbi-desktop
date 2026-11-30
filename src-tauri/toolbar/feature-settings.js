@@ -794,6 +794,11 @@
       entries(["toolbar"]).forEach(function (item) {
         recorder(bar, item, "toolbar");
       });
+      ui.browserKeysOn = toggle(bar, "屏蔽浏览器自带按键", "没在打字时按 Backspace 不后退；刷新、打印、保存网页等键不响应。打字时删字、跳行首尾照常", function (s) {
+        return s.shortcuts.blockBrowserKeys;
+      }, function (s, on) {
+        s.shortcuts.blockBrowserKeys = on;
+      }, "toolbar");
       var resetAll = row(bar, "");
       ui.resetAllLine = resetAll.line;
       ui.resetAllName = resetAll.label;
@@ -838,7 +843,7 @@
       if (supported) ui.markOn.input.removeAttribute("disabled");
       else ui.markOn.input.setAttribute("disabled", "");
       ui.markOn.sub.textContent = supported ? helpText(h, current) : "当前系统的网页组件版本较低，暂不支持划词标记";
-      [ui.review, ui.splitOn, ui.questionOn, ui.escapeOn].forEach(function (item) {
+      [ui.review, ui.splitOn, ui.questionOn, ui.escapeOn, ui.browserKeysOn].forEach(function (item) {
         item.input.checked = item.read(settings);
       });
       [ui.mode, ui.expand].forEach(function (item) {

@@ -246,7 +246,8 @@ test("WP-86 建议 2 改键后整页重载：收到这个文档的第一次推�
   // initialization_script 定死在启动时：新文档一开始拿到的是旧键位（⌘R），Rust 那边已经改成了 F5
   const env = await boot({ platform: "MacIntel" });
   assert.equal(press(env, { code: "KeyR", key: "r", metaKey: true }).defaultPrevented, false, "推送之前旧键不拦");
-  assert.equal(press(env, { code: "F5", key: "F5" }).defaultPrevented, false);
+  // F5 本身是浏览器自带的强制刷新，一直被兜底拦着（WP-126）；推送之前不执行刷新动作。
+  assert.equal(press(env, { code: "F5", key: "F5" }).defaultPrevented, true);
   assert.deepEqual(env.reloads, []);
   env.applySettings(withKeys({ reload: { mac: "F5", win: "F5" } }));
   assert.equal(press(env, { code: "KeyR", key: "r", metaKey: true }).defaultPrevented, false);

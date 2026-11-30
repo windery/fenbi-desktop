@@ -567,6 +567,10 @@
     else runShortcut(action);
   }, true);
 
+  /* 浏览器自带按键（Backspace 后退、刷新、打印…）兜底屏蔽，和粉笔页面同一份规则（shortcuts.js 的 nativeBlocked）。
+   * 设置页面的录入框在上面 window 的捕获阶段先吃掉按键（录 Backspace 清空、录 F5 都不受影响）。 */
+  keys.guardNative(featureStore.confirmed);
+
   /* 设置读到、每次存下之后：工具栏按钮上的快捷键提示按新键位重画（设置页面开着时不重建它，见 render）。 */
   featureStore.listen(function () {
     if (currentState === "expanded" || currentState === "collapsed") render(currentState);

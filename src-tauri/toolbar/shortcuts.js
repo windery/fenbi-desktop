@@ -224,7 +224,68 @@
     return false;
   }
 
+  /* 浏览器自带按键（WP-126）：WebView 自己会响应、但会打断刷题的键。粉笔页面和工具栏 / 设置页面两个 WebView
+   * 都只经 guardNative() 用这一份规则，设置里「屏蔽浏览器自带按键」（shortcuts.blockBrowserKeys）关掉时全部放行。
+   *   - 编辑键：Backspace（带不带修饰键）、mac 的 ⌘← / ⌘→ 和 ⌥← / ⌥→（可加 ⇧）。没在打字时 WebKit 会拿来后退 / 前进，
+   *     打字时是删字、跳行首尾、按词移动，照常交给输入框。
+   *   - 其余打字时也拦：Windows / Linux 的 Alt+← / Alt+→（原生后退 / 前进，输入框里一样生效）；
+   *     F5 / Ctrl+F5 / Shift+F5、⌘⇧R / Ctrl+Shift+R（原生强制刷新，会绕开自定义的刷新键和笔记防离开提示）；
+   *     ⌘P / ⌘S / ⌘O（Windows / Linux 是 Ctrl）打印、保存网页、打开文件，Ctrl+U 查看源码，F7 光标浏览。
+   * ⌘F、缩放、空格翻页、剪贴板和撤销重做都不在里面。用户绑成快捷键的照常执行：guardNative 挂在 document 的捕获阶段，
+   * 晚于 window 捕获阶段的快捷键处理（工具栏、划词、题目快捷键、设置页面录入框），它们处理过的这里不再动；没人处理的
+   * （例如本题没有标记时的清本题键 ⇧⌫）才轮到这里兜底，不会漏给 WebKit。排在兜底之后的处理器（window 冒泡阶段的
+   * Esc 关弹层，改绑到 F7 / Backspace 时）用 handled(e) 判断「站点或别的处理器处理过没有」：兜底的 preventDefault 不算，
+   * 不然用户的绑定会被兜底吃掉（WP-135）。 */
+  function nativeBlocked(e, settings, mac) {
+    if (settings && settings.shortcuts && settings.shortcuts.blockBrowserKeys === false) return false;
+    var code = codeOf(e);
+    var arrow = code === "ArrowLeft" || code === "ArrowRight";
+    var ctrl = !!e.ctrlKey;
+    var alt = !!e.altKey;
+    var shift = !!e.shiftKey;
+    var meta = !!e.metaKey;
+    var editing = code === "Backspace" || (mac && arrow && !ctrl && meta !== alt);
+    if (editing) return !typing(e);
+    if (!mac && arrow && alt && !ctrl && !shift && !meta) return true;
+    if (code === "F5" || code === "F7") return true;
+    /* mac 用 ⌘、Windows / Linux 用 Ctrl；另一个修饰键和 Alt 都不能有。 */
+    var command = mac ? meta && !ctrl : ctrl && !meta;
+    if (!command || alt) return false;
+    if (shift) return code === "KeyR";
+    return code === "KeyP" || code === "KeyS" || code === "KeyO" || (!mac && code === "KeyU");
+  }
+
+  /* 只被兜底 preventDefault 过的事件：之后站点或别的处理器再 preventDefault 就从这里划掉，算它们处理过。 */
+  var guarded = new WeakSet();
+
+  /* 在这个文档上装兜底：settingsOf() 返回此刻的设置（还没读到时可以是 null，按默认的「屏蔽」）。 */
+  function guardNative(settingsOf) {
+    var mac = isMacPlatform();
+    document.addEventListener(
+      "keydown",
+      function (e) {
+        // 页面脚本造的键盘事件本来就不会触发浏览器默认动作，原样交给页面；前面已经有人处理过的不用再记。
+        if (!e.isTrusted || e.defaultPrevented || !nativeBlocked(e, settingsOf(), mac)) return;
+        var prevent = e.preventDefault;
+        prevent.call(e);
+        guarded.add(e);
+        e.preventDefault = function () {
+          guarded.delete(e);
+          prevent.call(e);
+        };
+      },
+      true
+    );
+  }
+
+  /* 按键处理器问「站点或别的处理器已经处理过这个键没有」一律用它，不直接看 defaultPrevented（有守卫测试）。 */
+  function handled(e) {
+    return !!e.defaultPrevented && !guarded.has(e);
+  }
+
   window.__fenbiKeys = {
+    guardNative: guardNative,
+    handled: handled,
     typing: typing,
     multiline: multiline,
     inLayer: inLayer,
