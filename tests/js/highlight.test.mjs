@@ -377,7 +377,7 @@ test("悬停时这一处单独登记到 hover 高亮，移开就撤掉", async (
   assert.equal(env.markCount("fenbi-mark-hover"), 0);
 });
 
-test("WP-165 做题快捷键开着时，清除本题标记清的是当前题（页面上框着的那道，question-actions.js 给的），不看鼠标；那道题开着草稿纸时不动", async () => {
+test("WP-165 做题快捷键开着时，清除本题标记清的是当前题（页面上标出的那道，question-actions.js 给的），不看鼠标；那道题开着草稿纸时不动", async () => {
   const { env, q1, q2, t1, t2 } = await practicePage();
   env.drag(t1, 0, 5, at(10, 10));
   env.drag(t2, 0, 5, at(10, 100));

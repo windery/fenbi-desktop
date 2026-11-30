@@ -801,7 +801,7 @@ fieldset:disabled .fenbi-well {
   visibility: visible;
 }
 
-/* 快捷键页「框的颜色」：4 个色块（和预设弹层同尺寸），选中的打勾（深色底上用白勾）；
+/* 快捷键页当前题「颜色」：4 个色块（和预设弹层同尺寸），选中的打勾（深色底上用白勾）；
  * 变灰照划词色块的画法换成明确的禁用颜色，不整块变淡。 */
 .fenbi-current-colors {
   gap: 8px;
@@ -818,7 +818,7 @@ fieldset:disabled .fenbi-well {
   cursor: default;
 }
 
-/* 「标出当前题」：名称撑满整行高度，整行的手型和点中范围一致；「框的颜色」是它的子项，缩进 16。 */
+/* 「标出当前题」：名称撑满整行高度，整行的手型和点中范围一致；当前题「颜色」是它的子项，缩进 16。 */
 .fenbi-kb-current .fenbi-kb-name {
   display: flex;
   align-self: stretch;
@@ -1049,7 +1049,7 @@ fieldset:disabled .fenbi-stepper {
   background: var(--hover);
 }
 
-/* 整行点不了的（只读的鼠标操作行、只有右边色块能点的「框的颜色」）：没有手型、没有整行悬停底色。 */
+/* 整行点不了的（只读的鼠标操作行、只有右边色块能点的当前题「颜色」）：没有手型、没有整行悬停底色。 */
 .fenbi-kb-off .fenbi-kb-line,
 .fenbi-kb-fixed .fenbi-kb-line,
 .fenbi-kb-current-color .fenbi-kb-line {

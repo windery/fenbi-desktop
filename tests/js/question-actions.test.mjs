@@ -67,15 +67,15 @@ function pick(env, target, trusted = true) {
   env.window.dispatch("click", { isTrusted: trusted, target, button: 0 });
 }
 
-/** 题目画出来之后，定时扫描把框画上（开着框时，按键只认用户已经看到框的那道）。 */
+/** 题目画出来之后，定时扫描把当前题标识画上（开着「标出当前题」时，按键只认用户已经看到标识的那道）。 */
 const ready = (env) => env.advance(400);
 
-/** 框现在标在哪几道题上（data-fenbi-current 的值）。 */
+/** 当前题标识现在标在哪几道题上（data-fenbi-current 的值）。 */
 const boxes = (qs) => qs.map((q) => q.ti.getAttribute("data-fenbi-current"));
 
 const collapsed = (button) => /toggle-btn-active/.test(button.className);
 
-/* ── 当前题（WP-165）：没点过题时按滚动判断，点了就是那道；题目快捷键都以它为准，框标出它 ── */
+/* ── 当前题（WP-165 / WP-179）：没点过题时按滚动判断，点了就是那道；题目快捷键都以它为准，页面上标出它 ── */
 
 /** 解析页三道题：第 1 道只剩一条边露在顶栏（72）下面，第 2 道是按滚动判断的当前题，第 3 道在下面。 */
 function readingPage(env) {
@@ -121,7 +121,7 @@ test("WP-165 点了某道题：当前题就是那道，滚动（含滚轮）不�
   env.advance(20);
   press(env, D);
   assert.equal(qs[2].buttons.draft.clicks, 2, "滚轮不作废点选");
-  // 第 3 道整个滚出屏幕（往上滚回去）：框回到按滚动判断的那道
+  // 第 3 道整个滚出屏幕（往上滚回去）：标识回到按滚动判断的那道
   qs[0].ti.rect = { top: 80, bottom: 700 };
   qs[1].ti.rect = { top: 720, bottom: 1300 };
   qs[2].ti.rect = { top: 1320, bottom: 1900 };
@@ -130,7 +130,7 @@ test("WP-165 点了某道题：当前题就是那道，滚动（含滚轮）不�
   assert.deepEqual(boxes(qs), ["auto", null, null]);
   press(env, D);
   assert.equal(qs[0].buttons.draft.clicks, 1, "点选的滚出屏幕，按滚动判断");
-  // 点题目外面：框当场回到按滚动判断
+  // 点题目外面：标识当场回到按滚动判断
   pick(env, qs[1].text);
   assert.deepEqual(boxes(qs), [null, "chosen", null]);
   pick(env, env.document.body);
@@ -139,7 +139,7 @@ test("WP-165 点了某道题：当前题就是那道，滚动（含滚轮）不�
   assert.equal(qs[0].buttons.collect.clicks, 1);
 });
 
-test("WP-171 / WP-173 #1 框着的那道刚滚出屏幕、被站点换掉，框还没挪：第一下只把框挪到新的当前题、不收藏不清标记；看到框再按才作用", async () => {
+test("WP-171 / WP-173 #1 标着的那道刚滚出屏幕、被站点换掉，标识还没挪：第一下只把标识挪到新的当前题、不收藏不清标记；看到标识再按才作用", async () => {
   for (const change of ["滚出屏幕", "被换掉"]) {
     const env = await bootPage({ url: SOLUTION });
     const qs = readingPage(env);
@@ -153,23 +153,23 @@ test("WP-171 / WP-173 #1 框着的那道刚滚出屏幕、被站点换掉，框�
       qs[2].ti.rect = { top: 80, bottom: 660 };
     }
     assert.equal(press(env, S).defaultPrevented, false, `${change}：这一下不拦`);
-    assert.equal(press(env, M).defaultPrevented, true, `${change}：框已经挪到新题上，这一下照常`);
-    assert.equal(qs[2].buttons.collect.clicks + qs[1].buttons.collect.clicks, 0, `${change}：新框出来之前不收藏`);
+    assert.equal(press(env, M).defaultPrevented, true, `${change}：标识已经挪到新题上，这一下照常`);
+    assert.equal(qs[2].buttons.collect.clicks + qs[1].buttons.collect.clicks, 0, `${change}：新标识出来之前不收藏`);
     assert.equal(qs[2].buttons.mark.clicks, 1);
-    assert.equal(boxes(qs)[2], "auto", `${change}：框挪到了新的当前题`);
+    assert.equal(boxes(qs)[2], "auto", `${change}：标识挪到了新的当前题`);
     assert.deepEqual(env.calls.map(({ args }) => args.kind), ["flagged"], "第一下不提示");
   }
-  // 清本题（划词经 __fenbiCurrentQuestion 拿目标）同样：框还没挪时拿不到题
+  // 清本题（划词经 __fenbiCurrentQuestion 拿目标）同样：标识还没挪时拿不到题
   const env = await bootPage({ url: SOLUTION });
   const qs = readingPage(env);
   ready(env);
   qs[1].ti.rect = { top: -600, bottom: 60 };
   qs[2].ti.rect = { top: 80, bottom: 660 };
   assert.equal(env.window.__fenbiCurrentQuestion(), null, "这一下不清");
-  assert.ok(env.window.__fenbiCurrentQuestion() === qs[2].ti, "框挪到位后再按才清第 3 道");
+  assert.ok(env.window.__fenbiCurrentQuestion() === qs[2].ti, "标识挪到位后再按才清第 3 道");
 });
 
-test("WP-173 #2 站点 SPA 换页、上一页的题还挂在页面上：一道都不点、不画框；新题画出来后只认新题（旧的还没卸下也不认）", async () => {
+test("WP-173 #2 站点 SPA 换页、上一页的题还挂在页面上：一道都不点、不画当前题标识；新题画出来后只认新题（旧的还没卸下也不认）", async () => {
   const env = await bootPage({ url: SOLUTION });
   const old = readingPage(env);
   ready(env);
@@ -177,7 +177,7 @@ test("WP-173 #2 站点 SPA 换页、上一页的题还挂在页面上：一道�
   env.history.pushState(null, "", "/ti/exam/solution/other");
   for (const key of [S, M, D]) assert.equal(press(env, key).defaultPrevented, false);
   assert.equal(old.reduce((n, q) => n + q.buttons.collect.clicks + q.buttons.mark.clicks + q.buttons.draft.clicks, 0), 0, "上一页的题一道都不点");
-  assert.deepEqual(boxes(old), [null, null, null], "上一页的题不画框");
+  assert.deepEqual(boxes(old), [null, null, null], "上一页的题不画标识");
   const fresh = question(env, { solution: "expanded" });
   fresh.ti.rect = { top: 90, bottom: 600 };
   ready(env);
@@ -185,7 +185,7 @@ test("WP-173 #2 站点 SPA 换页、上一页的题还挂在页面上：一道�
   press(env, S);
   assert.equal(fresh.buttons.collect.clicks, 1, "新页的当前题");
   assert.equal(old.reduce((n, q) => n + q.buttons.collect.clicks, 0), 0);
-  // 关着框也一样不认上一页的题
+  // 关着「标出当前题」也一样不认上一页的题
   const off = await bootPage({ url: SOLUTION, settings: withShortcuts({ currentBox: false }) });
   const leftover = readingPage(off);
   press(off, S);
@@ -208,7 +208,7 @@ test("WP-173 #3 触屏从题上开始滑动（按下了、没有完成点击）�
   qs[2].ti.rect = { top: 210, bottom: 790 };
   env.window.dispatch("scroll", {});
   env.advance(20);
-  assert.deepEqual(boxes(qs), [null, null, "auto"], "滑动后框跟着滚动");
+  assert.deepEqual(boxes(qs), [null, null, "auto"], "滑动后标识跟着滚动");
   press(env, S);
   assert.equal(qs[2].buttons.collect.clicks, 1);
   assert.equal(qs[1].buttons.collect.clicks, 0);
@@ -220,14 +220,14 @@ test("WP-173 #3 触屏从题上开始滑动（按下了、没有完成点击）�
   assert.deepEqual(boxes(qs), [null, "chosen", null]);
 });
 
-test("WP-173 建议：站点脚本去掉了框的属性，这一下不写，先把框恢复", async () => {
+test("WP-173 建议：站点脚本去掉了当前题标识属性，这一下不写，先把标识恢复", async () => {
   const env = await bootPage({ url: SOLUTION });
   const qs = readingPage(env);
   ready(env);
   qs[1].ti.removeAttribute("data-fenbi-current");
   assert.equal(press(env, S).defaultPrevented, false);
   assert.equal(qs[1].buttons.collect.clicks, 0);
-  assert.equal(boxes(qs)[1], "auto", "框恢复了");
+  assert.equal(boxes(qs)[1], "auto", "标识恢复了");
   assert.equal(press(env, S).defaultPrevented, true);
 });
 
@@ -241,49 +241,111 @@ test("WP-165 页面脚本造的点击（isTrusted 为 false）挪不动当前题
   assert.equal(qs[2].buttons.draft.clicks, 0);
 });
 
-test("WP-165 框：当前题带 data-fenbi-current（点选的 chosen、按滚动判断的 auto），随滚动挪到新的当前题；颜色按设置；关掉「标出当前题」或做题快捷键就撤掉", async () => {
+test("WP-165 / WP-179 当前题标识（B 弱化版）：跟随态仅极淡衬底无边线，锁定态加深衬底并加 1px 圆角内细实线无光晕；4 色按表用对透明度；关掉开关不留任何当前题样式", async () => {
   const env = await bootPage({ url: SOLUTION });
   const qs = readingPage(env);
-  env.advance(400); // 题目画出来不发滚动事件：定时看一眼时把框画上
+  env.advance(400); // 题目画出来不发滚动事件：定时看一眼时把标识画上
   assert.deepEqual(boxes(qs), [null, "auto", null]);
   const style = () => env.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "question-actions");
-  assert.match(style().textContent, /app-ti\[data-fenbi-current\] \{ outline: 2px dashed rgba\(40, 95, 184, 0\.75\); outline-offset: 2px; \}/, "跟随：虚线");
-  assert.match(style().textContent, /app-ti\[data-fenbi-current="chosen"\] \{ outline: 2px solid rgb\(40, 95, 184\); outline-offset: 2px; \}/, "点选：实线");
-  // WP-169 #4：支持的 macOS 10.15 上老的系统网页内核不认 color-mix()，会丢掉整条 outline
-  assert.doesNotMatch(style().textContent, /color-mix/);
-  assert.match(style().textContent, /scroll-margin-top: 72px/);
-  // 滚动：框跟着走（下一帧画）
+
+  const assertMarkerStyle = (rgb, [autoBg, chosenBg, chosenBorder], label) => {
+    const css = style().textContent;
+    assert.match(css, /^app-ti \{ scroll-margin-top: 72px; \}/, `${label}：保留 TOP_GAP 滚动留空`);
+    assert.match(css, /app-ti\[data-fenbi-current\] \{ position: relative; \}/, `${label}：仅在当前题上设定位上下文`);
+    const autoRule = css.match(/app-ti\[data-fenbi-current\]::before \{([^}]+)\}/)?.[1];
+    assert.ok(autoRule, `${label}：有跟随态 ::before 规则`);
+    assert.match(autoRule, /content: "";/, `${label}：伪元素内容`);
+    assert.match(autoRule, /position: absolute;/, `${label}：绝对定位不占布局高度`);
+    assert.match(autoRule, /top: 0; right: 8px; bottom: 6px; left: 8px;/, `${label}：显式四边安全区`);
+    assert.match(autoRule, /border-radius: 6px;/, `${label}：6px 圆角`);
+    assert.ok(autoRule.includes(`background-color: rgba(${rgb}, ${autoBg});`), `${label}：跟随态衬底透明度 ${autoBg}`);
+    assert.match(autoRule, /box-shadow: none;/, `${label}：跟随态不画边线`);
+    assert.doesNotMatch(autoRule, /inset 0 0 0 1px/, `${label}：跟随态不得出现内细边线`);
+    assert.match(autoRule, /pointer-events: none;/, `${label}：不拦截点击`);
+    assert.match(autoRule, /transition: background-color 120ms ease-out, box-shadow 120ms ease-out;/, `${label}：120ms 平滑过渡`);
+
+    const chosenRule = css.match(/app-ti\[data-fenbi-current="chosen"\]::before \{([^}]+)\}/)?.[1];
+    assert.ok(chosenRule, `${label}：有锁定态 ::before 规则`);
+    assert.ok(chosenRule.includes(`background-color: rgba(${rgb}, ${chosenBg});`), `${label}：锁定态衬底透明度 ${chosenBg}`);
+    assert.ok(
+      chosenRule.includes(`box-shadow: inset 0 0 0 1px rgba(${rgb}, ${chosenBorder});`),
+      `${label}：锁定态仅有 1px 内细边线、无外光晕（透明度 ${chosenBorder}）`,
+    );
+
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ app-ti\[data-fenbi-current\]::before \{ transition: none; \} \}/, `${label}：遵守减少动态效果`);
+    // 硬护栏：禁用旧 outline / dashed / color-mix / :has / inset 简写
+    assert.doesNotMatch(css, /color-mix/, `${label}：兼容 macOS 10.15 不用 color-mix`);
+    assert.doesNotMatch(css, /dashed/, `${label}：不再使用虚线`);
+    assert.doesNotMatch(css, /\boutline\b/, `${label}：不再使用 outline`);
+    assert.doesNotMatch(css, /:has\(/, `${label}：不用 :has()`);
+    assert.doesNotMatch(css, /\binset\s*:/, `${label}：不用 inset 简写`);
+  };
+
+  // 默认蓝
+  assertMarkerStyle("40, 95, 184", [0.032, 0.042, 0.24], "默认蓝");
+
+  // 其余 3 种预设色各自按表校准透明度
+  for (const [hex, rgb, alphas, name] of [
+    ["#2b8a3e", "43, 138, 62", [0.034, 0.044, 0.24], "绿"],
+    ["#e8590c", "232, 89, 12", [0.028, 0.036, 0.21], "橙"],
+    ["#7048e8", "112, 72, 232", [0.026, 0.034, 0.18], "紫"],
+    ["#E8590C", "232, 89, 12", [0.028, 0.036, 0.21], "大写橙"],
+    ["#123456", "18, 52, 86", [0.032, 0.042, 0.24], "表外合法颜色回落蓝色透明度"],
+  ]) {
+    env.applySettings(withShortcuts({ currentColor: hex }));
+    assertMarkerStyle(rgb, alphas, name);
+  }
+
+  // 滚动：标识跟着走（下一帧画）
+  env.applySettings(withShortcuts({ currentColor: "#285fb8" }));
   qs[1].ti.rect = { top: -400, bottom: 190 };
   qs[2].ti.rect = { top: 210, bottom: 790 };
   env.window.dispatch("scroll", {});
   env.advance(20);
   assert.deepEqual(boxes(qs), [null, null, "auto"]);
   pick(env, qs[1].text);
-  assert.deepEqual(boxes(qs), [null, "chosen", null], "点了立刻挪过去、画实色");
-  env.applySettings(withShortcuts({ currentColor: "#e8590c" }));
-  assert.match(style().textContent, /outline: 2px solid rgb\(232, 89, 12\)/);
-  assert.match(style().textContent, /rgba\(232, 89, 12, 0\.75\)/);
+  assert.deepEqual(boxes(qs), [null, "chosen", null], "点了立刻挪过去进入锁定态");
+
+  // 关掉「标出当前题」：属性清掉、样式里不留任何当前题标识规则
   env.applySettings(withShortcuts({ currentBox: false }));
   assert.deepEqual(boxes(qs), [null, null, null]);
+  assert.equal(style().textContent, "app-ti { scroll-margin-top: 72px; }", "关掉开关后不留任何当前题标识样式");
+  // 重开后恢复锁定态与标识样式
   env.applySettings(withShortcuts({ currentBox: true }));
   assert.deepEqual(boxes(qs), [null, "chosen", null]);
+  assertMarkerStyle("40, 95, 184", [0.032, 0.042, 0.24], "重开恢复默认蓝");
+  // 关掉做题快捷键总开关：同样撤掉属性与标识样式
   env.applySettings(withShortcuts({ question: false }));
-  assert.deepEqual(boxes(qs), [null, null, null], "做题快捷键关着没有当前题，也不画框");
-  // 拼进样式的颜色只收 #rrggbb
-  env.applySettings(withShortcuts({ currentColor: "red;} body{display:none" }));
+  assert.deepEqual(boxes(qs), [null, null, null], "做题快捷键关着没有当前题，也不画标识");
+  assert.equal(style().textContent, "app-ti { scroll-margin-top: 72px; }");
+  // 恢复总开关后校验非法颜色注入
+  env.applySettings(withShortcuts({ question: true, currentColor: "red;} body{display:none" }));
   assert.doesNotMatch(style().textContent, /display:none/);
+  assert.equal(style().textContent, "app-ti { scroll-margin-top: 72px; }", "非法颜色不拼进样式");
   // WP-173 建议：设置对象和站点脚本共用，带 toString 的对象校验时一个样、拼的时候另一个样也拼不进去
   let calls = 0;
   const sneaky = { toString: () => (calls++ ? "red;} body{display:none" : "#285fb8") };
   env.applySettings(withShortcuts({ currentColor: sneaky }));
   assert.doesNotMatch(style().textContent, /display:none/);
+  assert.equal(style().textContent, "app-ti { scroll-margin-top: 72px; }");
+
+  // 启动时就关着「标出当前题」：不注入任何标识样式，即使按 J/K 翻题也只注入 scroll-margin-top
+  const offEnv = await bootPage({ url: SOLUTION, settings: withShortcuts({ currentBox: false }) });
+  const offQs = readingPage(offEnv);
+  offEnv.advance(400);
+  assert.deepEqual(boxes(offQs), [null, null, null]);
+  assert.equal(offEnv.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "question-actions"), undefined, "关着启动时不注入样式");
+  press(offEnv, J);
+  const offStyle = offEnv.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "question-actions");
+  assert.equal(offStyle.textContent, "app-ti { scroll-margin-top: 72px; }", "关着时翻题也绝不注入当前题标识样式");
+  assert.deepEqual(boxes(offQs), [null, null, null]);
 });
 
 test("WP-165 当前题：顶上那道露出至少一半（长题按半屏）才算", async () => {
   const env = await bootPage({ url: SOLUTION });
   const qs = [0, 1].map(() => question(env, { solution: "expanded" }));
   const wheel = () => env.window.dispatch("wheel", { isTrusted: true }); // 用户自己滚了一下，快捷键留下的那道作废
-  const frame = () => { env.window.dispatch("scroll", {}); env.advance(20); }; // 滚过去之后下一帧框挪到位
+  const frame = () => { env.window.dispatch("scroll", {}); env.advance(20); }; // 滚过去之后下一帧标识挪到位
   qs[0].ti.rect = { top: -900, bottom: 600 };
   qs[1].ti.rect = { top: 620, bottom: 900 };
   ready(env);
@@ -302,7 +364,7 @@ test("WP-165 当前题：顶上那道露出至少一半（长题按半屏）才�
   assert.equal(qs[1].buttons.draft.clicks, 1, "上一道只剩一小截：算下一道");
 });
 
-test("WP-165 / WP-169 #3 按了再按能收回：读长题到一半按 E 收起，把这道题的开头滚回顶上，框和下一次 E 都还在它身上；下一道不动", async () => {
+test("WP-165 / WP-169 #3 按了再按能收回：读长题到一半按 E 收起，把这道题的开头滚回顶上，标识和下一次 E 都还在它身上；下一道不动", async () => {
   const env = await bootPage({ url: SOLUTION });
   const qs = [0, 1].map(() => question(env, { solution: "expanded" }));
   qs[0].ti.rect = { top: -300, bottom: 700 };
@@ -318,7 +380,7 @@ test("WP-165 / WP-169 #3 按了再按能收回：读长题到一半按 E 收起�
   qs[0].buttons.toggle.rect = { top: 300, bottom: 320 };
   env.window.dispatch("scroll", {});
   env.advance(20);
-  assert.deepEqual(boxes(qs), ["auto", null], "框还在这道");
+  assert.deepEqual(boxes(qs), ["auto", null], "标识还在这道");
   press(env, E);
   assert.equal(collapsed(qs[0].buttons.toggle), false, "再按收回");
   assert.equal(qs[1].buttons.toggle.clicks, 0, "下一道的解析不动");
@@ -341,28 +403,28 @@ test("WP-165 / WP-169 #3 按了再按能收回：读长题到一半按 E 收起�
   }
 });
 
-test("WP-169 #1 框和按键永远是同一道：滚动或站点重排后框还没来得及挪（下一帧 / 下一次定时扫描），按键和清本题都按框着的那道，不落到另一题", async () => {
+test("WP-169 #1 标识和按键永远是同一道：滚动或站点重排后标识还没来得及挪（下一帧 / 下一次定时扫描），按键和清本题都按标着的那道，不落到另一题", async () => {
   const env = await bootPage({ url: SOLUTION });
   const qs = readingPage(env);
   env.advance(400);
   assert.deepEqual(boxes(qs), [null, "auto", null]);
   for (const change of ["scroll", "relayout"]) {
-    // 跨过半题：按滚动判断已经是第 3 道，但框还在第 2 道（还露着一截）
+    // 跨过半题：按滚动判断已经是第 3 道，但标识还在第 2 道（还露着一截）
     qs[1].ti.rect = { top: -100, bottom: 200 };
     qs[2].ti.rect = { top: 220, bottom: 800 };
     if (change === "scroll") env.window.dispatch("scroll", {});
     const before = qs[1].buttons.collect.clicks;
     press(env, S);
-    assert.equal(qs[1].buttons.collect.clicks, before + 1, `${change}：收藏点的是框着的第 2 道`);
+    assert.equal(qs[1].buttons.collect.clicks, before + 1, `${change}：收藏点的是标着的第 2 道`);
     assert.equal(qs[2].buttons.collect.clicks, 0, `${change}：第 3 道不动`);
-    assert.equal(env.window.__fenbiCurrentQuestion(), qs[1].ti, `${change}：清本题也认框着的`);
+    assert.equal(env.window.__fenbiCurrentQuestion(), qs[1].ti, `${change}：清本题也认标着的`);
     // 换回原位，下一轮
     env.window.dispatch("wheel", { isTrusted: true });
     qs[1].ti.rect = { top: 110, bottom: 700 };
     qs[2].ti.rect = { top: 720, bottom: 1300 };
     env.advance(400);
   }
-  // 框挪过去之后，按键跟着到新的那道
+  // 标识挪过去之后，按键跟着到新的那道
   qs[1].ti.rect = { top: -100, bottom: 200 };
   qs[2].ti.rect = { top: 220, bottom: 800 };
   env.window.dispatch("scroll", {});
@@ -379,7 +441,7 @@ test("WP-169 #2 翻题平滑滚动途中，翻到的那道还没进屏幕：收�
   qs[1].ti.rect = { top: 900, bottom: 1400 };
   qs[2].ti.rect = { top: 1420, bottom: 1900 };
   press(env, J);
-  assert.deepEqual(boxes(qs), [null, "auto", null], "框先挪到翻到的那道");
+  assert.deepEqual(boxes(qs), [null, "auto", null], "标识先挪到翻到的那道");
   assert.equal(press(env, S).defaultPrevented, false, "还在屏幕外");
   assert.equal(qs[1].buttons.collect.clicks + qs[0].buttons.collect.clicks, 0);
   assert.deepEqual(env.calls, [], "不提示");
@@ -404,7 +466,7 @@ test("WP-169 建议：页面脚本造的滚轮、触摸事件清不掉快捷键�
     env.window.dispatch("touchmove", { isTrusted: trusted });
     env.window.dispatch("scroll", {});
     env.advance(20);
-    assert.deepEqual(boxes(qs), trusted ? [null, "auto"] : ["auto", null], trusted ? "真滚动：框跟着走" : "合成的滚轮、触摸不算用户滚动：框留在原题");
+    assert.deepEqual(boxes(qs), trusted ? [null, "auto"] : ["auto", null], trusted ? "真滚动：标识跟着走" : "合成的滚轮、触摸不算用户滚动：标识留在原题");
   }
 
   const up = await bootPage();
@@ -431,7 +493,7 @@ test("WP-165 找不到当前题（题还没画出来、都在视口外）：不�
   assert.equal(press(env, S).defaultPrevented, false);
   assert.equal(q.buttons.toggle.clicks + q.buttons.draft.clicks + q.buttons.collect.clicks, 0);
   assert.deepEqual(env.calls.map(({ args }) => args.kind), Array(3).fill("noQuestion"));
-  assert.equal(q.ti.getAttribute("data-fenbi-current"), null, "没有当前题就不画框");
+  assert.equal(q.ti.getAttribute("data-fenbi-current"), null, "没有当前题就不画标识");
 });
 
 test("WP-165 这道题上没有那个按钮（没开「标记」的练习、做题页没有笔记框）：不点、不拦", async () => {
@@ -553,7 +615,7 @@ test("展开 / 折叠解析 E：点这道题的折叠箭头", async () => {
   assert.equal(collapsed(q.buttons.toggle), true);
 });
 
-test("上一题 K / 下一题 J：从当前题往前 / 往后一道滚到顶上，并把它定为当前题（框跟着走）；到头了不动、不拦；当前题的开头滚过去了，上一题先回到它开头", async () => {
+test("上一题 K / 下一题 J：从当前题往前 / 往后一道滚到顶上，并把它定为当前题（标识跟着走）；到头了不动、不拦；当前题的开头滚过去了，上一题先回到它开头", async () => {
   const env = await bootPage();
   const qs = [question(env), question(env), question(env)];
   // 顶栏 72 高：第 1 题已经滚过去，第 2 题在视口顶上
@@ -562,7 +624,7 @@ test("上一题 K / 下一题 J：从当前题往前 / 往后一道滚到顶上�
   qs[2].ti.rect = { top: 620, bottom: 1200 };
   assert.equal(press(env, J).defaultPrevented, true);
   assert.deepEqual(qs[2].ti.scrolledIntoView, { block: "start", behavior: "smooth" });
-  assert.deepEqual(boxes(qs), [null, null, "auto"], "框立刻挪到翻到的那道");
+  assert.deepEqual(boxes(qs), [null, null, "auto"], "标识立刻挪到翻到的那道");
   // 滚到位了：第 3 题在顶上
   qs[0].ti.rect = { top: -1060, bottom: -520 };
   qs[1].ti.rect = { top: -500, bottom: 52 };
