@@ -361,7 +361,7 @@ test("每个控件都有名字（读屏）：指向它那一行的名称或页�
   assert.equal(changed.cap("collect").getAttribute("aria-label"), "「收藏」的快捷键，现在是 Shift S，已改过。点一下重新设置");
 });
 
-test("快捷键页分三节：做题（8 个题目键、「标出当前题」+「颜色」和快捷键提示开关）、划词标记（5 个键 + 右键删除、⇧右键换色两行只读）、通用（工具栏 6 个 + 关闭弹窗）", async () => {
+test("快捷键页分三节：做题（8 个题目键和快捷键提示开关）、划词标记（5 个键 + 右键删除、⇧右键换色两行只读）、通用（工具栏 6 个 + 关闭弹窗）", async () => {
   const sections = (env) => env.all(".fenbi-kb-sec").map((section) => [
     section.querySelector("h3").textContent,
     env.within(section, ".fenbi-kb-row").map((li) => [env.one(li, ".fenbi-kb-name").textContent, env.one(li, ".fenbi-keycap")?.textContent ?? (env.one(li, ".fenbi-switch") ? "开关" : "色块")]),
@@ -369,7 +369,7 @@ test("快捷键页分三节：做题（8 个题目键、「标出当前题」+�
   const env = await bootFeatures();
   env.go("keys");
   assert.deepEqual(sections(env), [
-    ["做题", [["收藏", "S"], ["写笔记", "N"], ["草稿", "D"], ["标记本题", "M"], ["展开解析", "E"], ["上一题", "K"], ["下一题", "J"], ["答题卡", "A"], ["标出当前题", "开关"], ["颜色", "色块"], ["做题时隐藏快捷键提示", "开关"]]],
+    ["做题", [["收藏", "S"], ["写笔记", "N"], ["草稿", "D"], ["标记本题", "M"], ["展开解析", "E"], ["上一题", "K"], ["下一题", "J"], ["答题卡", "A"], ["做题时隐藏快捷键提示", "开关"]]],
     ["划词标记", [["显示标记", "V"], ["切换颜色", "C"], ["标记选中文字", "H"], ["清除本题标记", "⇧⌫"], ["撤销标记", "⌘Z"], ["删除标记", "右键"], ["标记换色", "⇧右键"]]],
     ["通用", [["后退", "⌘["], ["前进", "⌘]"], ["刷新", "⌘R"], ["回题库", "⇧⌘["], ["工具栏", "⇧⌘B"], ["设置", "⌘,"], ["关闭弹窗", "Esc"]]],
   ]);
@@ -491,86 +491,6 @@ test("做题快捷键关掉：8 个题目键变灰，「关闭弹窗」有自己
   assert.equal(env.keyState("closeLayer"), "灰");
   assert.ok(!greyedOut(env.escapeOn) && !hidden(env.escapeOn), "开关本身照样能拨回来");
   for (const id of TOOLBAR_KEYS) assert.equal(env.keyState(id), "亮", id);
-});
-
-test("WP-165 / WP-179「标出当前题」和「颜色」：默认开、蓝色；拨了、换色就存；关着时颜色变灰，做题快捷键关着时两行都变灰；搜得到，按键查找时不出现", async () => {
-  const env = await bootFeatures();
-  env.go("keys");
-  const on = () => env.all(".fenbi-current-on")[0];
-  const row = () => env.all(".fenbi-kb-current")[0];
-  const colorRow = () => env.all(".fenbi-kb-current-color")[0];
-  const chips = () => env.within(colorRow(), ".fenbi-chip");
-  const checked = () => chips().filter((chip) => chip.getAttribute("aria-checked") === "true").map((chip) => chip.getAttribute("aria-label"));
-  assert.equal(on().checked, true, "默认开");
-  assert.deepEqual(chips().map((chip) => chip.getAttribute("aria-label")), ["蓝", "绿", "橙", "紫"]);
-  assert.deepEqual(checked(), ["蓝"]);
-  const list = env.within(env.all(".sec-question")[0], ".fenbi-kb-row");
-  same(list.at(-3), row());
-  same(list.at(-2), colorRow());
-  assert.equal(env.one(row(), "label").getAttribute("for"), on().getAttribute("id"), "点名称等于拨开关");
-  const group = env.one(colorRow(), ".fenbi-current-colors");
-  assert.equal(group.getAttribute("role"), "radiogroup");
-  assert.equal(group.getAttribute("aria-label"), "当前题颜色");
-  assert.equal(group.getAttribute("aria-labelledby"), null, "不用 aria-labelledby 盖掉 aria-label");
-
-  chips()[2].click();
-  await settle();
-  assert.equal(env.saved.at(-1).shortcuts.currentColor, "#e8590c");
-  assert.deepEqual(checked(), ["橙"]);
-  const saves = env.saved.length;
-  chips()[2].click();
-  await settle();
-  assert.equal(env.saved.length, saves, "点已经选中的那种不再存");
-
-  changeTo(on(), false);
-  await settle();
-  assert.equal(env.saved.at(-1).shortcuts.currentBox, false);
-  assert.ok(chips().every((chip) => greyedOut(chip)) && !hidden(colorRow()), "「标出当前题」关着时颜色原地变灰");
-  assert.ok(!greyedOut(on()), "开关自己能拨回来");
-  changeTo(on(), true);
-  await settle();
-  changeTo(env.questionOn, false);
-  await settle();
-  assert.ok(greyedOut(on()) && chips().every((chip) => greyedOut(chip)), "做题快捷键关着时两行都变灰");
-  assert.match(row().className, /fenbi-kb-off/);
-  changeTo(env.questionOn, true);
-  await settle();
-
-  // WP-170 建议：两行是一组，搜到哪一行都两行一起出来（只看到灰掉的色块却找不到开关就不知道怎么办）
-  typeInto(env.query, "当前题");
-  assert.deepEqual(env.visibleKeyRows(), ["标出当前题", "颜色"]);
-  typeInto(env.query, "颜色");
-  assert.deepEqual(env.visibleKeyRows(), ["标出当前题", "颜色", "切换颜色"]);
-  typeInto(env.query, "");
-  env.lookup.click();
-  press(env, { code: "KeyE", key: "e" });
-  await settle();
-  assert.deepEqual(env.visibleKeyRows(), ["展开解析"], "按键查找只留用这个键的动作");
-
-  const off = await bootFeatures({ current: withShortcuts({ currentBox: false, currentColor: "#7048e8" }) });
-  off.go("keys");
-  assert.equal(off.all(".fenbi-current-on")[0].checked, false, "存的是关，打开设置页面也是关");
-  assert.deepEqual(off.within(off.all(".fenbi-kb-current-color")[0], ".fenbi-chip").filter((c) => c.getAttribute("aria-checked") === "true").map((c) => c.getAttribute("aria-label")), ["紫"]);
-});
-
-test("WP-170 当前题「颜色」照设计规范画：间距 4 的倍数、不用裸色值、变灰不靠整块变淡；整行点不了就没有手型和悬停底色；色块和预设弹层同尺寸", () => {
-  const css = readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar/toolbar.css"), "utf8");
-  const rule = (selector) => {
-    const at = css.indexOf(selector + " {");
-    assert.ok(at >= 0, `toolbar.css 里要有 ${selector}`);
-    return css.slice(at, css.indexOf("}", at));
-  };
-  const group = rule(".fenbi-current-colors");
-  const gap = Number(/gap: (\d+)px/.exec(group)?.[1]);
-  assert.equal(gap % 4, 0, "DESIGN.md：间距用 4 的倍数");
-  const chip = rule(".fenbi-current-colors .fenbi-chip");
-  assert.doesNotMatch(chip, /#[0-9a-f]{3,6}\b/i, "颜色用 toolbar.css 定义的变量（白勾用 --on-fill），不写裸色值");
-  assert.doesNotMatch(chip, /width|height/, "和预设弹层的 .fenbi-chip 同尺寸（24×24），不另设");
-  const disabled = rule(".fenbi-current-colors .fenbi-chip:disabled");
-  assert.doesNotMatch(disabled, /opacity/, "变灰换成明确的禁用颜色（照 .fenbi-well 的画法），不整块变淡");
-  assert.match(disabled, /border-color: var\(--line\)/);
-  assert.match(css, /\.fenbi-kb-current-color \.fenbi-kb-line \{\s*cursor: default;/, "整行点不了：不显示手型");
-  assert.match(css, /\.fenbi-kb-current-color:hover \.fenbi-kb-line \{\s*background: none !important;/, "整行点不了：没有悬停底色");
 });
 
 test("分栏关着时左栏宽度、最小窗口宽度整组变灰，「用当前 …」不出现；打开就能用", async () => {
@@ -1044,7 +964,7 @@ test("搜索：按名称筛快捷键行（含右键两行），一行都没有�
   const env = await bootFeatures();
   env.go("keys");
   const everything = env.visibleKeyRows();
-  assert.equal(everything.length, 25, "20 个快捷键、2 行鼠标操作、3 行做题设置");
+  assert.equal(everything.length, 23, "20 个快捷键、2 行鼠标操作、1 行做题设置（做题时隐藏快捷键提示）");
   typeInto(env.query, "标记");
   assert.deepEqual(env.visibleKeyRows(), ["标记本题", "显示标记", "标记选中文字", "清除本题标记", "撤销标记", "删除标记", "标记换色"]);
   const visibleSections = () => env.all(".fenbi-kb-sec").filter((section) => !hidden(section)).map((section) => section.querySelector("h3").textContent);
@@ -1079,7 +999,7 @@ test("按键查找：点了等用户按一个键，只留用这个键的那一�
   assert.equal(env.heard(), "Shift Command B 现在是「工具栏」的键");
 
   env.lookup.click();
-  assert.equal(env.visibleKeyRows().length, 25);
+  assert.equal(env.visibleKeyRows().length, 23);
   assert.equal(env.lookup.textContent, "按键查找");
   assert.equal(env.lookup.getAttribute("aria-pressed"), "false");
 
@@ -1168,14 +1088,14 @@ test("Esc 一层层退（快捷键页）：先收那一问，再清搜索（或�
   assert.equal(env.query.value, "后");
   await env.pressEscape(env.query);
   assert.equal(env.query.value, "", "第二下清搜索");
-  assert.equal(env.visibleKeyRows().length, 25);
+  assert.equal(env.visibleKeyRows().length, 23);
   assert.equal(env.sent("toggle_settings").length, 0);
 
   env.lookup.click();
   press(env, { code: "KeyS", key: "s" });
   assert.deepEqual(env.visibleKeyRows(), ["收藏"]);
   await env.pressEscape();
-  assert.equal(env.visibleKeyRows().length, 25, "按键查找的筛选也一样先清");
+  assert.equal(env.visibleKeyRows().length, 23, "按键查找的筛选也一样先清");
   assert.equal(env.lookup.textContent, "按键查找");
   assert.equal(env.sent("toggle_settings").length, 0);
 
@@ -1862,10 +1782,12 @@ test("没有「屏蔽浏览器自带按键」开关（一直屏蔽，docs/adr/00
   assert.ok(words.every((text) => !/屏蔽|浏览器自带/.test(text)), words.find((text) => /屏蔽|浏览器自带/.test(text)));
   const byId = (id) => descendants(env.document.documentElement).find((node) => node.getAttribute("id") === id);
   const switchNames = env.all(".fenbi-switch").map((input) => input.getAttribute("aria-label") ?? byId(input.getAttribute("aria-labelledby")).textContent);
-  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题快捷键", "标出当前题", "做题时隐藏快捷键提示", "按键关闭弹窗"]);
+  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题快捷键", "做题时隐藏快捷键提示", "按键关闭弹窗"]);
   changeTo(env.review, false);
   await settle();
   assert.ok(!("blockBrowserKeys" in env.saved.at(-1).shortcuts));
+  // ADR 0009：「标出当前题」开关和颜色去掉了，存下的设置也不带
+  assert.ok(!("currentBox" in env.saved.at(-1).shortcuts) && !("currentColor" in env.saved.at(-1).shortcuts));
 });
 
 test("做题时隐藏快捷键提示可以单独设置、保存，按名称能搜到，按键查找时隐藏", async () => {

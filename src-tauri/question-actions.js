@@ -4,16 +4,16 @@
  * 只在 spa.fenbi.com 上生效。这三件事都是「替用户点一下粉笔页面上**已有**的按钮」，这是 WP-84 用户授权的新例外，
  * 理由和范围见 docs/adr/0005：
  *   - 只点站点自己画出来的按钮（收藏、草稿、标记、解析的折叠箭头、答题卡、弹层的关闭 / 退出），不往页面插元素；
- *     加进页面的只有一条样式（题号滚过去不被顶栏挡住的 scroll-margin、当前题标识）和当前题身上的一个
- *     data-fenbi-current 属性（当前题标识靠它画，WP-165 / WP-179 用户点名要的提示）。
+ *     加进页面的只有一条样式（题号滚过去不被顶栏挡住的 scroll-margin、当前题的焦点环）和当前题身上的一个
+ *     data-fenbi-current 属性（焦点环靠它画，WP-165 用户点名要的提示，样子见 ADR 0009）。
  *   - 只在用户按了快捷键时点；唯一的例外是「答案展开方式」：用户在设置里选了全部展开 / 全部折叠，
  *     进解析页、出现新题时每道题按状态最多点一次它的折叠箭头，用户自己点过的那道（试卷类连同跟着变的整组）不再动；选「跟随粉笔」时完全不碰。
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
  *
  * 题目快捷键（键位在设置页面的「题目快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表，group 是 question）：
- *   收藏、草稿、标记、解析、笔记、上一题 / 下一题都以「当前题」为准（currentQuestion，2026-11-30 用户授权，WP-165）：
- *   没点过题时按滚动自动判断（readingQuestion），点了某道题就是那道（滚出屏幕、换页后恢复自动判断）；
- *   设置里开着「标出当前题」时，页面上用极淡浅色衬底标出它（点选锁定时加一圈 1px 细边，WP-179）。鼠标悬停不参与判断，标出的就是按键会作用的那道。
+ *   收藏、草稿、标记、解析、笔记、上一题 / 下一题都以「当前题」为准（currentQuestion，2026-11-30 用户授权，WP-165；ADR 0009）：
+ *   平时按滚动自动判断（readingQuestion）；点过或用快捷键操作过、翻到的那道就是它，直到用户自己滚动（滚轮、触摸、拖滚动条、翻页键）。
+ *   页面上用焦点环标出它（贴着卡片边的一圈粉笔蓝淡线，DESIGN.md）。鼠标悬停不参与判断，标出的就是按键会作用的那道。
  *   答题卡点页面底部的答题卡。
  *   这道题上没有那个按钮（例如没开「标记」的练习、做题页没有笔记框）就什么都不做，按键照常交给页面。
  * Esc（closeLayer）：关掉开着的放大图、提问老师 / 会员 / 确认弹窗、草稿；焦点在笔记框里时让它失焦（不丢已写的字，
@@ -61,30 +61,28 @@
   var CHOSEN_GRACE_MS = 1000;
   /* 站点 SPA 换页后，上一页的题还挂在页面上最多认这么久是上一页的（一般在新题画出来之前就卸掉了）。 */
   var STALE_MAX_MS = 3000;
-  /* 当前题身上的属性：标识靠它画。值是 chosen（用户点选锁定的）或 auto（按滚动跟随的）。 */
+  /* 当前题身上的属性（不带值）：焦点环靠它画。 */
   var CURRENT_ATTR = "data-fenbi-current";
-  /* 4 种预设色按浅底感知等响校准的透明度：[跟随衬底, 锁定衬底, 锁定 1px 圆角内细实线]（DESIGN.md，WP-179）。
-   * 校验通过但不在预设表里的 #rrggbb 按默认蓝的透明度套用。 */
-  var DEFAULT_MARKER_ALPHA = [0.032, 0.042, 0.24];
-  var MARKER_ALPHA = {
-    "#285fb8": DEFAULT_MARKER_ALPHA,
-    "#2b8a3e": [0.034, 0.044, 0.24],
-    "#e8590c": [0.028, 0.036, 0.21],
-    "#7048e8": [0.032, 0.034, 0.18],
-  };
+  /* 焦点环的颜色：粉笔标准蓝 #3c7cfc（粉笔样式变量 --color-bg-blue-standard，选中选项的字也是它）。 */
+  var RING_RGB = "60, 124, 252";
+  /* 焦点环的层级，照粉笔自己的层级表（2026-11-30 读真实页面）：吸顶标题栏 110 < 焦点环 111 < 题目弹窗 120、草稿 130、
+   * 顶栏 200、弹窗 999+。不设层级时，环的上边会被解析页对错渐变头（.ti-container::before）和材料题吸顶标题栏盖住。 */
+  var RING_LAYER = 111;
+  /* 解析页一题一张的白卡（2026-11-30 读真实页面：圆角 8、overflow: hidden，题目在卡里上下各留 12 / 16、左右贴齐）。
+   * 焦点环贴着这张卡的边画；不在这种卡里（材料题）就贴题目自己的边。 */
+  var CARD = ".questions-single-container";
   var EXPAND_MS = 400;
   /* 点了一个折叠箭头后，等它的状态（class）真的变过来再看下一道，最多等这么久（站点改状态可能晚一拍，
    * 试卷类点一道连带改全部：状态没落地就看下一道，会以为下一道还没改、再点一次又翻回去）。 */
   var SETTLE_MAX_MS = 1500;
   var SETTLE_POLL_MS = 60;
 
-  /* 用户选定的当前题：{ question, hard, until, href }。
-   *   hard：用户点了这道题。滚动不作废，整道滚出屏幕、换页（地址变了）或题目被换掉才作废。
-   *   不 hard：刚用快捷键操作过或翻到的那道。用户自己滚动（滚轮、触摸、翻页键）也作废——
-   *     留着它是为了「按了再按能收回」：收起长题的解析后页面变短，重新按滚动判断会换成下一道。
+  /* 用户选定的当前题：{ question, until, href }。用户点过、用快捷键操作过或翻到的那道。
+   *   用户自己滚动（滚轮、触摸、拖滚动条、翻页键）、点在题外、整道滚出屏幕、换页（地址变了）或题目被换掉就作废，回到按滚动判断。
+   *   操作过的那道留着，是为了「按了再按能收回」：收起长题的解析后页面变短，重新按滚动判断会换成下一道。
    *   until 之前不因看不见作废（上一题 / 下一题平滑滚动途中）。 */
   var chosen = null;
-  /* 眼下带着当前题标识的那道题，和等着下一帧重画标识的标记。 */
+  /* 眼下带着焦点环的那道题，和等着下一帧重画焦点环的标记。 */
   var boxed = null;
   var boxedHref = null;
   /* 换页过渡：pageHref 是上次看到的地址，known 是那时页面上的题；地址变了，known 就是上一页的，
@@ -175,26 +173,26 @@
     return readingQuestion();
   }
 
-  function choose(question, hard, grace) {
-    chosen = { question: question, hard: hard, until: Date.now() + (grace || 0), href: location.href };
+  function choose(question, grace) {
+    chosen = { question: question, until: Date.now() + (grace || 0), href: location.href };
     paintBox();
   }
 
-  /* 用户自己滚动（滚轮、触摸、翻页键）：快捷键留下的那道作废，点选的照留。 */
-  function dropSoft() {
-    if (chosen && !chosen.hard) {
+  /* 用户自己滚动（滚轮、触摸、拖滚动条、翻页键）：选定的那道作废，回到按滚动判断。 */
+  function dropChosen() {
+    if (chosen) {
       chosen = null;
       queuePaint();
     }
   }
 
-  /* 滚轮、触摸只认用户真的做的（isTrusted），页面脚本造的事件清不掉快捷键留下的那道。 */
+  /* 滚轮、触摸只认用户真的做的（isTrusted），页面脚本造的事件清不掉选定的那道。 */
   function onUserScroll(e) {
-    if (e && e.isTrusted) dropSoft();
+    if (e && e.isTrusted) dropChosen();
   }
 
   function framesStep() {
-    return !!chosen && !chosen.hard && Date.now() < chosen.until;
+    return !!chosen && Date.now() < chosen.until;
   }
 
   /* 标着的那道还算数：没被换掉、没换页、看得见、身上的属性还在（站点脚本改掉了就不算），
@@ -204,33 +202,22 @@
       shown(boxed) && boxed.getAttribute(CURRENT_ATTR) !== null && (inView(boxed) || framesStep());
   }
 
-  function boxOn() {
-    return !!settings().shortcuts.currentBox;
-  }
-
-  /* 翻题从哪道数：开着「标出当前题」时是标着的那道（不算数了就当场重画再认），关着时是当前题。 */
+  /* 翻题从哪道数：标着的那道（不算数了就当场重画再认）。 */
   function committed() {
-    if (!boxOn()) return currentQuestion();
     if (!boxValid()) paintBox();
     return boxed;
   }
 
-  /* 单题动作（收藏、草稿、标记、解析、笔记、清除本题标记）作用的那道。开着「标出当前题」时只认用户按键前已经看到标识的那道：
-   * 标识还没来得及挪（滚动后下一帧才重画、站点重排要等定时扫描）也按标着的算；标着的那道不算数了（滚出屏幕、
-   * 被换掉、换页），这一下只把标识挪到新的当前题上、不动，用户看到标识再按（WP-171、WP-173 #1）。
-   * 翻题平滑滚动途中，翻到的那道还没进屏幕时也不动。关着时是当前题。 */
+  /* 单题动作（收藏、草稿、标记、解析、笔记、清除本题标记）作用的那道：只认用户按键前已经看到焦点环的那道。
+   * 环还没来得及挪（滚动后下一帧才重画、站点重排要等定时扫描）也按标着的算；标着的那道不算数了（滚出屏幕、
+   * 被换掉、换页），这一下只把环挪到新的当前题上、不动，用户看到环再按（WP-171、WP-173 #1）。
+   * 翻题平滑滚动途中，翻到的那道还没进屏幕时也不动。 */
   function actionTarget() {
-    var question;
-    if (boxOn()) {
-      if (!boxValid()) {
-        paintBox();
-        return null;
-      }
-      question = boxed;
-    } else {
-      question = currentQuestion();
+    if (!boxValid()) {
+      paintBox();
+      return null;
     }
-    return question && inView(question) ? question : null;
+    return boxed && inView(boxed) ? boxed : null;
   }
 
   /* 元素有一部分在顶栏下方的视口里。 */
@@ -254,44 +241,37 @@
     }
   }
 
-  /* 按纯白底（255）把半透明衬底预混合为不透明实色 rgb(r, g, b)：
-   * 材料题吸顶标题栏 .title.sticky 位于 z-index: 110 且滚动态需保持不透明（避免题干透出），不用 color-mix()。 */
-  function blendOnWhite(r, g, b, alpha) {
-    return Math.round(255 * (1 - alpha) + r * alpha) + ", " +
-      Math.round(255 * (1 - alpha) + g * alpha) + ", " +
-      Math.round(255 * (1 - alpha) + b * alpha);
+  /* 焦点环的四边 [top, right, bottom, left]：当前题在一题一张的白卡（CARD）里时，从题目往外扩到卡片边；
+   * 否则贴题目自己的边。只量位置，不读题目内容。 */
+  function ringEdges(question) {
+    var edges = ["0", "0", "0", "0"];
+    var card = question && question.closest ? question.closest(CARD) : null;
+    if (!card) return edges;
+    var c = card.getBoundingClientRect();
+    var q = question.getBoundingClientRect();
+    var gaps = [q.top - c.top, c.right - q.right, c.bottom - q.bottom, q.left - c.left];
+    for (var i = 0; i < 4; i++) {
+      var px = Math.round(gaps[i]);
+      if (px > 0) edges[i] = "-" + px + "px";
+    }
+    return edges;
   }
 
-  /* 加进页面的唯一一条样式：题号滚过去不被顶栏挡住；当前题标识（B 弱化版，DESIGN.md，WP-179）。
-   * 用 ::before 绝对定位画在卡片安全区内（不占布局高度、不挪动页面、不被卡片 overflow: hidden 裁切）；
-   * 跟随（auto）只铺极淡衬底、无边线，点选锁定（chosen）衬底略深一格并加 1px 圆角内细实线、无光晕。
-   * 材料题页 .ti-container > .title.sticky 自带不透明白底会盖住 ::before 顶部，同步用白底预混合实色覆盖其底色，
-   * 并在锁定态用 inset 顶边补齐 1px 细实线；不占用 app-ti::after（粉笔用于题间分隔线）。
-   * 颜色只收 #rrggbb（Rust 也按固定几种校验过），拼进样式前再看一遍；淡色用 rgba / 预混合 rgb 写，
-   * 不用 color-mix()、:has() 或 inset 简写，兼容支持的 macOS 10.15 老系统网页内核（WP-169 #4）。 */
-  function ensureStyle(color) {
+  /* 加进页面的唯一一条样式：题号滚过去不被顶栏挡住；当前题的焦点环（DESIGN.md，ADR 0009）。
+   * edges 是 ringEdges 量出的四边，不给就不画焦点环。用 ::before 绝对定位画（不占布局高度、不挪动页面），
+   * 贴着卡片边走，正好落在卡片的圆角和 overflow: hidden 的边上、不被裁。一圈 1px 的淡线：不铺底色、没有柔光，
+   * 卡片保持粉笔的白。量出的偏移只写进这条样式，不往页面加属性或元素。层级见 RING_LAYER。
+   * 不占用 app-ti::after（粉笔用于题间分隔线）；不用 color-mix()、:has() 或 inset 简写，
+   * 兼容支持的 macOS 10.15 老系统网页内核（WP-169 #4）。 */
+  function ensureStyle(edges) {
     var text = QUESTION + " { scroll-margin-top: " + TOP_GAP + "px; }";
-    /* 只收字符串：设置对象和站点脚本共用，换成带 toString 的对象可能校验时一个样、拼的时候另一个样（WP-173 建议）。
-     * 衬底、吸顶标题栏实色和内边线都用校验出来的三段数字重新拼，不再拼原值。 */
-    var hex = typeof color === "string" ? /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(color) : null;
-    if (hex) {
-      var r = parseInt(hex[1], 16);
-      var g = parseInt(hex[2], 16);
-      var b = parseInt(hex[3], 16);
-      var rgb = r + ", " + g + ", " + b;
-      var alpha = MARKER_ALPHA[color.toLowerCase()] || DEFAULT_MARKER_ALPHA;
-      var autoSolid = blendOnWhite(r, g, b, alpha[0]);
-      var chosenSolid = blendOnWhite(r, g, b, alpha[1]);
+    if (edges) {
       var base = QUESTION + "[" + CURRENT_ATTR + "]";
-      var locked = QUESTION + "[" + CURRENT_ATTR + '="chosen"]';
-      var sticky = " .ti-container > .title.sticky";
       text +=
         "\n" + base + " { position: relative; }" +
-        "\n" + base + '::before { content: ""; position: absolute; top: 0; right: 8px; bottom: 6px; left: 8px; border-radius: 6px; background-color: rgba(' + rgb + ", " + alpha[0] + "); box-shadow: none; pointer-events: none; transition: background-color 120ms ease-out, box-shadow 120ms ease-out; }" +
-        "\n" + locked + "::before { background-color: rgba(" + rgb + ", " + alpha[1] + "); box-shadow: inset 0 0 0 1px rgba(" + rgb + ", " + alpha[2] + "); }" +
-        "\n" + base + sticky + " { background-color: rgb(" + autoSolid + "); border-top-left-radius: 4px; border-top-right-radius: 4px; box-shadow: none; transition: background-color 120ms ease-out, box-shadow 120ms ease-out; }" +
-        "\n" + locked + sticky + " { background-color: rgb(" + chosenSolid + "); box-shadow: inset 0 1px 0 0 rgba(" + rgb + ", " + alpha[2] + "); }" +
-        "\n@media (prefers-reduced-motion: reduce) { " + base + "::before, " + base + sticky + " { transition: none; } }";
+        "\n" + base + '::before { content: ""; position: absolute; top: ' + edges[0] + "; right: " + edges[1] +
+        "; bottom: " + edges[2] + "; left: " + edges[3] + "; z-index: " + RING_LAYER +
+        "; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(" + RING_RGB + ", 0.25); pointer-events: none; }";
     }
     try {
       if (!style) {
@@ -303,13 +283,11 @@
     } catch (e) {}
   }
 
-  /* 把当前题标识挪到当前题上（设置里关了「标出当前题」或做题快捷键就撤掉属性并清掉标识样式）。
-   * 点选锁定的设 chosen，按滚动跟随的设 auto。 */
+  /* 把焦点环挪到当前题上（设置里关了做题快捷键就撤掉属性并清掉焦点环样式）。 */
   function paintBox() {
     paintQueued = false;
     var current = source.ready() ? settings() : null;
-    var shortcuts = current && current.shortcuts;
-    var on = !!(shortcuts && shortcuts.question && shortcuts.currentBox);
+    var on = !!(current && current.shortcuts && current.shortcuts.question);
     var question = on ? currentQuestion() : null;
     if (boxed && boxed !== question && boxed.removeAttribute) boxed.removeAttribute(CURRENT_ATTR);
     boxed = question;
@@ -319,9 +297,8 @@
       return;
     }
     if (!question) return;
-    ensureStyle(shortcuts.currentColor);
-    var mode = chosen && chosen.hard && chosen.question === question ? "chosen" : "auto";
-    if (question.getAttribute(CURRENT_ATTR) !== mode) question.setAttribute(CURRENT_ATTR, mode);
+    ensureStyle(ringEdges(question));
+    if (question.getAttribute(CURRENT_ATTR) === null) question.setAttribute(CURRENT_ATTR, "");
   }
 
   function queuePaint() {
@@ -350,8 +327,8 @@
       hint(delta < 0 ? "firstQuestion" : "lastQuestion");
       return false;
     }
-    ensureStyle(boxOn() ? settings().shortcuts.currentColor : null);
-    choose(all[target], false, CHOSEN_GRACE_MS);
+    ensureStyle(ringEdges(all[target]));
+    choose(all[target], CHOSEN_GRACE_MS);
     all[target].scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
     return true;
   }
@@ -387,8 +364,8 @@
     if (action === "answerCard") return click(document.querySelector(ANSWER_CARD));
     var question = actionTarget();
     if (!question) {
-      /* 翻题平滑滚动途中（翻到的那道还没进屏幕）、或这一下刚把标识挪到新的当前题上，都不提示：标识就是回应，再按就行。 */
-      if (!framesStep() && !(boxOn() && boxed) && document.querySelector(QUESTION)) hint("noQuestion");
+      /* 翻题平滑滚动途中（翻到的那道还没进屏幕）、或这一下刚把焦点环挪到新的当前题上，都不提示：焦点环就是回应，再按就行。 */
+      if (!framesStep() && !boxed && document.querySelector(QUESTION)) hint("noQuestion");
       return false;
     }
     var done;
@@ -412,8 +389,8 @@
       if (done && action === "collect") hint("collected");
       if (done && action === "flag") hint("flagged");
     }
-    /* 操作过的这道留作当前题：页面因此变短、变长时，再按还是它。点选的照旧是点选的。 */
-    if (done && !(chosen && chosen.question === question)) choose(question, false, 0);
+    /* 操作过的这道留作当前题：页面因此变短、变长时，再按还是它。 */
+    if (done && !(chosen && chosen.question === question)) choose(question, 0);
     return done;
   }
 
@@ -454,9 +431,9 @@
         !openCloser() && runQuestion(action)) {
       e.preventDefault();
       e.stopPropagation();
-    } else if (chosen && !chosen.hard && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) {
+    } else if (chosen && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) {
       // 交还给页面的键可能触发原生滚动，即使它绑定了当前不可用的动作。
-      dropSoft();
+      dropChosen();
     }
   }
 
@@ -563,16 +540,17 @@
   function pick(e) {
     if (e.button !== undefined && e.button !== 0) return;
     var question = e.target && e.target.closest ? e.target.closest(QUESTION) : null;
-    if (question && questions().indexOf(question) >= 0) choose(question, true, 0);
-    else if (chosen) {
-      chosen = null;
-      paintBox(); // 点一下是一次性的动作，标识当场挪回去
+    if (question && questions().indexOf(question) >= 0) choose(question, 0);
+    else {
+      chosen = null; // 按下时多半已经作废了（按在题外），这里兜底
+      paintBox(); // 点一下是一次性的动作，焦点环当场挪回去，不等下一帧
     }
   }
 
-  /* 按下鼠标或手指（拖滚动条、触屏开始滑动）：快捷键留下的那道作废，和滚轮一样；点选的照留。 */
+  /* 按下鼠标或手指（拖滚动条、触屏开始滑动）：选定的那道作废，和滚轮一样。按在题里不算：接着的点击会选它，
+   * 不先作废，焦点环就不会在按下和松开之间闪到别的题上；触屏从题里开始滑动，随后的 touchmove 照样作废。 */
   function onPointerDown(e) {
-    if (e.isTrusted) dropSoft();
+    if (e.isTrusted && !(e.target && e.target.closest && e.target.closest(QUESTION))) dropChosen();
   }
 
   /* highlight.js 的「清除本题标记」也认这道当前题（同一件事处处一样）。做题快捷键关着时返回 undefined，划词照旧看鼠标。

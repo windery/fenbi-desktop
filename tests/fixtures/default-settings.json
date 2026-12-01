@@ -22,9 +22,7 @@
   },
   "shortcuts": {
     "question": true,
-    "currentBox": true,
     "hidePracticeKeyHints": true,
-    "currentColor": "#285fb8",
     "escape": true,
     "keys": {
       "answerCard": {
