@@ -22,15 +22,20 @@ const K = { code: "KeyK", key: "k" };
 const A = { code: "KeyA", key: "a" };
 const ESC = { code: "Escape", key: "Escape" };
 
+/* 题目定位（shortcuts.locate，ADR 0010）：默认设置是「鼠标」。下面的用例大多讲「当前题」，默认按 BASE（选了「当前题」）跑；
+   讲「鼠标」的用例显式用 DEFAULT_SETTINGS 或 MOUSE。 */
+const BASE = { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, locate: "current" } };
+
 function withShortcuts(changes, keys = {}) {
-  const all = structuredClone(DEFAULT_SETTINGS.shortcuts.keys);
+  const all = structuredClone(BASE.shortcuts.keys);
   for (const [id, key] of Object.entries(keys)) all[id] = { mac: key, win: key };
-  return { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, ...changes, keys: all } };
+  return { ...BASE, shortcuts: { ...BASE.shortcuts, ...changes, keys: all } };
 }
-const withExpand = (expand) => ({ ...DEFAULT_SETTINGS, solution: { expand } });
+const withExpand = (expand) => ({ ...BASE, solution: { expand } });
+const MOUSE = withShortcuts({ locate: "mouse" });
 
 /** 跑 question-actions.js 的页面；默认已经收到 Rust 推来的设置。 */
-async function bootPage({ url = EXERCISE, settings = DEFAULT_SETTINGS, pushed = true, platform } = {}) {
+async function bootPage({ url = EXERCISE, settings = BASE, pushed = true, platform } = {}) {
   const env = await boot({ url, html: "", questionActions: true, settings, platform, invoke: () => Promise.resolve(null) });
   env.window.innerHeight = 800;
   if (pushed) env.applySettings(settings);
@@ -516,6 +521,117 @@ test("WP-165 「清除本题标记」也认当前题：window.__fenbiCurrentQues
   assert.equal(current(), undefined);
 });
 
+/* ── 题目定位「鼠标」（默认，ADR 0010）：单题动作作用在鼠标指着的那道，页面上什么都不画；K / J 和「当前题」一样按滚动判断 ── */
+
+const questionStyle = (env) => env.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "question-actions");
+
+test("ADR 0010 默认题目定位是「鼠标」：S / D / M / E / N 作用在鼠标指着的那道（指着题号那一行也算）；页面上不加属性、不画焦点环", async () => {
+  assert.equal(DEFAULT_SETTINGS.shortcuts.locate, "mouse", "默认设置（Rust 生成）是鼠标");
+  const env = await bootPage({ url: SOLUTION, settings: DEFAULT_SETTINGS });
+  const qs = readingPage(env);
+  ready(env);
+  env.hover(300, 750, qs[2].text);
+  for (const [key, tool] of [[S, "collect"], [D, "draft"], [M, "mark"], [E, "toggle"]]) {
+    assert.equal(press(env, key).defaultPrevented, true, tool);
+    assert.equal(qs[2].buttons[tool].clicks, 1, `${tool}：指着的第 3 道`);
+    assert.equal(qs[0].buttons[tool].clicks + qs[1].buttons[tool].clicks, 0, `${tool}：按滚动判断的第 2 道不动`);
+  }
+  env.hover(300, 120, qs[1].buttons.collect.parentElement); // 题号右边那一排工具所在的标题行
+  press(env, S);
+  assert.equal(qs[1].buttons.collect.clicks, 1, "指着标题行也算这道");
+  env.hover(300, 760, qs[2].text);
+  env.focus(env.document.body);
+  press(env, N);
+  env.advance(200);
+  assert.equal(env.document.activeElement, qs[2].buttons.note, "笔记也是指着的那道");
+  assert.deepEqual(boxes(qs), [null, null, null], "不加 data-fenbi-current");
+  const style = questionStyle(env);
+  assert.ok(!style || !/::before/.test(style.textContent), "不画焦点环");
+  assert.deepEqual(env.network, [], "不联网");
+});
+
+test("ADR 0010 「鼠标」下没指着题：不点、不拦，提示先把鼠标移到题上；鼠标离开粉笔页面、窗口失焦后忘掉指针；页面脚本造的鼠标移动不算", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: MOUSE });
+  const qs = readingPage(env);
+  ready(env);
+  const kinds = () => env.calls.map(({ args }) => args.kind);
+  assert.equal(press(env, S).defaultPrevented, false, "还没动过鼠标");
+  env.hover(500, 500, env.document.body);
+  assert.equal(press(env, S).defaultPrevented, false, "指着题目外面");
+  env.hover(300, 300, qs[1].text);
+  assert.equal(press(env, S).defaultPrevented, true);
+  env.leave();
+  assert.equal(press(env, S).defaultPrevented, false, "移到工具栏 / 窗口外");
+  env.hover(300, 300, qs[1].text);
+  env.blur();
+  assert.equal(press(env, S).defaultPrevented, false, "窗口失焦");
+  env.hover(300, 300, qs[1].text, false);
+  assert.equal(press(env, S).defaultPrevented, false, "造的 mousemove 不认");
+  assert.equal(qs[1].buttons.collect.clicks, 1, "只有指着时那一下");
+  assert.deepEqual(kinds(), ["hoverQuestion", "hoverQuestion", "collected", "hoverQuestion", "hoverQuestion", "hoverQuestion"]);
+});
+
+test("ADR 0010 「鼠标」下 K / J 按滚动判断、不看鼠标，点题也不改变从哪道数；翻题时不画焦点环", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: MOUSE });
+  const qs = readingPage(env);
+  ready(env);
+  env.hover(300, 90, qs[0].text); // 鼠标停在只剩一条边的第 1 道上
+  pick(env, qs[0].text); // 「当前题」下点了就从这道数；「鼠标」下不算
+  press(env, J);
+  assert.ok(qs[2].ti.scrolledIntoView, "从按滚动判断的第 2 道往后一道");
+  assert.equal(qs[1].ti.scrolledIntoView, undefined);
+  env.advance(1100);
+  assert.deepEqual(boxes(qs), [null, null, null], "不画焦点环");
+  assert.match(questionStyle(env).textContent, /scroll-margin-top: 72px/, "题号滚过去不被顶栏挡住");
+
+  const env2 = await bootPage({ url: SOLUTION, settings: MOUSE });
+  const qs2 = readingPage(env2);
+  ready(env2);
+  env2.hover(300, 750, qs2[2].text);
+  press(env2, K);
+  assert.ok(qs2[0].ti.scrolledIntoView, "从第 2 道往前一道，不看指着的第 3 道");
+  assert.equal(qs2[1].ti.scrolledIntoView, undefined);
+});
+
+test("ADR 0010 「鼠标」下读长题到一半按 E 收起：开头滚回顶上；再按 E 作用在鼠标底下那道", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: MOUSE });
+  const qs = [0, 1].map(() => question(env, { solution: "expanded" }));
+  qs[0].ti.rect = { top: -300, bottom: 700 };
+  qs[1].ti.rect = { top: 720, bottom: 1200 };
+  qs[0].buttons.toggle.rect = { top: -150, bottom: -130 };
+  ready(env);
+  env.hover(300, 600, qs[0].text);
+  press(env, E);
+  assert.equal(collapsed(qs[0].buttons.toggle), true);
+  assert.deepEqual(qs[0].ti.scrolledIntoView, { block: "start", behavior: "auto" }, "收起后开头滚回顶上");
+  assert.deepEqual(env.calls.map(({ args }) => args), [{ kind: "solutionToggled", value: 0 }], "箭头在屏幕外，回一句已收起");
+  // 收起、滚回之后，鼠标原地不动，底下换成了第 2 道
+  qs[0].ti.rect = { top: 72, bottom: 400 };
+  qs[1].ti.rect = { top: 420, bottom: 900 };
+  env.hover(300, 600, qs[1].text);
+  press(env, E);
+  assert.equal(collapsed(qs[1].buttons.toggle), true, "作用在鼠标底下的第 2 道");
+  assert.equal(collapsed(qs[0].buttons.toggle), true, "第 1 道不再动");
+});
+
+test("ADR 0010 设置里切换题目定位：选「当前题」焦点环当场出现，换回「鼠标」当场撤掉；清除本题标记跟着换", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: MOUSE });
+  const qs = readingPage(env);
+  ready(env);
+  env.hover(300, 750, qs[2].text);
+  assert.equal(env.window.__fenbiCurrentQuestion(), qs[2].ti, "「鼠标」下清本题清指着的那道");
+  assert.deepEqual(boxes(qs), [null, null, null]);
+  env.applySettings(BASE);
+  assert.deepEqual(boxes(qs), [null, "on", null], "选「当前题」当场画上");
+  assert.match(questionStyle(env).textContent, /::before/);
+  assert.equal(env.window.__fenbiCurrentQuestion(), qs[1].ti, "「当前题」下清标着的那道");
+  env.applySettings(MOUSE);
+  assert.deepEqual(boxes(qs), [null, null, null], "换回「鼠标」当场撤掉");
+  assert.ok(!/::before/.test(questionStyle(env).textContent));
+  env.leave();
+  assert.equal(env.window.__fenbiCurrentQuestion(), null, "鼠标离开后清本题不动");
+});
+
 test("打字时、焦点在站点弹层里、有弹层开着、输入法组字、按住自动重复、带修饰键：题目快捷键一律不触发", async () => {
   const env = await bootPage();
   const q = question(env);
@@ -560,7 +676,7 @@ test("收到这个文档的第一次设置推送之前不处理（整页重载�
   const q = question(env);
   pick(env, q.text);
   assert.equal(press(env, S).defaultPrevented, false);
-  env.applySettings(DEFAULT_SETTINGS);
+  env.applySettings(BASE);
   assert.equal(press(env, S).defaultPrevented, true);
 });
 
@@ -796,6 +912,7 @@ test("WP-86 #1 老用户升级（第二版把显示 / 隐藏改成了 S）：Rus
   const env = await bootPage({ settings: migrated });
   const q = question(env);
   ready(env);
+  env.hover(20, 100, q.text);
   pick(env, q.text);
   assert.equal(press(env, S).defaultPrevented, false, "S 不归题目快捷键");
   assert.equal(q.buttons.collect.clicks, 0, "不收藏 / 不取消收藏");

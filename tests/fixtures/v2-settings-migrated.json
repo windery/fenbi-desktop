@@ -22,6 +22,7 @@
   },
   "shortcuts": {
     "question": true,
+    "locate": "mouse",
     "hidePracticeKeyHints": true,
     "escape": true,
     "keys": {

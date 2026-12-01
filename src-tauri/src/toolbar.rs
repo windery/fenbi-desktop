@@ -265,6 +265,7 @@ pub const PAGE_HINTS: &[&str] = &[
     "questionCleared",
     // 题目快捷键（question-actions.js）
     "noQuestion",
+    "hoverQuestion",
     "firstQuestion",
     "lastQuestion",
     "collected",

@@ -74,6 +74,9 @@ pub struct Solution {
 pub struct Shortcuts {
     /// 题目快捷键（收藏、草稿、笔记…，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）总开关。
     pub question: bool,
+    /// 题目定位（docs/adr/0010）：单题动作（收藏、草稿、标记、解析、笔记）作用在哪道。
+    /// `mouse` 鼠标指着的那道，页面上不画东西（默认，旧文件没有这个键也是它）；`current` 当前题，页面上画焦点环。
+    pub locate: String,
     /// 练习、背题时收起提示中的快捷键，保留操作结果。
     pub hide_practice_key_hints: bool,
     /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
@@ -94,6 +97,7 @@ pub const LEFT_PERCENT: (u32, u32) = (30, 70);
 pub const MIN_WIDTH: (u32, u32) = (960, 2560);
 const MODES: [&str; 2] = ["release", "key"];
 const EXPANDS: [&str; 3] = ["site", "expand", "collapse"];
+const LOCATES: [&str; 2] = ["mouse", "current"];
 pub const RETENTION_DAYS: [u32; 4] = [7, 30, 90, 0];
 /// 快捷键里修饰键的固定顺序；录入框按这个顺序拼字符串，这里按它校验。
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
@@ -150,6 +154,7 @@ impl Default for Shortcuts {
     fn default() -> Self {
         Self {
             question: true,
+            locate: "mouse".into(),
             hide_practice_key_hints: true,
             escape: true,
             keys: TABLE
@@ -362,6 +367,9 @@ impl Settings {
         }
         if !EXPANDS.contains(&self.solution.expand.as_str()) {
             return Err("答案展开方式只能是跟随粉笔、全部展开或全部折叠".into());
+        }
+        if !LOCATES.contains(&self.shortcuts.locate.as_str()) {
+            return Err("题目定位只能是鼠标或当前题".into());
         }
         self.validate_keys()
     }
@@ -711,6 +719,30 @@ mod tests {
         assert!(d.highlight.review, "解析页显示标记默认开");
         assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
         assert!(d.shortcuts.question && d.shortcuts.escape);
+        assert_eq!(d.shortcuts.locate, "mouse", "题目定位默认鼠标（ADR 0010）");
+    }
+
+    #[test]
+    fn old_settings_without_locate_fall_back_to_mouse_and_keep_the_rest() {
+        // 0.3.1 及更早的设置文件没有 locate：升级用户落到「鼠标」，别的设置原样保留（ADR 0010）。
+        let dir = store::temp_dir("settings-locate");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        let mut expected = Settings::default();
+        expected.shortcuts.escape = false;
+        expected.solution.expand = "expand".into();
+        let mut old = serde_json::to_value(&expected).unwrap();
+        old["shortcuts"].as_object_mut().unwrap().remove("locate");
+        std::fs::write(&path, old.to_string()).unwrap();
+        assert_eq!(Settings::load(&path), expected);
+        expected.shortcuts.locate = "current".into();
+        write_atomically(&path, &expected).unwrap();
+        assert_eq!(
+            Settings::load(&path).shortcuts.locate,
+            "current",
+            "选了当前题，重启后还是当前题"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1050,6 +1082,7 @@ mod tests {
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#FFFFFF","#000000","#111111"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"retentionDays":14}}"##,
             r##"{"split":{"leftPercent":40},"solution":{"expand":"half"}}"##,
+            r##"{"split":{"leftPercent":40},"shortcuts":{"locate":"hover"}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyC","win":"KeyV"},"nextColor":{"mac":"KeyC","win":"KeyC"}}}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"Space","win":"KeyV"}}}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"</script>","win":"KeyV"}}}}"##,

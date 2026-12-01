@@ -58,6 +58,7 @@
     check: [12, 12, 1.8, ["m2.5 6.4 2.3 2.3 4.7-5.2"]],
     up: [8, 8, 1.4, ["M1.5 5.5 4 3l2.5 2.5"]],
     down: [8, 8, 1.4, ["M1.5 2.5 4 5l2.5-2.5"]],
+    info: [14, 14, 1.3, ["M7 1.6a5.4 5.4 0 1 0 0 10.8A5.4 5.4 0 0 0 7 1.6z", "M7 6.4v3.4", "M7 4.4h.1"]],
   };
 
   function el(tag, className, text) {
@@ -748,6 +749,13 @@
     }
 
     var QUIET_HINTS = "做题时隐藏快捷键提示";
+    /* 「做题」一节题目快捷键之后的「题目定位」（shortcuts.locate，ADR 0010）：两段选项，名称旁一个 ⓘ 说明（DESIGN.md「设计原则」的例外）。 */
+    var LOCATE = "题目定位";
+    var LOCATES = [["mouse", "鼠标"], ["current", "当前题"]];
+    var LOCATE_TIPS = [
+      ["鼠标", "快捷键作用在鼠标指着的那道题，页面上不显示任何东西。"],
+      ["当前题", "快捷键作用在正在看的那道，题目边上有一圈淡蓝线；点一下别的题就换成那道。"],
+    ];
 
     function buildKeys(page) {
       pageHead(page, "快捷键");
@@ -798,6 +806,7 @@
           if (sec[2].indexOf(item.group) >= 0) keyRow(list, item);
         });
         if (sec[0] === "question") {
+          locateRow(list);
           ui.quietHintsRow = list.appendChild(el("li", "fenbi-kb-row"));
           var line = ui.quietHintsRow.appendChild(el("label", "fenbi-kb-line"));
           line.appendChild(el("span", "fenbi-kb-name", QUIET_HINTS));
@@ -871,6 +880,61 @@
       });
       var where = li.appendChild(el("div", "fenbi-note-slot"));
       ui.keyRows[item.id] = { item: item, li: li, name: name, hint: hint, reset: reset, cap: cap, note: where, list: list };
+    }
+
+    /* 「题目定位」一行：名称、ⓘ 说明、两段选项（鼠标｜当前题）。整行不可点，只有选项和 ⓘ 可点；做题快捷键关着时选项变灰、不可选，ⓘ 照样能看。
+     * ⓘ 是 toggletip：悬停、键盘聚焦、点击都打开（点击只开不关），鼠标移开或失焦时收起，Esc 先收它（见 Esc 那一串）。
+     * 不用 Popover API：要兼容 macOS 10.15 的网页内核。 */
+    function locateRow(list) {
+      var li = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-locate"));
+      var line = li.appendChild(el("div", "fenbi-kb-line"));
+      var name = line.appendChild(el("span", "fenbi-kb-name fenbi-kb-name-fit", LOCATE));
+      var info = line.appendChild(el("span", "fenbi-info"));
+      var trigger = info.appendChild(button("", "fenbi-info-btn"));
+      trigger.setAttribute("aria-label", LOCATE + "说明");
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.appendChild(icon("info"));
+      var tip = info.appendChild(el("div", "fenbi-info-tip"));
+      tip.setAttribute("role", "tooltip");
+      show(tip, false);
+      LOCATE_TIPS.forEach(function (entry) {
+        var para = tip.appendChild(el("p", ""));
+        para.appendChild(el("strong", "", entry[0] + "："));
+        para.appendChild(el("span", "", entry[1]));
+      });
+      function setTip(open) {
+        show(tip, open);
+        trigger.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      info.addEventListener("mouseenter", function () {
+        setTip(true);
+      });
+      info.addEventListener("mouseleave", function () {
+        if (document.activeElement !== trigger) setTip(false);
+      });
+      trigger.addEventListener("focus", function () {
+        setTip(true);
+      });
+      trigger.addEventListener("blur", function () {
+        setTip(false);
+      });
+      trigger.addEventListener("click", function () {
+        setTip(true);
+      });
+      line.appendChild(el("span", "fenbi-grow"));
+      var seg = segmented(line, name, "locate", LOCATES, function (value) {
+        change("keys", function (next) {
+          next.shortcuts.locate = value;
+        });
+      });
+      ui.locate = {
+        li: li,
+        seg: seg,
+        tip: tip,
+        close: function () {
+          setTip(false);
+        },
+      };
     }
 
     /* 鼠标操作的只读行：右键删除、⇧ 右键换色（画法在 highlight.js）。 */
@@ -1393,7 +1457,11 @@
         return true;
       }
       if (event.key !== "Escape" || !plain) return false;
-      /* Esc 一层层退：先收颜色弹层，再收正问着的那一问，再清快捷键页的搜索，都没有才关设置页面（toolbar.js）。 */
+      /* Esc 一层层退：先收「题目定位」的说明和颜色弹层，再收正问着的那一问，再清快捷键页的搜索，都没有才关设置页面（toolbar.js）。 */
+      if (ui.locate && ui.locate.tip.getAttribute("hidden") === null) {
+        ui.locate.close();
+        return eat();
+      }
       if (paletteFor >= 0) {
         hidePalette(true);
         return eat();
@@ -1471,6 +1539,16 @@
           var quietShown = !keyFilter && QUIET_HINTS.indexOf(query) >= 0;
           show(ui.quietHintsRow, quietShown);
           if (quietShown) count++;
+          var locateShown = !keyFilter && (LOCATE.indexOf(query) >= 0 || LOCATES.some(function (o) {
+            return o[1].indexOf(query) >= 0;
+          }));
+          show(ui.locate.li, locateShown);
+          if (locateShown) count++;
+          flag(ui.locate.li, "fenbi-kb-off", !sc.question);
+          ui.locate.seg.set(sc.locate === "current" ? "current" : "mouse");
+          ui.locate.seg.items.forEach(function (item) {
+            disable(item.input, !sc.question);
+          });
           ui.quietHints.checked = sc.hidePracticeKeyHints;
         }
         var section = ui.sections[sec[0]];

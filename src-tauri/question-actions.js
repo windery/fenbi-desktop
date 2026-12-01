@@ -11,9 +11,12 @@
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
  *
  * 题目快捷键（键位在设置页面的「题目快捷键」一组里改，定义在 toolbar/shortcuts.js 的快捷键表，group 是 question）：
- *   收藏、草稿、标记、解析、笔记、上一题 / 下一题都以「当前题」为准（currentQuestion，2026-11-30 用户授权，WP-165；ADR 0009）：
- *   平时按滚动自动判断（readingQuestion）；点过或用快捷键操作过、翻到的那道就是它，直到用户自己滚动（滚轮、触摸、拖滚动条、翻页键）。
- *   页面上用焦点环标出它（贴着卡片边的一圈粉笔蓝淡线，DESIGN.md）。鼠标悬停不参与判断，标出的就是按键会作用的那道。
+ *   收藏、草稿、标记、解析、笔记作用在哪道，看设置里的「题目定位」（shortcuts.locate，ADR 0010）：
+ *   - 「鼠标」（默认）：鼠标指着的那道（questionAtPointer，只认用户真的移动的鼠标），页面上什么都不画。
+ *   - 「当前题」（currentQuestion，WP-165；ADR 0009）：平时按滚动自动判断（readingQuestion）；点过或用快捷键操作过、
+ *     翻到的那道就是它，直到用户自己滚动（滚轮、触摸、拖滚动条、翻页键）。页面上用焦点环标出它（贴着卡片边的一圈粉笔蓝淡线，
+ *     DESIGN.md）。鼠标悬停不参与判断，标出的就是按键会作用的那道。
+ *   上一题 / 下一题不看鼠标：「当前题」下从当前题数，「鼠标」下从按滚动判断的那道数（翻题途中从翻到的那道接着数）。
  *   答题卡点页面底部的答题卡。
  *   这道题上没有那个按钮（例如没开「标记」的练习、做题页没有笔记框）就什么都不做，按键照常交给页面。
  * Esc（closeLayer）：关掉开着的放大图、提问老师 / 会员 / 确认弹窗、草稿；焦点在笔记框里时让它失焦（不丢已写的字，
@@ -77,7 +80,12 @@
   var SETTLE_MAX_MS = 1500;
   var SETTLE_POLL_MS = 60;
 
-  /* 用户选定的当前题：{ question, until, href }。用户点过、用快捷键操作过或翻到的那道。
+  /* 鼠标最后停在哪：{ x, y }（只认用户真的移动的 mousemove）。题目定位选「鼠标」时单题动作作用在它底下那道。
+   * 鼠标离开粉笔页面（移到工具栏、窗口外）或窗口失焦时忘掉，按键不落到早已不指着的那道。 */
+  var pointer = null;
+  /* 读长题到一半按 E 收起后要保持在顶上的那道（keepTop），用户自己滚动、换页就不管了。 */
+  var keeping = null;
+  /* 用户选定的当前题：{ question, until, href }。用户点过、用快捷键操作过或翻到的那道（「鼠标」下只有翻到的那道，只在翻题途中用）。
    *   用户自己滚动（滚轮、触摸、拖滚动条、翻页键）、点在题外、整道滚出屏幕、换页（地址变了）或题目被换掉就作废，回到按滚动判断。
    *   操作过的那道留着，是为了「按了再按能收回」：收起长题的解析后页面变短，重新按滚动判断会换成下一道。
    *   until 之前不因看不见作废（上一题 / 下一题平滑滚动途中）。 */
@@ -96,6 +104,20 @@
 
   function settings() {
     return source.get();
+  }
+
+  /* 题目定位是「鼠标」：没选「当前题」的都算（缺了、不认识的值 Rust 已按「鼠标」校验过）。 */
+  function locateMouse() {
+    var current = source.ready() ? settings() : null;
+    return !(current && current.shortcuts && current.shortcuts.locate === "current");
+  }
+
+  /* 鼠标指着的那道题（指着吸顶的题号那一行也算）；换页过渡期间上一页留下的题不算。 */
+  function questionAtPointer() {
+    if (!pointer || !document.elementFromPoint) return null;
+    var hit = document.elementFromPoint(pointer.x, pointer.y);
+    var question = hit && hit.closest ? hit.closest(QUESTION) : null;
+    return question && questions().indexOf(question) >= 0 ? question : null;
   }
 
   function hasClass(el, name) {
@@ -134,6 +156,7 @@
       pageHref = location.href;
       stale = { nodes: known, until: Date.now() + STALE_MAX_MS };
       chosen = null;
+      keeping = null;
     }
     known = all;
     if (!stale) return all;
@@ -178,8 +201,9 @@
     paintBox();
   }
 
-  /* 用户自己滚动（滚轮、触摸、拖滚动条、翻页键）：选定的那道作废，回到按滚动判断。 */
+  /* 用户自己滚动（滚轮、触摸、拖滚动条、翻页键）：选定的那道作废，回到按滚动判断；收起后不再把那道拉回顶上。 */
   function dropChosen() {
+    keeping = null;
     if (chosen) {
       chosen = null;
       queuePaint();
@@ -202,8 +226,9 @@
       shown(boxed) && boxed.getAttribute(CURRENT_ATTR) !== null && (inView(boxed) || framesStep());
   }
 
-  /* 翻题从哪道数：标着的那道（不算数了就当场重画再认）。 */
+  /* 翻题从哪道数：「当前题」下是标着的那道（不算数了就当场重画再认）；「鼠标」下是翻题途中翻到的那道，否则按滚动判断。 */
   function committed() {
+    if (locateMouse()) return framesStep() ? chosen.question : readingQuestion();
     if (!boxValid()) paintBox();
     return boxed;
   }
@@ -211,8 +236,9 @@
   /* 单题动作（收藏、草稿、标记、解析、笔记、清除本题标记）作用的那道：只认用户按键前已经看到焦点环的那道。
    * 环还没来得及挪（滚动后下一帧才重画、站点重排要等定时扫描）也按标着的算；标着的那道不算数了（滚出屏幕、
    * 被换掉、换页），这一下只把环挪到新的当前题上、不动，用户看到环再按（WP-171、WP-173 #1）。
-   * 翻题平滑滚动途中，翻到的那道还没进屏幕时也不动。 */
+   * 翻题平滑滚动途中，翻到的那道还没进屏幕时也不动。题目定位选「鼠标」时就是鼠标指着的那道。 */
   function actionTarget() {
+    if (locateMouse()) return questionAtPointer();
     if (!boxValid()) {
       paintBox();
       return null;
@@ -283,11 +309,11 @@
     } catch (e) {}
   }
 
-  /* 把焦点环挪到当前题上（设置里关了做题快捷键就撤掉属性并清掉焦点环样式）。 */
+  /* 把焦点环挪到当前题上（设置里关了做题快捷键、或题目定位选「鼠标」，就撤掉属性并清掉焦点环样式）。 */
   function paintBox() {
     paintQueued = false;
     var current = source.ready() ? settings() : null;
-    var on = !!(current && current.shortcuts && current.shortcuts.question);
+    var on = !!(current && current.shortcuts && current.shortcuts.question) && !locateMouse();
     var question = on ? currentQuestion() : null;
     if (boxed && boxed !== question && boxed.removeAttribute) boxed.removeAttribute(CURRENT_ATTR);
     boxed = question;
@@ -327,7 +353,7 @@
       hint(delta < 0 ? "firstQuestion" : "lastQuestion");
       return false;
     }
-    ensureStyle(ringEdges(all[target]));
+    ensureStyle(locateMouse() ? null : ringEdges(all[target]));
     choose(all[target], CHOSEN_GRACE_MS);
     all[target].scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
     return true;
@@ -362,10 +388,13 @@
     if (action === "prev") return step(-1);
     if (action === "next") return step(1);
     if (action === "answerCard") return click(document.querySelector(ANSWER_CARD));
+    var mouse = locateMouse();
     var question = actionTarget();
     if (!question) {
-      /* 翻题平滑滚动途中（翻到的那道还没进屏幕）、或这一下刚把焦点环挪到新的当前题上，都不提示：焦点环就是回应，再按就行。 */
-      if (!framesStep() && !boxed && document.querySelector(QUESTION)) hint("noQuestion");
+      /* 「当前题」下翻题平滑滚动途中（翻到的那道还没进屏幕）、或这一下刚把焦点环挪到新的当前题上，都不提示：焦点环就是回应，再按就行。 */
+      if (mouse) {
+        if (document.querySelector(QUESTION)) hint("hoverQuestion");
+      } else if (!framesStep() && !boxed && document.querySelector(QUESTION)) hint("noQuestion");
       return false;
     }
     var done;
@@ -389,18 +418,20 @@
       if (done && action === "collect") hint("collected");
       if (done && action === "flag") hint("flagged");
     }
-    /* 操作过的这道留作当前题：页面因此变短、变长时，再按还是它。 */
-    if (done && !(chosen && chosen.question === question)) choose(question, 0);
+    /* 「当前题」下操作过的这道留作当前题：页面因此变短、变长时，再按还是它。「鼠标」下再按看鼠标底下是哪道。 */
+    if (done && !mouse && !(chosen && chosen.question === question)) choose(question, 0);
     return done;
   }
 
   /* 试卷类解析收起一道会连带收起整组，上面的题晚一点才缩短，刚滚回顶上的这道又会被带出屏幕（WP-171 建议）。
    * 等布局稳下来（和答案展开方式一样最多 1.5 秒）再看两次，它的开头又跑到顶栏上面就再滚回来；
-   * 用户自己滚动、点了别的题、换页（当前题不再是它）就不管了。 */
+   * 用户自己滚动、换页就不管了；「当前题」下点了别的题（当前题不再是它）也不管了。 */
   function keepTop(question) {
+    keeping = question;
     [300, SETTLE_MAX_MS].forEach(function (ms) {
       setTimeout(function () {
-        if (!chosen || chosen.question !== question || question.isConnected === false) return;
+        if (keeping !== question || question.isConnected === false) return;
+        if (!locateMouse() && (!chosen || chosen.question !== question)) return;
         if (question.getBoundingClientRect().top < TOP_GAP - 4) question.scrollIntoView({ block: "start", behavior: "auto" });
       }, ms);
     });
@@ -431,7 +462,7 @@
         !openCloser() && runQuestion(action)) {
       e.preventDefault();
       e.stopPropagation();
-    } else if (chosen && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) {
+    } else if ((chosen || keeping) && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Space)$/.test(e.code)) {
       // 交还给页面的键可能触发原生滚动，即使它绑定了当前不可用的动作。
       dropChosen();
     }
@@ -535,12 +566,13 @@
   }
 
   /* 用户点了某道题（题里任何地方，含它的按钮和草稿纸）：当前题定为这道。点在题目外面：回到按滚动判断。
+   * 题目定位选「鼠标」时点题不起作用（只作废翻题途中的那道）。
    * 认的是完成了的主键点击（click），不是按下（pointerdown）：触屏从题上开始滑动、按下后取消的手势不算点选，
    * 照旧跟着滚动走（WP-173 #3）。只认用户真的点的（isTrusted），页面脚本造的点击挪不动当前题。 */
   function pick(e) {
     if (e.button !== undefined && e.button !== 0) return;
     var question = e.target && e.target.closest ? e.target.closest(QUESTION) : null;
-    if (question && questions().indexOf(question) >= 0) choose(question, 0);
+    if (question && questions().indexOf(question) >= 0 && !locateMouse()) choose(question, 0);
     else {
       chosen = null; // 按下时多半已经作废了（按在题外），这里兜底
       paintBox(); // 点一下是一次性的动作，焦点环当场挪回去，不等下一帧
@@ -553,7 +585,17 @@
     if (e.isTrusted && !(e.target && e.target.closest && e.target.closest(QUESTION))) dropChosen();
   }
 
-  /* highlight.js 的「清除本题标记」也认这道当前题（同一件事处处一样）。做题快捷键关着时返回 undefined，划词照旧看鼠标。
+  /* 鼠标移动只认用户真的移动的（isTrusted），页面脚本造的 mousemove 改不了单题动作作用在哪道。 */
+  function onPointer(e) {
+    if (e.isTrusted) pointer = { x: e.clientX, y: e.clientY };
+  }
+
+  function forgetPointer() {
+    pointer = null;
+  }
+
+  /* highlight.js 的「清除本题标记」也认单题动作的那道（同一件事处处一样）：「当前题」下是标着的那道，「鼠标」下是鼠标指着的那道。
+   * 做题快捷键关着时返回 undefined，划词照旧看它自己记的鼠标位置。
    * 只读、不可改写：页面脚本换不掉它。 */
   try {
     Object.defineProperty(window, "__fenbiCurrentQuestion", {
@@ -576,6 +618,16 @@
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keydown", onKeyDownLate, false);
   window.addEventListener("click", onClick, PASSIVE);
+  window.addEventListener("mousemove", onPointer, PASSIVE);
+  /* 鼠标离开这个 WebView（移到工具栏、窗口外）：浏览器发 relatedTarget 为空的 mouseout。 */
+  window.addEventListener(
+    "mouseout",
+    function (e) {
+      if (!e.relatedTarget) forgetPointer();
+    },
+    PASSIVE
+  );
+  window.addEventListener("blur", forgetPointer);
   window.addEventListener("scroll", queuePaint, PASSIVE);
   window.addEventListener("resize", queuePaint, PASSIVE);
   /* 站点换题、展开收起解析、出现新题都不发滚动事件：跟着展开方式的扫描一起，定时把标识挪到位。 */

@@ -1197,10 +1197,10 @@ export function createEnv(options = {}) {
       return replacement;
     },
 
-    /** 鼠标移到 (x, y)，下面是 target 元素。 */
-    hover(x, y, target = null) {
+    /** 鼠标移到 (x, y)，下面是 target 元素。trusted 为 false 时是页面脚本造的 mousemove（isTrusted 为 false）。 */
+    hover(x, y, target = null, trusted = true) {
       pointTarget = target;
-      window.dispatch("mousemove", { clientX: x, clientY: y });
+      window.dispatch("mousemove", { clientX: x, clientY: y, isTrusted: trusted });
     },
 
     /** 鼠标离开这个 WebView（移到工具栏 WebView 或窗口外）：浏览器发 relatedTarget 为空的 mouseout。 */
