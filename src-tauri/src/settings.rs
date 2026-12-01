@@ -74,10 +74,9 @@ pub struct Solution {
 pub struct Shortcuts {
     /// 题目快捷键（收藏、草稿、笔记…，替用户点粉笔页面上已有的按钮，见 docs/adr/0005）总开关。
     pub question: bool,
-    /// 在粉笔页面上标出当前题（题目快捷键作用的那道，WP-165 / WP-179）。
-    pub current_box: bool,
-    /// 当前题标识的颜色，只能是 [`CURRENT_COLORS`] 里的一种（拼进页面样式，不收别的写法）。
-    pub current_color: String,
+    /// 题目定位（docs/adr/0010）：单题动作（收藏、草稿、标记、解析、笔记）作用在哪道。
+    /// `mouse` 鼠标指着的那道，页面上不画东西（默认，旧文件没有这个键也是它）；`current` 当前题，页面上画焦点环。
+    pub locate: String,
     /// 练习、背题时收起提示中的快捷键，保留操作结果。
     pub hide_practice_key_hints: bool,
     /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
@@ -94,12 +93,11 @@ pub struct Keys {
 }
 
 pub const DEFAULT_COLORS: [&str; 3] = ["#ffd8a8", "#c3f0c8", "#ffc9de"];
-/// 当前题标识颜色：蓝、绿、橙、紫（和设置页面 feature-settings.js 的 CURRENT_COLORS 同一组，测试锁住）。
-pub const CURRENT_COLORS: [&str; 4] = ["#285fb8", "#2b8a3e", "#e8590c", "#7048e8"];
 pub const LEFT_PERCENT: (u32, u32) = (30, 70);
 pub const MIN_WIDTH: (u32, u32) = (960, 2560);
 const MODES: [&str; 2] = ["release", "key"];
 const EXPANDS: [&str; 3] = ["site", "expand", "collapse"];
+const LOCATES: [&str; 2] = ["mouse", "current"];
 pub const RETENTION_DAYS: [u32; 4] = [7, 30, 90, 0];
 /// 快捷键里修饰键的固定顺序；录入框按这个顺序拼字符串，这里按它校验。
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
@@ -156,8 +154,7 @@ impl Default for Shortcuts {
     fn default() -> Self {
         Self {
             question: true,
-            current_box: true,
-            current_color: CURRENT_COLORS[0].into(),
+            locate: "mouse".into(),
             hide_practice_key_hints: true,
             escape: true,
             keys: TABLE
@@ -371,8 +368,8 @@ impl Settings {
         if !EXPANDS.contains(&self.solution.expand.as_str()) {
             return Err("答案展开方式只能是跟随粉笔、全部展开或全部折叠".into());
         }
-        if !CURRENT_COLORS.contains(&self.shortcuts.current_color.as_str()) {
-            return Err("当前题颜色只能选蓝、绿、橙、紫".into());
+        if !LOCATES.contains(&self.shortcuts.locate.as_str()) {
+            return Err("题目定位只能是鼠标或当前题".into());
         }
         self.validate_keys()
     }
@@ -722,47 +719,59 @@ mod tests {
         assert!(d.highlight.review, "解析页显示标记默认开");
         assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
         assert!(d.shortcuts.question && d.shortcuts.escape);
+        assert_eq!(d.shortcuts.locate, "mouse", "题目定位默认鼠标（ADR 0010）");
     }
 
     #[test]
-    fn the_current_question_box_defaults_on_in_blue_old_files_read_back_and_bad_colors_are_refused()
-    {
-        // WP-165：当前题的框默认开、蓝色；0.3.0 的老文件没有这两个字段，读出来也是开、蓝色。
-        let d = Settings::default();
-        assert!(d.shortcuts.current_box);
-        assert_eq!(d.shortcuts.current_color, CURRENT_COLORS[0]);
+    fn old_settings_without_locate_fall_back_to_mouse_and_keep_the_rest() {
+        // 0.3.1 及更早的设置文件没有 locate：升级用户落到「鼠标」，别的设置原样保留（ADR 0010）。
+        let dir = store::temp_dir("settings-locate");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        let mut expected = Settings::default();
+        expected.shortcuts.escape = false;
+        expected.solution.expand = "expand".into();
+        let mut old = serde_json::to_value(&expected).unwrap();
+        old["shortcuts"].as_object_mut().unwrap().remove("locate");
+        std::fs::write(&path, old.to_string()).unwrap();
+        assert_eq!(Settings::load(&path), expected);
+        expected.shortcuts.locate = "current".into();
+        write_atomically(&path, &expected).unwrap();
+        assert_eq!(
+            Settings::load(&path).shortcuts.locate,
+            "current",
+            "选了当前题，重启后还是当前题"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_retired_current_box_and_color_are_ignored_and_dropped_on_the_next_write() {
+        // 0.3.1 的「标出当前题」开关和 4 种颜色去掉了，当前题一律画粉笔标准蓝的焦点环（docs/adr/0009）。
+        // 存过它们（关着、换过色）的文件照样读，其余设置不受影响；旧字段不认，下次写盘时消失。
         let dir = store::temp_dir("settings-current-box");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
         let mut old = serde_json::to_value(Settings::default()).unwrap();
-        let shortcuts = old["shortcuts"].as_object_mut().unwrap();
-        shortcuts.remove("currentBox");
-        shortcuts.remove("currentColor");
-        shortcuts.insert("followReading".into(), false.into()); // 没发布过的 0.3.1 草稿字段，读时不认
+        old["shortcuts"]["currentBox"] = false.into();
+        old["shortcuts"]["currentColor"] = "#7048e8".into();
+        old["shortcuts"]["followReading"] = false.into(); // 没发布过的 0.3.1 草稿字段，读时不认
         old["shortcuts"]["escape"] = false.into();
         std::fs::write(&path, old.to_string()).unwrap();
         let loaded = Settings::load(&path);
-        assert!(loaded.shortcuts.current_box, "老文件缺字段按默认开");
-        assert_eq!(loaded.shortcuts.current_color, CURRENT_COLORS[0]);
-        assert!(!loaded.shortcuts.escape, "别的设置照旧");
-        let mut changed = loaded;
-        changed.shortcuts.current_box = false;
-        changed.shortcuts.current_color = CURRENT_COLORS[2].into();
-        write_atomically(&path, &changed).unwrap();
-        assert_eq!(Settings::load(&path), changed, "关掉、换色后重启照旧");
-        let _ = std::fs::remove_dir_all(dir);
-
-        for bad in [
-            "#123456",
-            "red",
-            "#285FB8",
-            "#285fb8; background: url(x)",
-            "",
-        ] {
-            let mut s = Settings::default();
-            s.shortcuts.current_color = bad.into();
-            assert_eq!(s.validate().unwrap_err(), "当前题颜色只能选蓝、绿、橙、紫");
+        assert!(!loaded.shortcuts.escape, "别的设置照旧，没有整份回落默认");
+        assert!(loaded.shortcuts.question);
+        write_atomically(&path, &loaded).unwrap();
+        let disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for retired in ["currentBox", "currentColor", "followReading"] {
+            assert!(
+                disk["shortcuts"].get(retired).is_none(),
+                "{retired} 写盘后消失"
+            );
         }
+        assert_eq!(Settings::load(&path), loaded);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -773,7 +782,6 @@ mod tests {
         let mut expected = Settings::default();
         assert!(expected.shortcuts.hide_practice_key_hints);
         expected.shortcuts.question = false;
-        expected.shortcuts.current_color = CURRENT_COLORS[3].into();
         set_key(&mut expected, "collect", "Shift+KeyS", "Alt+KeyS");
         let mut old = serde_json::to_value(&expected).unwrap();
         old["shortcuts"]
@@ -786,17 +794,6 @@ mod tests {
         write_atomically(&path, &expected).unwrap();
         assert_eq!(Settings::load(&path), expected);
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_current_colors_match_the_settings_page() {
-        let page = include_str!("../toolbar/feature-settings.js");
-        for color in CURRENT_COLORS {
-            assert!(
-                page.contains(&format!("\"{color}\"")),
-                "设置页面的 CURRENT_COLORS 缺 {color}"
-            );
-        }
     }
 
     #[test]
@@ -1085,6 +1082,7 @@ mod tests {
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#FFFFFF","#000000","#111111"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"retentionDays":14}}"##,
             r##"{"split":{"leftPercent":40},"solution":{"expand":"half"}}"##,
+            r##"{"split":{"leftPercent":40},"shortcuts":{"locate":"hover"}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyC","win":"KeyV"},"nextColor":{"mac":"KeyC","win":"KeyC"}}}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"Space","win":"KeyV"}}}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"</script>","win":"KeyV"}}}}"##,

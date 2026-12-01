@@ -42,11 +42,6 @@
   var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar", "page"]]];
   /* 划词标记的鼠标操作：快捷键页「划词标记」一节里两行只读的。 */
   var MOUSE = [["删除标记", false], ["标记换色", true]];
-  /* 「做题」一节题目快捷键之后的两行（节末另有「做题时隐藏快捷键提示」）：当前题标识开关（shortcuts.currentBox）和颜色（shortcuts.currentColor，WP-165 / WP-179）。
-   * 颜色和 settings.rs 的 CURRENT_COLORS 同一组（Rust 测试锁住）。 */
-  var CURRENT_BOX = "标出当前题";
-  var CURRENT_COLOR = "颜色";
-  var CURRENT_COLORS = [["#285fb8", "蓝"], ["#2b8a3e", "绿"], ["#e8590c", "橙"], ["#7048e8", "紫"]];
   var DONE_MS = 12000;
   var INFO_MS = 5000;
 
@@ -63,6 +58,7 @@
     check: [12, 12, 1.8, ["m2.5 6.4 2.3 2.3 4.7-5.2"]],
     up: [8, 8, 1.4, ["M1.5 5.5 4 3l2.5 2.5"]],
     down: [8, 8, 1.4, ["M1.5 2.5 4 5l2.5-2.5"]],
+    info: [14, 14, 1.3, ["M7 1.6a5.4 5.4 0 1 0 0 10.8A5.4 5.4 0 0 0 7 1.6z", "M7 6.4v3.4", "M7 4.4h.1"]],
   };
 
   function el(tag, className, text) {
@@ -753,6 +749,13 @@
     }
 
     var QUIET_HINTS = "做题时隐藏快捷键提示";
+    /* 「做题」一节题目快捷键之后的「题目定位」（shortcuts.locate，ADR 0010）：两段选项，名称旁一个 ⓘ 说明（DESIGN.md「设计原则」的例外）。 */
+    var LOCATE = "题目定位";
+    var LOCATES = [["mouse", "鼠标"], ["current", "当前题"]];
+    var LOCATE_TIPS = [
+      ["鼠标", "快捷键作用在鼠标指着的那道题，页面上不显示任何东西。"],
+      ["当前题", "快捷键作用在正在看的那道，题目边上有一圈淡蓝线；点一下别的题就换成那道。"],
+    ];
 
     function buildKeys(page) {
       pageHead(page, "快捷键");
@@ -803,7 +806,7 @@
           if (sec[2].indexOf(item.group) >= 0) keyRow(list, item);
         });
         if (sec[0] === "question") {
-          currentRows(list);
+          locateRow(list);
           ui.quietHintsRow = list.appendChild(el("li", "fenbi-kb-row"));
           var line = ui.quietHintsRow.appendChild(el("label", "fenbi-kb-line"));
           line.appendChild(el("span", "fenbi-kb-name", QUIET_HINTS));
@@ -879,52 +882,59 @@
       ui.keyRows[item.id] = { item: item, li: li, name: name, hint: hint, reset: reset, cap: cap, note: where, list: list };
     }
 
-    /* 「做题」一节题目快捷键之后（节末另有「做题时隐藏快捷键提示」）：在粉笔页面上标出当前题（question-actions.js 的 currentQuestion），和颜色。
-     * 名称是 <label>，点名称等于拨开关。做题快捷键关着时两行都变灰；「标出当前题」关着时颜色那行变灰。 */
-    function currentRows(list) {
-      var li = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-current"));
+    /* 「题目定位」一行：名称、ⓘ 说明、两段选项（鼠标｜当前题）。整行不可点，只有选项和 ⓘ 可点；做题快捷键关着时选项变灰、不可选，ⓘ 照样能看。
+     * ⓘ 是 toggletip：悬停、键盘聚焦、点击都打开（点击只开不关），鼠标移开或失焦时收起，Esc 先收它（见 Esc 那一串）。
+     * 不用 Popover API：要兼容 macOS 10.15 的网页内核。 */
+    function locateRow(list) {
+      var li = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-locate"));
       var line = li.appendChild(el("div", "fenbi-kb-line"));
-      var name = line.appendChild(el("label", "fenbi-kb-name", CURRENT_BOX));
-      var input = forControl(name, line.appendChild(switchInput("fenbi-current-on")));
-      input.addEventListener("change", function () {
-        var on = input.checked;
+      var name = line.appendChild(el("span", "fenbi-kb-name fenbi-kb-name-fit", LOCATE));
+      var info = line.appendChild(el("span", "fenbi-info"));
+      var trigger = info.appendChild(button("", "fenbi-info-btn"));
+      trigger.setAttribute("aria-label", LOCATE + "说明");
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.appendChild(icon("info"));
+      var tip = info.appendChild(el("div", "fenbi-info-tip"));
+      tip.setAttribute("role", "tooltip");
+      show(tip, false);
+      LOCATE_TIPS.forEach(function (entry) {
+        var para = tip.appendChild(el("p", ""));
+        para.appendChild(el("strong", "", entry[0] + "："));
+        para.appendChild(el("span", "", entry[1]));
+      });
+      function setTip(open) {
+        show(tip, open);
+        trigger.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      info.addEventListener("mouseenter", function () {
+        setTip(true);
+      });
+      info.addEventListener("mouseleave", function () {
+        if (document.activeElement !== trigger) setTip(false);
+      });
+      trigger.addEventListener("focus", function () {
+        setTip(true);
+      });
+      trigger.addEventListener("blur", function () {
+        setTip(false);
+      });
+      trigger.addEventListener("click", function () {
+        setTip(true);
+      });
+      line.appendChild(el("span", "fenbi-grow"));
+      var seg = segmented(line, name, "locate", LOCATES, function (value) {
         change("keys", function (next) {
-          next.shortcuts.currentBox = on;
+          next.shortcuts.locate = value;
         });
       });
-      var colorLi = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-current-color"));
-      var colorLine = colorLi.appendChild(el("div", "fenbi-kb-line"));
-      colorLine.appendChild(el("span", "fenbi-kb-name", CURRENT_COLOR));
-      var group = colorLine.appendChild(el("div", "fenbi-chips fenbi-current-colors"));
-      group.setAttribute("role", "radiogroup");
-      group.setAttribute("aria-label", "当前题颜色");
-      var chips = CURRENT_COLORS.map(function (entry) {
-        var chip = group.appendChild(button("", "fenbi-chip", function () {
-          if (settings.shortcuts.currentColor === entry[0]) return;
-          change("keys", function (next) {
-            next.shortcuts.currentColor = entry[0];
-          });
-        }));
-        chip.setAttribute("role", "radio");
-        chip.setAttribute("data-color", entry[0]);
-        chip.setAttribute("title", entry[1]);
-        chip.setAttribute("aria-label", entry[1]);
-        paintSwatch(chip, entry[0]);
-        chip.appendChild(icon("check"));
-        return chip;
-      });
-      /* 单选组：左右方向键换一种（照原生单选的习惯，换到就选上）。 */
-      group.addEventListener("keydown", function (event) {
-        var at = chips.indexOf(document.activeElement);
-        var key = event.key;
-        var to = key === "ArrowRight" || key === "ArrowDown" ? at + 1 : key === "ArrowLeft" || key === "ArrowUp" ? at - 1 : null;
-        if (to === null || at < 0) return;
-        event.preventDefault();
-        var next = chips[(to + chips.length) % chips.length];
-        if (next.focus) next.focus();
-        next.click();
-      });
-      ui.current = { li: li, input: input, colorLi: colorLi, chips: chips };
+      ui.locate = {
+        li: li,
+        seg: seg,
+        tip: tip,
+        close: function () {
+          setTip(false);
+        },
+      };
     }
 
     /* 鼠标操作的只读行：右键删除、⇧ 右键换色（画法在 highlight.js）。 */
@@ -1447,7 +1457,11 @@
         return true;
       }
       if (event.key !== "Escape" || !plain) return false;
-      /* Esc 一层层退：先收颜色弹层，再收正问着的那一问，再清快捷键页的搜索，都没有才关设置页面（toolbar.js）。 */
+      /* Esc 一层层退：先收「题目定位」的说明和颜色弹层，再收正问着的那一问，再清快捷键页的搜索，都没有才关设置页面（toolbar.js）。 */
+      if (ui.locate && ui.locate.tip.getAttribute("hidden") === null) {
+        ui.locate.close();
+        return eat();
+      }
       if (paletteFor >= 0) {
         hidePalette(true);
         return eat();
@@ -1525,21 +1539,17 @@
           var quietShown = !keyFilter && QUIET_HINTS.indexOf(query) >= 0;
           show(ui.quietHintsRow, quietShown);
           if (quietShown) count++;
-          ui.quietHints.checked = sc.hidePracticeKeyHints;
-          /* 两行是一组：搜到其中一行就两行一起出来（只看到灰掉的色块却找不到开关，就不知道怎么让它能用）。 */
-          var currentShown = !keyFilter && (!query || CURRENT_BOX.indexOf(query) >= 0 || CURRENT_COLOR.indexOf(query) >= 0);
-          if (currentShown) count += 2;
-          show(ui.current.li, currentShown);
-          show(ui.current.colorLi, currentShown);
-          flag(ui.current.li, "fenbi-kb-off", !sc.question);
-          flag(ui.current.colorLi, "fenbi-kb-off", !sc.question || !sc.currentBox);
-          ui.current.input.checked = !!sc.currentBox;
-          disable(ui.current.input, !sc.question);
-          ui.current.chips.forEach(function (chip) {
-            chip.setAttribute("aria-checked", chip.getAttribute("data-color") === sc.currentColor ? "true" : "false");
-            chip.setAttribute("tabindex", chip.getAttribute("data-color") === sc.currentColor ? "0" : "-1");
-            disable(chip, !sc.question || !sc.currentBox);
+          var locateShown = !keyFilter && (LOCATE.indexOf(query) >= 0 || LOCATES.some(function (o) {
+            return o[1].indexOf(query) >= 0;
+          }));
+          show(ui.locate.li, locateShown);
+          if (locateShown) count++;
+          flag(ui.locate.li, "fenbi-kb-off", !sc.question);
+          ui.locate.seg.set(sc.locate === "current" ? "current" : "mouse");
+          ui.locate.seg.items.forEach(function (item) {
+            disable(item.input, !sc.question);
           });
+          ui.quietHints.checked = sc.hidePracticeKeyHints;
         }
         var section = ui.sections[sec[0]];
         section.mouse.forEach(function (m) {

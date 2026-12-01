@@ -27,3 +27,6 @@ dist-ssr
 .claude/skills/
 .agents/
 .hallmark/
+
+# 给负责人看的本机预览页（内置浏览器经 .claude/launch.json 的 previews 打开）
+.previews/

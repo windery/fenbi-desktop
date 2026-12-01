@@ -22,9 +22,8 @@
   },
   "shortcuts": {
     "question": true,
-    "currentBox": true,
+    "locate": "mouse",
     "hidePracticeKeyHints": true,
-    "currentColor": "#285fb8",
     "escape": true,
     "keys": {
       "answerCard": {

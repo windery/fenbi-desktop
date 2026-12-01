@@ -753,8 +753,9 @@ test("5 类键位提示随页面、开关和实际绑定切换，未保存提醒
     ["questionCleared", 3, "已清除本题 3 处标记", "，按 ⌘Z 撤销"],
     ["collected", 0, "已点本题的收藏", "，再按 S 撤回"],
     ["flagged", 0, "已点本题的标记", "，再按 M 撤回"],
-    ["solutionToggled", 1, "已展开当前题的解析", "，再按 E 收起"],
-    ["solutionToggled", 0, "已收起当前题的解析", "，再按 E 展开"],
+    ["solutionToggled", 1, "已展开这道题的解析", "，再按 E 收起"],
+    ["solutionToggled", 0, "已收起这道题的解析", "，再按 E 展开"],
+    ["hoverQuestion", 0, "先把鼠标移到要操作的题目上", ""],
     ["leaveBlocked", 0, "笔记还没保存，先保存或取消再离开", ""],
     ["leaveConfirm", 0, "笔记还没保存，再点一次就离开本页", ""],
   ];

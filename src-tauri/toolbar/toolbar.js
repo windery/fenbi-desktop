@@ -143,11 +143,12 @@
     nothingToUndo: function () { return "没有可以撤销的标记"; },
     questionCleared: function (n) { return "已清除本题 " + n + " 处标记" + keySuffix("undoMark", "按", "撤销"); },
     noQuestion: function () { return "屏幕上没有可以操作的题目，先滚到题目那里"; },
+    hoverQuestion: function () { return "先把鼠标移到要操作的题目上"; },
     firstQuestion: function () { return "已经是第一题"; },
     lastQuestion: function () { return "已经是最后一题"; },
     collected: function () { return "已点本题的收藏" + keySuffix("collect", "再按", "撤回"); },
     flagged: function () { return "已点本题的标记" + keySuffix("flag", "再按", "撤回"); },
-    solutionToggled: function (n) { return (n ? "已展开" : "已收起") + "当前题的解析" + keySuffix("solution", "再按", n ? "收起" : "展开"); },
+    solutionToggled: function (n) { return (n ? "已展开" : "已收起") + "这道题的解析" + keySuffix("solution", "再按", n ? "收起" : "展开"); },
     leaveBlocked: function () { return "笔记还没保存，先保存或取消再离开"; },
     leaveConfirm: function () { return "笔记还没保存，再点一次就离开本页"; },
   };

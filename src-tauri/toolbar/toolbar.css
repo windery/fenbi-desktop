@@ -600,16 +600,21 @@ fieldset:disabled .fenbi-unit {
 }
 
 fieldset:disabled .fenbi-seg label,
-fieldset:disabled .fenbi-seg input {
+fieldset:disabled .fenbi-seg input,
+.fenbi-kb-off .fenbi-seg label,
+.fenbi-kb-off .fenbi-seg input {
   cursor: default;
 }
 
 fieldset:disabled .fenbi-seg span,
-fieldset:disabled .fenbi-seg label:hover span {
+fieldset:disabled .fenbi-seg label:hover span,
+.fenbi-kb-off .fenbi-seg span,
+.fenbi-kb-off .fenbi-seg label:hover span {
   color: var(--off);
 }
 
-fieldset:disabled .fenbi-seg label:has(:checked) span {
+fieldset:disabled .fenbi-seg label:has(:checked) span,
+.fenbi-kb-off .fenbi-seg label:has(:checked) span {
   background: none;
   box-shadow: inset 0 0 0 1px var(--edge);
 }
@@ -799,34 +804,6 @@ fieldset:disabled .fenbi-well {
 
 .fenbi-chip[aria-checked='true'] svg {
   visibility: visible;
-}
-
-/* 快捷键页当前题「颜色」：4 个色块（和预设弹层同尺寸），选中的打勾（深色底上用白勾）；
- * 变灰照划词色块的画法换成明确的禁用颜色，不整块变淡。 */
-.fenbi-current-colors {
-  gap: 8px;
-}
-
-.fenbi-current-colors .fenbi-chip {
-  color: var(--on-fill);
-  cursor: pointer;
-}
-
-.fenbi-current-colors .fenbi-chip:disabled {
-  border-color: var(--line);
-  background: color-mix(in srgb, var(--c) 40%, var(--bg));
-  cursor: default;
-}
-
-/* 「标出当前题」：名称撑满整行高度，整行的手型和点中范围一致；当前题「颜色」是它的子项，缩进 16。 */
-.fenbi-kb-current .fenbi-kb-name {
-  display: flex;
-  align-self: stretch;
-  align-items: center;
-}
-
-.fenbi-kb-current-color .fenbi-kb-name {
-  padding-left: 16px;
 }
 
 .fenbi-pal-input {
@@ -1049,15 +1026,15 @@ fieldset:disabled .fenbi-stepper {
   background: var(--hover);
 }
 
-/* 整行点不了的（只读的鼠标操作行、只有右边色块能点的当前题「颜色」）：没有手型、没有整行悬停底色。 */
+/* 整行点不了的（只读的鼠标操作行）：没有手型、没有整行悬停底色。 */
 .fenbi-kb-off .fenbi-kb-line,
 .fenbi-kb-fixed .fenbi-kb-line,
-.fenbi-kb-current-color .fenbi-kb-line {
+.fenbi-kb-locate .fenbi-kb-line {
   cursor: default;
 }
 
 .fenbi-kb-fixed:hover .fenbi-kb-line,
-.fenbi-kb-current-color:hover .fenbi-kb-line {
+.fenbi-kb-locate:hover .fenbi-kb-line {
   background: none !important;
 }
 
@@ -1077,6 +1054,81 @@ fieldset:disabled .fenbi-stepper {
 
 .fenbi-kb-off .fenbi-kb-name {
   color: var(--off);
+}
+
+/* 「题目定位」一行：名称不撑满，ⓘ 紧跟在名称后面，选项靠右。 */
+.fenbi-kb-name-fit {
+  flex: 0 1 auto;
+}
+
+/* ⓘ 说明（DESIGN.md「设计原则」的例外）：图标按钮跟在名称后面，说明是贴着它往下弹的小卡片，样子同颜色弹层。 */
+.fenbi-info {
+  position: relative;
+  display: inline-flex;
+  margin-left: 4px;
+}
+
+.fenbi-info-btn {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--sub);
+  cursor: help;
+  transition: color .12s ease-out;
+}
+
+.fenbi-info-btn:hover,
+.fenbi-info-btn[aria-expanded="true"] {
+  color: var(--ink);
+}
+
+.fenbi-info-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fenbi-info-tip {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: -8px;
+  z-index: 10;
+  width: 280px;
+  padding: 8px 12px;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  box-shadow: 0 1px 4px var(--shadow), 0 8px 24px var(--shadow);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+  cursor: default;
+}
+
+.fenbi-info-tip[hidden] {
+  display: none;
+}
+
+.fenbi-info-tip p {
+  margin: 0;
+}
+
+.fenbi-info-tip p + p {
+  margin-top: 4px;
+}
+
+.fenbi-info-tip strong {
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fenbi-info-btn {
+    transition: none;
+  }
 }
 
 /* 键位：一段字，靠右。 */
