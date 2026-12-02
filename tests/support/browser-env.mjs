@@ -1034,14 +1034,19 @@ export function createEnv(options = {}) {
       return document.querySelectorAll(".fenbi-toolbar-settings")[0] ?? null;
     },
 
-    /** 设置页面（模态 <dialog>）：开着时挂在工具栏下面，关着时不存在。 */
+    /** 设置页面（全屏，原生模态 <dialog>）：开着时挂在工具栏下面，关着时不存在。 */
     settingsPage() {
       return document.querySelectorAll(".fenbi-settings")[0] ?? null;
     },
 
-    /** 设置页面右上角的 ×。 */
-    settingsClose() {
-      return document.querySelectorAll(".fenbi-settings-close")[0] ?? null;
+    /** 侧栏最上面的「‹ 返回刷题」。 */
+    settingsBack() {
+      return document.querySelectorAll(".fenbi-settings-back")[0] ?? null;
+    },
+
+    /** 「关于」页上的 GitHub 地址。 */
+    settingsRepo() {
+      return document.querySelectorAll(".fenbi-about-repo")[0] ?? null;
     },
 
     /** 侧栏里某一页的那一项（mark / review / keys / about）。 */

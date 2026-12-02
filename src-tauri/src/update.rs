@@ -13,6 +13,9 @@ use tauri::Manager;
 /// 发布页。检查更新请求它，下载新版也只打开它。
 pub const RELEASES_URL: &str = "https://github.com/windery/fenbi-desktop/releases/latest";
 
+/// GitHub 地址：本仓库在 GitHub 上的首页。「关于」页上显示它，点了只打开它。
+pub const REPO_URL: &str = "https://github.com/windery/fenbi-desktop";
+
 const TIMEOUT: Duration = Duration::from_secs(8);
 
 /// 检查更新记下的两个版本号。
@@ -472,6 +475,13 @@ pub fn mark_update_seen(
 pub fn open_release_page(webview: tauri::Webview) -> Result<(), String> {
     require_toolbar(webview.label())?;
     open::that_detached(RELEASES_URL).map_err(|e| e.to_string())
+}
+
+/// 「关于」页上的 GitHub 地址：让系统浏览器打开本仓库首页。网址写死，界面传不进别的。
+#[tauri::command]
+pub fn open_repo_page(webview: tauri::Webview) -> Result<(), String> {
+    require_toolbar(webview.label())?;
+    open::that_detached(REPO_URL).map_err(|e| e.to_string())
 }
 
 /// 启动时查一次。在后台线程里跑，失败不出提示。

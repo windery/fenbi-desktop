@@ -17,6 +17,7 @@
     "allow-marks-summary",
     "allow-check-update",
     "allow-mark-update-seen",
-    "allow-open-release-page"
+    "allow-open-release-page",
+    "allow-open-repo-page"
   ]
 }

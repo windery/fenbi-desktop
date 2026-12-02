@@ -613,6 +613,7 @@ pub fn run() {
             update::check_update,
             update::mark_update_seen,
             update::open_release_page,
+            update::open_repo_page,
             #[cfg(debug_assertions)]
             debug_request_logout,
         ])

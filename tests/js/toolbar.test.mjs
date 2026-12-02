@@ -9,6 +9,8 @@ import { boot, bootToolbar, DEFAULT_SETTINGS, press } from "../support/boot.mjs"
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const sent = (env, command) => env.calls.filter((call) => call.command === command);
+/** 两个 DOM 节点是不是同一个。不用 assert.equal：失败时它会把整棵替身 DOM 展开打印。 */
+const same = (actual, expected, message) => assert.ok(actual === expected, message);
 
 test("本地工具栏默认展开，启动只读取状态和功能设置（按钮上的快捷键提示要按用户改过的键位）、不导航", async () => {
   const env = await bootToolbar();
@@ -227,19 +229,23 @@ test("设置页面关着时没有设置页面的内容，齿轮不是按下状�
   assert.equal(env.calls.length, before);
 });
 
-test("设置页面开着时：是一个模态对话框（showModal 调了一次）、右上角有 ×、侧栏顶上是「设置」标题，齿轮是按下状态", async () => {
+test("设置页面开着时：是一个模态对话框（showModal 调了一次）、没有右上角的 ×；侧栏最上面是「‹ 返回刷题」，下面是「设置」标题，齿轮是按下状态", async () => {
   const env = await bootToolbar({ invoke: () => Promise.resolve(SETTINGS_OPEN) });
   const dialog = env.settingsPage();
   assert.ok(dialog, "工具栏下面画出设置页面");
   assert.equal(dialog.tagName, "DIALOG");
-  assert.equal(dialog.modalShown, 1, "模态打开：顶上的工具栏和灰底都点不了，焦点留在对话框里");
+  assert.equal(dialog.modalShown, 1, "模态打开：顶上的工具栏点不了，焦点留在设置页面里");
   assert.equal(dialog.open, true);
-  const close = env.settingsClose();
-  assert.ok(close.children.some((child) => child.tagName === "SVG"), "只用 × 图标");
-  assert.equal(close.textContent.trim(), "");
-  assert.equal(close.getAttribute("title"), "关闭设置 (Esc)");
-  assert.equal(close.getAttribute("aria-label"), "关闭设置 (Esc)");
+  assert.equal(env.document.querySelectorAll(".fenbi-settings-close").length, 0, "没有 ×");
+  const back = env.settingsBack();
+  const side = env.document.querySelector(".fenbi-settings-side");
+  same(side.children[0], back, "侧栏最上面");
+  assert.equal(back.tagName, "BUTTON");
+  assert.ok(back.children.some((child) => child.tagName === "SVG"), "左箭头是图标");
+  assert.equal(back.textContent.trim(), "返回刷题");
+  assert.equal(back.getAttribute("title"), "返回刷题 (Esc)");
   const title = env.document.querySelector(".fenbi-settings-title");
+  same(side.children[1], title, "「设置」标题在返回入口下面");
   assert.equal(title.tagName, "H1");
   assert.equal(title.textContent, "设置");
   assert.equal(env.toolbarSettings().getAttribute("aria-pressed"), "true");
@@ -312,12 +318,12 @@ test("设置页面开着时，五个快捷键被吞掉、不发任何命令", as
   }
 });
 
-test("设置页面开着时，按 Esc、点 ×、再点齿轮，各发一次开关设置页面", async () => {
+test("设置页面开着时，按 Esc、点「‹ 返回刷题」、再点齿轮，各发一次开关设置页面", async () => {
   const env = await bootToolbar({ invoke: () => Promise.resolve(SETTINGS_OPEN) });
   const before = env.calls.length;
   const event = press(env, { code: "Escape", key: "Escape" });
   assert.equal(event.defaultPrevented, true);
-  env.settingsClose().click();
+  env.settingsBack().click();
   env.toolbarSettings().click();
   assert.deepEqual(env.calls.slice(before), Array(3).fill({ command: "toggle_settings", args: undefined }));
 });
@@ -359,7 +365,7 @@ async function bootSettings({ current = "0.1.3", newer = null, check } = {}) {
 }
 const dotShown = (env, page) => env.settingsNavDot(page).getAttribute("hidden") === null;
 
-test("「关于」页：应用图标、名称、版本号和「检查更新」按钮，结果位空着；打开设置页面不自己联网", async () => {
+test("「关于」页：一张卡片里是应用图标、名称、版本号、GitHub 地址和「检查更新」按钮，结果位空着；打开设置页面不自己联网", async () => {
   const env = await bootSettings({ current: "0.1.3" });
   assert.equal(env.settingsCurrent(), "mark", "没有新版时不停在「关于」");
   env.settingsNav("about").click();
@@ -367,10 +373,16 @@ test("「关于」页：应用图标、名称、版本号和「检查更新」�
   assert.equal(env.settingsSection("about").getAttribute("hidden"), null);
   assert.equal(env.settingsSection("about").querySelector(".fenbi-page-title").textContent, "关于");
   const about = env.settingsAbout();
+  const cards = env.document.querySelectorAll(".fenbi-card").filter((card) => env.settingsSection("about").contains(card));
+  assert.equal(cards.length, 1, "整块一张卡片");
+  same(about.parentNode, cards[0]);
   const icon = about.querySelector(".fenbi-about-icon");
   assert.deepEqual([icon.tagName, icon.getAttribute("src"), icon.getAttribute("alt")], ["IMG", "app-icon.png", ""]);
   assert.equal(about.querySelector(".fenbi-about-name").textContent, "粉笔刷题");
   assert.equal(about.querySelector(".fenbi-about-num").textContent, "v0.1.3");
+  assert.equal(env.settingsRepo().tagName, "BUTTON");
+  assert.equal(env.settingsRepo().textContent, "github.com/windery/fenbi-desktop");
+  assert.ok(about.contains(env.settingsRepo()), "GitHub 地址在「关于」那一块里");
   assert.equal(env.settingsCheck().textContent, "检查更新");
   assert.equal(env.settingsResult().textContent, "", "没有结果时结果位空着");
   assert.equal(env.settingsResult().getAttribute("role"), "status", "结果位一直在，结果出来时读屏才会播报");
@@ -442,6 +454,21 @@ test("点「下载 v…」只发一次打开发布页的命令，不带任何网
   assert.deepEqual(env.navigations, [], "不能在工具栏 WebView 自身导航");
 });
 
+test("点 GitHub 地址只发一次打开 GitHub 地址的命令，不带任何网址、不算看过新版；这条命令只授权给本地工具栏", async () => {
+  const env = await bootSettings({ newer: "0.1.4" });
+  const before = env.calls.length;
+  env.settingsRepo().click();
+  assert.deepEqual(env.calls.slice(before), [{ command: "open_repo_page", args: undefined }]);
+  await settle();
+  assert.ok(dotShown(env, "about"), "红点照旧");
+  assert.deepEqual(env.navigations, [], "不能在工具栏 WebView 自身导航");
+
+  const remoteCaps = ["src-tauri/capabilities/default.json", "src-tauri/capabilities/practice-marks.json", "src-tauri/capabilities/dev/loopback.json"]
+    .map((file) => readFileSync(path.join(REPO_ROOT, file), "utf8"));
+  assert.ok(remoteCaps.every((text) => !text.includes("allow-open-repo-page")));
+  assert.match(readFileSync(path.join(REPO_ROOT, "src-tauri/capabilities/toolbar.json"), "utf8"), /allow-open-repo-page/);
+});
+
 test("关掉设置页面再打开，「已是最新」和「检查失败」不再显示（重开仍停在「关于」）", async () => {
   for (const check of [() => Promise.resolve(null), () => Promise.reject(new Error("超时"))]) {
     const env = await bootSettings({ check });
@@ -487,8 +514,8 @@ test("新版只在用户自己在工具栏里关掉设置页面、且当时「�
   assert.equal(env.settingsResult().textContent, "· 新版 v0.2.0");
   env.advance(60000);
   assert.equal(sent(env, "mark_update_seen").length, 0, "开着多久都不算（谁打开的都一样）");
-  env.settingsClose().click();
-  assert.equal(sent(env, "mark_update_seen").length, 1, "用户自己点 × 关掉：显示着新版，记下看过");
+  env.settingsBack().click();
+  assert.equal(sent(env, "mark_update_seen").length, 1, "用户自己点「‹ 返回刷题」关掉：显示着新版，记下看过");
   assert.equal(sent(env, "toggle_settings").length, 1);
 
   const esc = await bootSettings({ newer: "0.2.0" });
@@ -506,7 +533,7 @@ test("新版只在用户自己在工具栏里关掉设置页面、且当时「�
 
   const elsewhere = await bootSettings({ newer: "0.2.0" });
   elsewhere.settingsNav("keys").click();
-  elsewhere.settingsClose().click();
+  elsewhere.settingsBack().click();
   assert.equal(sent(elsewhere, "toggle_settings").length, 1);
   assert.equal(sent(elsewhere, "mark_update_seen").length, 0, "切到别的页再关：新版此刻没显示着，不算看过");
 
@@ -521,7 +548,7 @@ test("新版只在用户自己在工具栏里关掉设置页面、且当时「�
 
   const none = await bootSettings({ newer: null });
   none.settingsNav("about").click();
-  none.settingsClose().click();
+  none.settingsBack().click();
   assert.equal(sent(none, "mark_update_seen").length, 0, "没有新版时关掉不发");
 
   // Rust 那边：开关设置页面不再记已读；记已读的命令只给本地工具栏
@@ -537,7 +564,7 @@ test("新版只在用户自己在工具栏里关掉设置页面、且当时「�
 test("上次那页只记在这次运行里：因为有新版停在「关于」、没切页就关掉的，看过之后再打开照样停在「关于」；切到别的页再关的，下次停在那一页", async () => {
   const env = await bootSettings({ newer: "0.2.0" });
   assert.equal(env.settingsCurrent(), "about");
-  env.settingsClose().click();
+  env.settingsBack().click();
   await settle();
   assert.equal(env.view.unseen, false, "前提：关掉时记下看过了");
   await env.setOpen(false);
