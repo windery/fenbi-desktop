@@ -27,12 +27,13 @@
   }
 
   /* group：toolbar 工具栏（返回、前进…，全站都能用）；highlight 划词标记（做题页、解析页）；
-   * question 题目快捷键（作用在鼠标指着的那道或当前题，看设置里的「题目定位」，见 docs/adr/0010；替用户点粉笔页面上已有的按钮，见 docs/adr/0005）；
+   * question 题目快捷键（作用在鼠标指着的那道或当前题，看设置里的题目定位「快捷键作用于」，见 docs/adr/0010；替用户点粉笔页面上已有的按钮，见 docs/adr/0005）；
    * page 页面上的弹层（Esc 关闭草稿、放大图和弹窗）。
    * 默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发），
    * 只有「撤销标记」照系统习惯用 ⌘Z / Ctrl+Z（打字时同样不触发，归输入框自己撤销）。
    * name 是设置页面「快捷键」那一页里每一行的名称：那一页按「做题」「划词标记」「通用」分节，节名已经说过的不再重复
-   * （「划词标记」节里写「显示标记」，不写「显示 / 隐藏划词标记」），一按一切换的动作只写名词（「答题卡」）。 */
+   * （「划词标记」节里写「显示 / 隐藏标记」，不写「显示 / 隐藏划词标记」）；切换显示状态的动作写出两头（「展开 / 收起解析」），
+   * 开关一个面板的只写名词（「答题卡」）。 */
   var SHORTCUTS = /* 快捷键表 JSON 开始 */ [
     { "id": "back", "group": "toolbar", "name": "后退", "mac": "Meta+BracketLeft", "win": "Alt+ArrowLeft" },
     { "id": "forward", "group": "toolbar", "name": "前进", "mac": "Meta+BracketRight", "win": "Alt+ArrowRight" },
@@ -40,7 +41,7 @@
     { "id": "catalog", "group": "toolbar", "name": "回题库", "mac": "Shift+Meta+BracketLeft", "win": "Ctrl+Shift+BracketLeft" },
     { "id": "toggle", "group": "toolbar", "name": "工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
     { "id": "settings", "group": "toolbar", "name": "设置", "mac": "Meta+Comma", "win": "Ctrl+Comma" },
-    { "id": "toggleMarks", "group": "highlight", "name": "显示标记", "mac": "KeyV", "win": "KeyV" },
+    { "id": "toggleMarks", "group": "highlight", "name": "显示 / 隐藏标记", "mac": "KeyV", "win": "KeyV" },
     { "id": "nextColor", "group": "highlight", "name": "切换颜色", "mac": "KeyC", "win": "KeyC" },
     { "id": "markKey", "group": "highlight", "name": "标记选中文字", "mac": "KeyH", "win": "KeyH" },
     { "id": "clearQuestion", "group": "highlight", "name": "清除本题标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
@@ -49,7 +50,7 @@
     { "id": "note", "group": "question", "name": "写笔记", "mac": "KeyN", "win": "KeyN" },
     { "id": "draft", "group": "question", "name": "草稿", "mac": "KeyD", "win": "KeyD" },
     { "id": "flag", "group": "question", "name": "标记本题", "mac": "KeyM", "win": "KeyM" },
-    { "id": "solution", "group": "question", "name": "展开解析", "mac": "KeyE", "win": "KeyE" },
+    { "id": "solution", "group": "question", "name": "展开 / 收起解析", "mac": "KeyE", "win": "KeyE" },
     { "id": "prev", "group": "question", "name": "上一题", "mac": "KeyK", "win": "KeyK" },
     { "id": "next", "group": "question", "name": "下一题", "mac": "KeyJ", "win": "KeyJ" },
     { "id": "answerCard", "group": "question", "name": "答题卡", "mac": "KeyA", "win": "KeyA" },

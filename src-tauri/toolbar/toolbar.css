@@ -210,10 +210,9 @@ html, body {
   cursor: pointer;
 }
 
-/* ── 设置页面：模态对话框（样子照 DESIGN.md）──────────────────────────────
- * 开着时这个 WebView 撑满窗口（ADR 0002）。对话框盖住工具栏下面的整块，浅灰底，正中一个框：
- * 侧栏 200 + 内容区最宽 840 = 1040 宽，高 708（最高的快捷键页正好放下：v4 定的 680，加上 × 那一行让出的 28）；
- * 窗口放不下时四周各留 24，框缩小，内容区自己滚。 */
+/* ── 设置页面：全屏页面，用原生模态对话框打开（样子照 DESIGN.md，ADR 0006）──────────────
+ * 开着时这个 WebView 撑满窗口（ADR 0002）。对话框盖住工具栏下面的整块，浅灰底：
+ * 侧栏 220 + 内容区合成一块，最宽 1100、整块居中、占满高度；内容区自己滚，任何宽度都没有横向滚动。 */
 .fenbi-settings {
   --bg: #ffffff;
   --well: #eceef2;
@@ -236,7 +235,6 @@ html, body {
   --tint-strong: rgb(26 28 33 / .1);
   --swatch-edge: rgb(26 28 33 / .2);
   --shadow: rgb(26 28 33 / .16);
-  --stage: #e9ebef;
   --r-sm: 6px;
   --r-lg: 10px;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -260,9 +258,9 @@ html, body {
   max-width: none;
   max-height: none;
   margin: 0;
-  padding: 24px;
+  padding: 0;
   border: 0;
-  background: var(--stage);
+  background: var(--hover);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -333,37 +331,11 @@ html, body {
 }
 
 .fenbi-settings-box {
-  position: relative;
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  width: min(1040px, 100%);
-  height: min(708px, 100%);
+  grid-template-columns: 220px minmax(0, 1fr);
+  width: min(1100px, 100%);
+  height: 100%;
   overflow: clip;
-  border-radius: var(--r-lg);
-  background: var(--bg);
-  box-shadow: 0 0 0 1px var(--tint-strong), 0 8px 28px var(--shadow);
-}
-
-/* 右上角的 ×：和侧栏的「设置」在同一条顶行；页面标题从下一行起（和第一个侧栏项齐平），不和标题行右边的开关挤在一起。 */
-.fenbi-settings-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--sub);
-  transition: background-color .12s ease-out;
-}
-
-.fenbi-settings-close:hover {
-  background: var(--tint);
-  color: var(--ink);
 }
 
 .fenbi-settings-side {
@@ -371,18 +343,38 @@ html, body {
   flex-direction: column;
   gap: 12px;
   overflow: auto;
-  padding: 12px 8px;
-  border-right: 1px solid var(--line);
-  background: var(--bg);
+  padding: 32px 8px 12px;
 }
 
+/* 侧栏最上面的「‹ 返回刷题」：样子同侧栏项，字用次要色。 */
+.fenbi-settings-back {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--sub) !important;
+  text-align: left;
+  transition: background-color .12s ease-out;
+}
+
+.fenbi-settings-back:hover {
+  background: var(--tint);
+  color: var(--ink) !important;
+}
+
+/* 「设置」和页标题在一条线上，字号、行高和页标题一样。 */
 .fenbi-settings-title {
   display: flex;
   align-items: center;
   min-height: 28px;
   padding: 0 8px;
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 600;
+  line-height: 1.3;
 }
 
 .fenbi-settings-nav {
@@ -428,21 +420,17 @@ html, body {
   background: var(--dot);
 }
 
-/* 内容区最宽 840 = 776 的内容 + 左右各 32 的边距；快捷键两栏。框变窄时内容跟着变窄。 */
+/* 内容区最宽 840 = 776 的内容 + 左右各 32 的边距，贴着侧栏排；窗口变窄时内容跟着变窄。 */
 .fenbi-settings-main {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-color: var(--edge) transparent;
 }
 
+/* 上边距 = 侧栏上边距 + 返回入口高 + 侧栏间距，让页标题和侧栏的「设置」在一条线上；改这三个数中的任何一个，这里跟着改。 */
 .fenbi-page {
   max-width: 840px;
-  margin-inline: auto;
-  padding: 52px 32px 32px;
-}
-
-.fenbi-page-keys {
-  container-type: inline-size;
+  padding: calc(32px + 32px + 12px) 32px 32px;
 }
 
 .fenbi-settings .fenbi-page-title {
@@ -469,6 +457,19 @@ html, body {
   margin: -8px 0 12px;
   color: var(--sub);
   font-size: 12px;
+}
+
+/* ── 卡片：浅灰底上一组一张白卡片，卡片里一行一项 ── */
+.fenbi-card {
+  margin-bottom: 16px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+
+.fenbi-card > .fenbi-row:first-child {
+  border-top: 0;
 }
 
 /* ── 设置行：名称在左、控件在右，行与行之间一条细线 ── */
@@ -517,7 +518,8 @@ html, body {
 /* 总开关关着时，下面的各项换成明确的禁用颜色（不是整块变淡）。 */
 fieldset:disabled .fenbi-row-name,
 fieldset:disabled .fenbi-value,
-fieldset:disabled .fenbi-unit {
+fieldset:disabled .fenbi-unit,
+.fenbi-row-off .fenbi-row-name {
   color: var(--off);
 }
 
@@ -601,20 +603,20 @@ fieldset:disabled .fenbi-unit {
 
 fieldset:disabled .fenbi-seg label,
 fieldset:disabled .fenbi-seg input,
-.fenbi-kb-off .fenbi-seg label,
-.fenbi-kb-off .fenbi-seg input {
+.fenbi-row-off .fenbi-seg label,
+.fenbi-row-off .fenbi-seg input {
   cursor: default;
 }
 
 fieldset:disabled .fenbi-seg span,
 fieldset:disabled .fenbi-seg label:hover span,
-.fenbi-kb-off .fenbi-seg span,
-.fenbi-kb-off .fenbi-seg label:hover span {
+.fenbi-row-off .fenbi-seg span,
+.fenbi-row-off .fenbi-seg label:hover span {
   color: var(--off);
 }
 
 fieldset:disabled .fenbi-seg label:has(:checked) span,
-.fenbi-kb-off .fenbi-seg label:has(:checked) span {
+.fenbi-row-off .fenbi-seg label:has(:checked) span {
   background: none;
   box-shadow: inset 0 0 0 1px var(--edge);
 }
@@ -752,9 +754,15 @@ fieldset:disabled .fenbi-seg label:has(:checked) span,
   background: var(--c);
 }
 
+/* 色块上标出第几种（1 / 2 / 3）：改的是这一种颜色，不是选当前用哪种。 */
 .fenbi-well {
   width: 28px;
   height: 28px;
+  color: rgb(26 28 33 / .5) !important;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .fenbi-well:disabled {
@@ -902,6 +910,7 @@ fieldset:disabled .fenbi-stepper {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: 24px;
   margin-bottom: 12px;
 }
 
@@ -945,39 +954,24 @@ fieldset:disabled .fenbi-stepper {
   color: var(--sub);
 }
 
-/* 两栏：「做题」占左栏，另外两节叠在右栏；左栏那一节没有结果时，剩下的叠在左栏。 */
+/* 快捷键表单列，三节各一张卡片。 */
 .fenbi-kb-cols {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: auto 1fr;
-  align-items: start;
-  column-gap: 40px;
+  grid-template-columns: minmax(0, 1fr);
   row-gap: 16px;
 }
 
-.fenbi-kb-cols > .fenbi-kb-sec {
-  min-width: 0;
+.fenbi-kb-sec.fenbi-card {
+  margin-bottom: 0;
+  padding: 8px 16px 4px;
 }
 
-.fenbi-kb-cols > .sec-question {
-  grid-row: 1 / span 2;
-}
-
-.fenbi-kb-cols:has(> .sec-question[hidden]) > .fenbi-kb-sec {
-  grid-column: 1;
-}
-
-/* 一栏：内容区不到 620 宽。 */
-@container (max-width: 620px) {
-  .fenbi-kb-cols {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-  }
-
-  .fenbi-kb-cols > .fenbi-kb-sec {
-    grid-row: auto !important;
-    grid-column: 1 !important;
-  }
+/* 「做题」一节第一行的题目定位：在键位列表上面，和快捷键行一样紧凑、下面一条细线。 */
+.fenbi-kb-sec > .fenbi-row {
+  min-height: 40px;
+  padding: 4px 0;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .fenbi-kb-sec-head {
@@ -1028,13 +1022,11 @@ fieldset:disabled .fenbi-stepper {
 
 /* 整行点不了的（只读的鼠标操作行）：没有手型、没有整行悬停底色。 */
 .fenbi-kb-off .fenbi-kb-line,
-.fenbi-kb-fixed .fenbi-kb-line,
-.fenbi-kb-locate .fenbi-kb-line {
+.fenbi-kb-fixed .fenbi-kb-line {
   cursor: default;
 }
 
-.fenbi-kb-fixed:hover .fenbi-kb-line,
-.fenbi-kb-locate:hover .fenbi-kb-line {
+.fenbi-kb-fixed:hover .fenbi-kb-line {
   background: none !important;
 }
 
@@ -1056,9 +1048,10 @@ fieldset:disabled .fenbi-stepper {
   color: var(--off);
 }
 
-/* 「题目定位」一行：名称不撑满，ⓘ 紧跟在名称后面，选项靠右。 */
-.fenbi-kb-name-fit {
-  flex: 0 1 auto;
+/* 「题目定位」一行：ⓘ 紧跟在名称后面。 */
+.fenbi-row-locate .fenbi-row-text {
+  display: flex;
+  align-items: center;
 }
 
 /* ⓘ 说明（DESIGN.md「设计原则」的例外）：图标按钮跟在名称后面，说明是贴着它往下弹的小卡片，样子同颜色弹层。 */
@@ -1131,7 +1124,7 @@ fieldset:disabled .fenbi-stepper {
   }
 }
 
-/* 键位：一段字，靠右。 */
+/* 键位：可改的画成按键框；右键两行（固定操作）是一段靠右的字。 */
 .fenbi-keycap {
   display: inline-flex;
   flex: none;
@@ -1149,13 +1142,33 @@ fieldset:disabled .fenbi-stepper {
   white-space: nowrap;
 }
 
+.fenbi-keycap:not(.fenbi-keycap-fixed) {
+  justify-content: center;
+  min-width: 32px;
+  height: 24px;
+  margin-right: 0;
+  border: 1px solid var(--edge);
+  border-bottom-width: 2px;
+  background: var(--bg);
+  font-size: 12px;
+}
+
+.fenbi-keycap-fixed {
+  color: var(--sub);
+  font-weight: 400;
+}
+
+/* 没设置的：虚线框。 */
 .fenbi-keycap-unset {
+  border-style: dashed !important;
+  border-bottom-width: 1px !important;
   color: var(--sub);
   font-weight: 400;
 }
 
 .fenbi-keycap:disabled,
 .fenbi-kb-off .fenbi-keycap-fixed {
+  border-color: var(--line);
   color: var(--off);
   cursor: default;
 }
@@ -1198,7 +1211,7 @@ fieldset:disabled .fenbi-stepper {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 4px 0 16px;
+  padding: 16px 0;
 }
 
 .fenbi-about-icon {
@@ -1214,6 +1227,12 @@ fieldset:disabled .fenbi-stepper {
 .fenbi-about-ver {
   color: var(--sub);
   font-variant-numeric: tabular-nums;
+}
+
+/* GitHub 地址：版本号下面一行链接，字和名称左边对齐。 */
+.fenbi-about-repo {
+  display: block;
+  margin: 2px 0 0 -4px;
 }
 
 .fenbi-about-result:not(:empty) {

@@ -212,7 +212,7 @@
     button.appendChild(dot);
   }
 
-  /* 工具栏这边开关设置页面（齿轮、设置页面右上角的 ×、Esc、工具栏获得焦点时按的快捷键）。这些都是用户在本地工具栏里
+  /* 工具栏这边开关设置页面（齿轮、设置页面侧栏的「‹ 返回刷题」、Esc、工具栏获得焦点时按的快捷键）。这些都是用户在本地工具栏里
    * 真的按的，粉笔页面造不出来：用户自己关掉设置页面时，「关于」页上的新版正显示着，就算看过了新版（深审 #1 及定向复核）。
    * 粉笔页面经快捷键入口开关设置页面（init.js → toggle_settings）不算，开着多久都不算。 */
   function toggleSettings() {
@@ -284,7 +284,7 @@
     return button;
   }
 
-  /* 设置页面是一个模态对话框（feature-settings.js 画，样子照 DESIGN.md）：开着时顶上的工具栏点不了，关它靠 ×、Esc 或快捷键。
+  /* 设置页面是全屏页面，用原生模态对话框打开（feature-settings.js 画，样子照 DESIGN.md）：开着时顶上的工具栏点不了，关它靠「‹ 返回刷题」、Esc 或快捷键。
    * 「关于」那一页的内容在这里画，版本号和检查更新的逻辑都在这个文件里。 */
   function buildSettingsPage() {
     /* 打开时停的这一页也算「上次那页」：因为新版停在「关于」、没切页就关掉的，下次照样停在「关于」。 */
@@ -324,7 +324,7 @@
     return node;
   }
 
-  /* 「关于」：图标、名称、版本号，检查更新的结果跟在版本号后面；有新版时按钮换成「下载 v…」。会变的部分留在 card 里，由 paintCard 填。 */
+  /* 「关于」：图标、名称、版本号，检查更新的结果跟在版本号后面，下面一行 GitHub 地址；有新版时按钮换成「下载 v…」。会变的部分留在 card 里，由 paintCard 填。 */
   function buildAbout() {
     var wrap = el("div", "fenbi-about");
     var image = el("img", "fenbi-about-icon");
@@ -339,6 +339,13 @@
     /* 结果的位置一直在，读屏软件才会在结果出来时播报。 */
     var result = line.appendChild(el("span", "fenbi-about-result"));
     result.setAttribute("role", "status");
+    /* 网址写死在 Rust（open_repo_page），这里只显示、不传网址。 */
+    var repo = text.appendChild(el("button", "fenbi-link fenbi-about-repo", "github.com/windery/fenbi-desktop"));
+    repo.setAttribute("type", "button");
+    repo.addEventListener("click", function () {
+      clearError();
+      call("open_repo_page").catch(report);
+    });
     var button = el("button", "fenbi-btn fenbi-check");
     button.setAttribute("type", "button");
     button.addEventListener("click", function () {
