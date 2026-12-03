@@ -53,10 +53,8 @@ pub struct Highlight {
 #[serde(rename_all = "camelCase", default)]
 pub struct Split {
     pub enabled: bool,
-    /// 左栏占内容宽度的百分比。
+    /// 左栏占内容宽度的百分比。分栏门槛固定 1280 像素，写在 init.js，不给设置。
     pub left_percent: u32,
-    /// 窗口内容区至少多宽（CSS 像素）才分栏。
-    pub min_width: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -89,7 +87,6 @@ pub struct Keys {
 
 pub const DEFAULT_COLORS: [&str; 3] = ["#ffd8a8", "#c3f0c8", "#ffc9de"];
 pub const LEFT_PERCENT: (u32, u32) = (30, 70);
-pub const MIN_WIDTH: (u32, u32) = (960, 2560);
 const MODES: [&str; 2] = ["release", "key"];
 const EXPANDS: [&str; 3] = ["site", "expand", "collapse"];
 const LOCATES: [&str; 2] = ["mouse", "current"];
@@ -125,11 +122,9 @@ impl Default for Highlight {
 impl Default for Split {
     fn default() -> Self {
         Self {
-            // WP-84：默认关闭、左栏 64%；WP-96：所需宽度 1400 → 1280（1080p 150% 缩放的笔记本正好 1280，
-            // 实测视口 1280 时内容区 1140 宽，比 1400 时的 1100 还宽）。已经存过设置的照存的走，不迁移。
+            // WP-84：默认关闭、左栏 64%。
             enabled: false,
             left_percent: 64,
-            min_width: 1280,
         }
     }
 }
@@ -350,12 +345,6 @@ impl Settings {
             return Err(format!(
                 "左栏占比要在 {}%–{}% 之间",
                 LEFT_PERCENT.0, LEFT_PERCENT.1
-            ));
-        }
-        if !(MIN_WIDTH.0..=MIN_WIDTH.1).contains(&s.min_width) {
-            return Err(format!(
-                "分栏所需窗口宽度请输入 {}–{} 之间的整数",
-                MIN_WIDTH.0, MIN_WIDTH.1
             ));
         }
         if !EXPANDS.contains(&self.solution.expand.as_str()) {
@@ -853,6 +842,34 @@ mod tests {
     }
 
     #[test]
+    fn split_min_width_is_gone_and_old_files_keep_the_rest() {
+        // 2026-12-02 起分栏门槛固定 1280：旧文件里的「窗口多宽时分栏」（旧默认 1400、调低的 960、以前就不合法的 100）
+        // 不认，下次写盘时消失；分栏开关和左栏宽度照旧，不整份回落。
+        let dir = store::temp_dir("settings-min-width-gone");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        for width in [1400, 960, 100] {
+            let old = serde_json::json!({
+                "version": 1,
+                "split": { "enabled": true, "leftPercent": 55, "minWidth": width }
+            });
+            std::fs::write(&path, old.to_string()).unwrap();
+            let loaded = Settings::load(&path);
+            assert!(loaded.split.enabled, "{width}：分栏开关照旧");
+            assert_eq!(loaded.split.left_percent, 55);
+            write_atomically(&path, &loaded).unwrap();
+            let disk: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert!(
+                disk["split"].get("minWidth").is_none(),
+                "{width}：写盘后消失"
+            );
+            assert_eq!(Settings::load(&path), loaded);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn old_settings_default_to_quiet_practice_hints_and_preserve_customizations() {
         let dir = store::temp_dir("settings-practice-hints");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1087,7 +1104,6 @@ mod tests {
         // 合法字段（左栏 40%）也不保留：整份回落默认值。
         let invalid = [
             r##"{"version":"1","split":{"leftPercent":40}}"##,
-            r##"{"split":{"leftPercent":40,"minWidth":100}}"##,
             r##"{"split":{"leftPercent":80}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"mode":"hover"}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#fff","#000000","#111111"]}}"##,

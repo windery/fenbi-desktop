@@ -227,16 +227,12 @@ async function bootSettings({ platform = "MacIntel", current = DEFAULT_SETTINGS 
   });
 }
 
-test("工具栏 / 设置页面也用同一份规则：没在打字时 Backspace、打印、强制刷新拦下；设置页面的宽度框、快捷键搜索框里删字照常", async () => {
+test("工具栏 / 设置页面也用同一份规则：没在打字时 Backspace、打印、强制刷新拦下；设置页面的快捷键搜索框里删字照常", async () => {
   for (const { platform, edit, always, keep } of PLATFORMS) {
     const env = await bootSettings({ platform });
     assert.ok(env.settingsPage(), "设置页面开着");
     for (const key of [...edit, ...always]) assert.equal(press(env, key).defaultPrevented, true, `${platform} ${name(key)}`);
     for (const key of keep) assert.equal(press(env, key).defaultPrevented, false, `${platform} ${name(key)}`);
-    env.go("review");
-    const width = env.document.querySelectorAll(".fenbi-number")[0];
-    env.focus(width);
-    assert.equal(press(env, { ...k("Backspace"), target: width }).defaultPrevented, false, `${platform} 宽度框里删字`);
     env.go("keys");
     const search = env.document.querySelectorAll(".fenbi-search-input")[0];
     env.focus(search);

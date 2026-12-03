@@ -496,6 +496,14 @@ html, body {
   font-weight: 500;
 }
 
+/* 行名下面的一句状态（「左右分栏」开着、窗口不够宽时）。 */
+.fenbi-row-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--sub);
+}
+
 .fenbi-row-master .fenbi-row-name {
   font-weight: 600;
 }
@@ -518,7 +526,6 @@ html, body {
 /* 总开关关着时，下面的各项换成明确的禁用颜色（不是整块变淡）。 */
 fieldset:disabled .fenbi-row-name,
 fieldset:disabled .fenbi-value,
-fieldset:disabled .fenbi-unit,
 .fenbi-row-off .fenbi-row-name {
   color: var(--off);
 }
@@ -834,75 +841,6 @@ fieldset:disabled .fenbi-well {
   width: 40px;
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-.fenbi-stepper {
-  display: inline-grid;
-  grid-template-columns: 60px 20px;
-  grid-template-rows: 1fr 1fr;
-  height: 28px;
-  overflow: clip;
-  border: 1px solid var(--edge);
-  border-radius: var(--r-sm);
-  background: var(--bg);
-}
-
-.fenbi-stepper .fenbi-number {
-  grid-area: 1 / 1 / 3 / 2;
-  width: auto;
-  min-width: 0;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.fenbi-stepper .fenbi-number:focus-visible {
-  outline-offset: -2px;
-}
-
-.fenbi-step {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  padding: 0;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: none;
-  color: var(--sub);
-}
-
-.fenbi-step-up {
-  grid-area: 1 / 2;
-}
-
-.fenbi-step-down {
-  grid-area: 2 / 2;
-  border-top: 1px solid var(--line);
-}
-
-.fenbi-step:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.fenbi-step:disabled {
-  background: none;
-  color: var(--edge);
-  cursor: default;
-}
-
-fieldset:disabled .fenbi-stepper {
-  border-color: var(--line);
-  background: var(--hover);
-  color: var(--off);
-}
-
-.fenbi-unit {
-  margin-left: -4px;
-  color: var(--sub);
 }
 
 /* ── 快捷键页 ── */

@@ -13,8 +13,7 @@
   },
   "split": {
     "enabled": true,
-    "leftPercent": 55,
-    "minWidth": 1400
+    "leftPercent": 55
   },
   "solution": {
     "expand": "site"

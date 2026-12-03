@@ -183,13 +183,15 @@
   var SPLIT_CONTAINER =
     ".solution-choice-container:has(> app-question-choice):has(> app-solution-overall):has(> app-result-common)";
 
-  /* 开关、左栏占比、多宽才分栏都来自设置页面（settings.rs 的 split，page-settings.js 推过来），
-   * 改了立即重写这条样式。关掉时样式为空，页面退回站点原来的上下排。 */
+  /* 开关、左栏占比来自设置页面（settings.rs 的 split，page-settings.js 推过来），改了立即重写这条样式。
+   * 关掉时样式为空，页面退回站点原来的上下排。窗口内容区至少 SPLIT_MIN_WIDTH 宽才分栏：负责人定的固定值，
+   * 不给设置（1080p 150% 缩放的笔记本正好 1280）；设置页面「左右分栏」下面的提示写的是同一个数（feature-settings.js）。 */
+  var SPLIT_MIN_WIDTH = 1280;
   function splitCss(split) {
     if (!split || !split.enabled) return "";
     var left = split.leftPercent;
     return (
-      "@media (min-width: " + split.minWidth + "px) {\n" +
+      "@media (min-width: " + SPLIT_MIN_WIDTH + "px) {\n" +
       SPLIT_CONTAINER + " {\n" +
       "  display: grid !important;\n" +
       "  grid-template-columns: minmax(0, " + left + "fr) minmax(0, " + (100 - left) + "fr) !important;\n" +
