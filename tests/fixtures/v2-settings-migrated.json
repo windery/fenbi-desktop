@@ -24,7 +24,6 @@
     "question": true,
     "locate": "mouse",
     "hidePracticeKeyHints": true,
-    "escape": true,
     "keys": {
       "answerCard": {
         "mac": "KeyA",
@@ -41,10 +40,6 @@
       "clearQuestion": {
         "mac": "Shift+Backspace",
         "win": "Shift+Delete"
-      },
-      "closeLayer": {
-        "mac": "Escape",
-        "win": "Escape"
       },
       "collect": {
         "mac": "",

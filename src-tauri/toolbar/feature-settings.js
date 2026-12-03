@@ -39,8 +39,8 @@
   var PRESETS = [["#ffd8a8", "橙"], ["#fff1a6", "黄"], ["#c3f0c8", "绿"], ["#b8ecea", "青"], ["#c4dcff", "蓝"], ["#dfd2ff", "紫"], ["#ffc9de", "粉"], ["#e3e5ea", "灰"]];
   var PAGES = [["mark", "划词标记"], ["review", "解析页"], ["keys", "快捷键"], ["about", "关于"]];
   /* 快捷键页的三节：快捷键表的分组归到哪一节。 */
-  var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar", "page"]]];
-  /* 划词标记的鼠标操作：快捷键页「划词标记」一节里两行只读的。 */
+  var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar"]]];
+  /* 划词标记的鼠标操作：快捷键页「划词标记」一节里两行只读的。「通用」一节末尾另有一行只读的「关闭弹窗 Esc」（Esc 固定，不能改绑）。 */
   var MOUSE = [["删除标记", false], ["标记换色", true]];
   var DONE_MS = 12000;
   var INFO_MS = 5000;
@@ -827,13 +827,14 @@
         keys.list.forEach(function (item) {
           if (sec[2].indexOf(item.group) >= 0) keyRow(list, item);
         });
-        var mouse = [];
+        var fixed = [];
         if (sec[0] === "highlight") {
-          mouse = MOUSE.map(function (entry) {
-            return mouseRow(list, entry[0], entry[1]);
+          fixed = MOUSE.map(function (entry) {
+            return fixedRow(list, entry[0], (entry[1] ? (mac ? "⇧" : "Shift+") : "") + "右键", true);
           });
         }
-        ui.sections[sec[0]] = { section: section, mouse: mouse };
+        if (sec[0] === "window") fixed = [fixedRow(list, "关闭弹窗", keys.label("Escape", mac), false)];
+        ui.sections[sec[0]] = { section: section, fixed: fixed };
       });
 
       ui.kbEmpty = page.appendChild(el("div", "fenbi-kb-empty"));
@@ -846,7 +847,7 @@
       show(ui.kbEmpty, false);
     }
 
-    /* 一行快捷键：名称、录入时的提示或「恢复默认」（改过才出现）、（Esc 那一行的开关）、贴右的键位。
+    /* 一行快捷键：名称、录入时的提示或「恢复默认」（改过才出现）、贴右的键位。
      * 点键位或这一行的空白处进入录入，按下组合键就保存，Esc 或点别处取消。 */
     function keyRow(list, item) {
       var li = list.appendChild(el("li", "fenbi-kb-row"));
@@ -859,18 +860,6 @@
         stopRecording();
         setOrAsk(item, bound(defaults)[item.id]);
       }));
-      var escape = null;
-      if (item.id === "closeLayer") {
-        escape = line.appendChild(switchInput("fenbi-escape-on"));
-        escape.setAttribute("aria-label", "按键关闭弹窗");
-        escape.addEventListener("change", function () {
-          var on = escape.checked;
-          change("keys", function (next) {
-            next.shortcuts.escape = on;
-          });
-        });
-        ui.escapeOn = escape;
-      }
       var cap = line.appendChild(button("", "fenbi-keycap", function () {
         if (recording === item.id) {
           stopRecording();
@@ -942,14 +931,13 @@
       };
     }
 
-    /* 鼠标操作的只读行：右键删除、⇧ 右键换色（画法在 highlight.js）。 */
-    function mouseRow(list, text, shift) {
+    /* 只读行：鼠标操作（右键删除、⇧ 右键换色，画法在 highlight.js）和固定的 Esc。mark 为真的跟着划词总开关变灰。 */
+    function fixedRow(list, text, keyText, mark) {
       var li = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-fixed"));
       var line = li.appendChild(el("div", "fenbi-kb-line"));
       line.appendChild(el("span", "fenbi-kb-name", text));
-      var keyText = (shift ? (mac ? "⇧" : "Shift+") : "") + "右键";
       line.appendChild(el("span", "fenbi-keycap fenbi-keycap-fixed", keyText));
-      return { li: li, name: text };
+      return { li: li, name: text, mark: mark };
     }
 
     /* 颜色弹层：8 种预设色 + 「自定义…」（才调系统取色器）。放在对话框里（模态对话框外面的东西点不了）。 */
@@ -1250,12 +1238,11 @@
       next.shortcuts.keys[id] = pair;
     }
 
-    /* 这一行眼下用不上就变灰：划词关着、「松手就标」时的标记键、做题快捷键或 Esc 关着。
+    /* 这一行眼下用不上就变灰：划词关着、「松手就标」时的标记键、做题快捷键关着。
      * 变灰的动作照样占着键位；别的行录到它的键时问一句改绑。 */
     function rowOff(item, s, markOn) {
       if (item.group === "highlight") return !markOn || (item.id === "markKey" && s.highlight.mode !== "key");
       if (item.group === "question") return !s.shortcuts.question;
-      if (item.group === "page") return !s.shortcuts.escape;
       return false;
     }
 
@@ -1295,6 +1282,7 @@
      * 和别的动作重了不算不能用：问一句要不要改绑。 */
     function rejectReason(code, shortcut, id) {
       if (/^(Space|Enter|NumpadEnter|Tab)$/.test(code)) return "空格、回车、Tab 不能用";
+      if (code === "Escape") return "Esc 留给关闭弹窗，请换一个";
       if (!keys.validCode(code)) return "这个键不能用";
       if (keys.isSystem(shortcut, mac, id)) return keys.label(shortcut, mac) + " 是系统快捷键";
       return "";
@@ -1540,11 +1528,11 @@
           r.reset.setAttribute("aria-label", "「" + item.name + "」恢复默认键 " + keys.spoken(fallback[item.id], mac));
         });
         var section = ui.sections[sec[0]];
-        section.mouse.forEach(function (m) {
+        section.fixed.forEach(function (m) {
           var shown = !keyFilter && (!query || m.name.indexOf(query) >= 0);
           if (shown) count++;
           show(m.li, shown);
-          flag(m.li, "fenbi-kb-off", !markOn);
+          flag(m.li, "fenbi-kb-off", m.mark && !markOn);
         });
         show(section.section, count > 0);
         if (count) any = true;
@@ -1560,7 +1548,6 @@
         disable(item.input, !sc.question);
       });
       ui.quietHints.checked = sc.hidePracticeKeyHints;
-      ui.escapeOn.checked = !!settings.shortcuts.escape;
       show(ui.resetAll, changedCount() > 0);
 
       var lb = ui.lookup;

@@ -19,10 +19,10 @@
  *   上一题 / 下一题不看鼠标：「当前题」下从当前题数，「鼠标」下从按滚动判断的那道数（翻题途中从翻到的那道接着数）。
  *   答题卡点页面底部的答题卡。
  *   这道题上没有那个按钮（例如没开「标记」的练习、做题页没有笔记框）就什么都不做，按键照常交给页面。
- * Esc（closeLayer）：关掉开着的放大图、提问老师 / 会员 / 确认弹窗、草稿；焦点在笔记框里时让它失焦（不丢已写的字，
+ * Esc（固定，不带修饰键，不能改绑、没有开关）：关掉开着的放大图、提问老师 / 会员 / 确认弹窗、草稿；焦点在笔记框里时让它失焦（不丢已写的字，
  *   站点的笔记框失焦时内容没改就退出编辑，改了就留着「保存 / 取消」）。站点自己已经处理了 Esc（preventDefault）的不重复处理。
  *
- * 一律不拦的情况：不是用户真的按的键（页面脚本造的事件，isTrusted 为 false）；设置里关了对应开关；焦点在输入框里（Esc 在笔记框里除外）；站点弹层开着（Esc 除外）；
+ * 一律不拦的情况：不是用户真的按的键（页面脚本造的事件，isTrusted 为 false）；设置里关了做题快捷键（只管题目快捷键）；焦点在输入框里（Esc 在笔记框里除外）；站点弹层开着（Esc 除外）；
  * 输入法组字中；按住不放的自动重复；页面收到这个文档的第一次设置推送之前。只有真的点了按钮才 preventDefault。
  */
 (function () {
@@ -470,10 +470,7 @@
 
   function onKeyDownLate(e) {
     if (!e.isTrusted || KEYS.handled(e) || e.isComposing || e.repeat || !source.ready()) return;
-    var current = settings();
-    if (!current.shortcuts || !current.shortcuts.escape) return;
-    var keys = KEYS.bindings(current, MAC);
-    if (KEYS.match(e, keys, "page") !== "closeLayer") return;
+    if (!KEYS.hits(e, "Escape")) return;
     var active = document.activeElement;
     if (KEYS.typing(e) && !(active && active.matches && active.matches(NOTE))) return;
     if (closeLayer()) e.preventDefault();

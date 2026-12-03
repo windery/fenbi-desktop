@@ -1,4 +1,4 @@
-//! 功能设置：划词标记、解析页左右分栏、答案展开方式、快捷键（工具栏、划词、题目快捷键、Esc 关弹层）的开关和参数。
+//! 功能设置：划词标记、解析页左右分栏、答案展开方式、快捷键（工具栏、划词、题目快捷键）的开关和参数。
 //!
 //! - 存在数据目录（store.rs，debug 构建在 `dev/` 下）的 `feature-settings.json`，先写临时文件再改名，写一半断电也不会留下半个文件。
 //! - 文件读不出、不是 JSON、任何一个字段非法（含快捷键重复或占了系统的键）：整份回落默认值（不逐字段拼凑）。
@@ -79,8 +79,6 @@ pub struct Shortcuts {
     pub locate: String,
     /// 练习、背题时收起提示中的快捷键，保留操作结果。
     pub hide_practice_key_hints: bool,
-    /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
-    pub escape: bool,
     /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
     pub keys: BTreeMap<String, Keys>,
 }
@@ -102,7 +100,7 @@ pub const RETENTION_DAYS: [u32; 4] = [7, 30, 90, 0];
 /// 快捷键里修饰键的固定顺序；录入框按这个顺序拼字符串，这里按它校验。
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
 const PLATFORMS: [&str; 2] = ["mac", "win"];
-const GROUPS: [&str; 4] = ["toolbar", "highlight", "question", "page"];
+const GROUPS: [&str; 3] = ["toolbar", "highlight", "question"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -156,7 +154,6 @@ impl Default for Shortcuts {
             question: true,
             locate: "mouse".into(),
             hide_practice_key_hints: true,
-            escape: true,
             keys: TABLE
                 .entries
                 .iter()
@@ -331,6 +328,11 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
     })
 });
 
+/// 键位的键是不是 Esc（带不带修饰键都算）。
+fn uses_escape(shortcut: &str) -> bool {
+    shortcut.rsplit('+').next() == Some("Escape")
+}
+
 fn valid_color(color: &str) -> bool {
     color.len() == 7
         && color.starts_with('#')
@@ -417,32 +419,35 @@ impl Settings {
     }
 
     /// 快捷键表里有、设置里没有的动作补上默认键位；表里没有的动作丢掉（以后删了动作，老文件照样能读）。
+    /// 带 Esc 的键当作没存过：Esc 固定是「退出当前这一层」以后（2026-12-02），旧文件里给了别的动作的 Esc 回到那个动作的默认键。
     /// 补上的默认键已经被文件里存着的别的动作占了（例如用户早把 ⌘, 绑给了别的动作，新版又加了「打开 / 关闭设置」），
-    /// 新动作在那个平台置为未设置（空串）：不然整份校验不过、回落默认，用户改过的键全没了（WP-96）。
+    /// 在那个平台置为未设置（空串）：不然整份校验不过、回落默认，用户改过的键全没了（WP-96）。
     pub fn normalized(mut self) -> Self {
         let keys = std::mem::take(&mut self.shortcuts.keys);
-        let taken = |mac: bool, key: &str| {
-            TABLE.entries.iter().any(|e| {
-                keys.get(&e.id)
-                    .is_some_and(|pair| (if mac { &pair.mac } else { &pair.win }) == key)
-            })
+        let saved = |id: &str, mac: bool| {
+            keys.get(id)
+                .map(|pair| if mac { &pair.mac } else { &pair.win })
+                .filter(|key| !uses_escape(key))
         };
-        let fill = |e: &Entry, mac: bool| {
-            let key = e.default_on(mac);
-            if taken(mac, key) {
-                String::new()
-            } else {
-                key.into()
-            }
+        let taken = |mac: bool, key: &str| {
+            TABLE
+                .entries
+                .iter()
+                .any(|e| saved(&e.id, mac).is_some_and(|k| k == key))
+        };
+        let pick = |e: &Entry, mac: bool| match saved(&e.id, mac) {
+            Some(key) => key.clone(),
+            None if taken(mac, e.default_on(mac)) => String::new(),
+            None => e.default_on(mac).into(),
         };
         self.shortcuts.keys = TABLE
             .entries
             .iter()
             .map(|e| {
-                let pair = keys.get(&e.id).cloned().unwrap_or_else(|| Keys {
-                    mac: fill(e, true),
-                    win: fill(e, false),
-                });
+                let pair = Keys {
+                    mac: pick(e, true),
+                    win: pick(e, false),
+                };
                 (e.id.clone(), pair)
             })
             .collect();
@@ -454,13 +459,14 @@ impl Settings {
     /// - 旧键写进对应动作的两个平台；第三版新加进系统常用键表的（例如 mac 上的 ⇧⌘Z）在那个平台用默认值。
     /// - 别的动作（默认键或沿用不了旧键时的默认键）和沿用的旧键撞上：那个动作置为未设置（空串），设置页面显示「未设置」。
     /// - 文件里已经有第三版 `shortcuts.keys` 的那个动作：以第三版为准（存过一次就不再有旧字段）。
+    /// - 旧键是 Esc：当作没存过，用默认键（Esc 固定是「退出当前这一层」，见 [`Settings::normalized`]）。
     /// - 旧键写法不对：`None`，整份回落默认（第二版读到它也是整份回落）。
     fn adopt_v2_keys(mut self, file: &V2File) -> Option<Self> {
         let (old, saved) = (&file.highlight, &file.shortcuts.keys);
         let mut kept: Vec<(&str, bool, &str)> = Vec::new();
         for (id, key) in old.pairs() {
             let Some(key) = key else { continue };
-            if saved.contains_key(id) {
+            if saved.contains_key(id) || uses_escape(key) {
                 continue;
             }
             if !valid_shortcut(key) {
@@ -718,7 +724,7 @@ mod tests {
         assert!(RETENTION_DAYS.contains(&0));
         assert!(d.highlight.review, "解析页显示标记默认开");
         assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
-        assert!(d.shortcuts.question && d.shortcuts.escape);
+        assert!(d.shortcuts.question);
         assert_eq!(d.shortcuts.locate, "mouse", "题目定位默认鼠标（ADR 0010）");
     }
 
@@ -729,7 +735,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
         let mut expected = Settings::default();
-        expected.shortcuts.escape = false;
+        expected.shortcuts.question = false;
         expected.solution.expand = "expand".into();
         let mut old = serde_json::to_value(&expected).unwrap();
         old["shortcuts"].as_object_mut().unwrap().remove("locate");
@@ -756,11 +762,10 @@ mod tests {
         old["shortcuts"]["currentBox"] = false.into();
         old["shortcuts"]["currentColor"] = "#7048e8".into();
         old["shortcuts"]["followReading"] = false.into(); // 没发布过的 0.3.1 草稿字段，读时不认
-        old["shortcuts"]["escape"] = false.into();
+        old["shortcuts"]["question"] = false.into();
         std::fs::write(&path, old.to_string()).unwrap();
         let loaded = Settings::load(&path);
-        assert!(!loaded.shortcuts.escape, "别的设置照旧，没有整份回落默认");
-        assert!(loaded.shortcuts.question);
+        assert!(!loaded.shortcuts.question, "别的设置照旧，没有整份回落默认");
         write_atomically(&path, &loaded).unwrap();
         let disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -772,6 +777,66 @@ mod tests {
         }
         assert_eq!(Settings::load(&path), loaded);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn esc_is_fixed_and_old_esc_settings_return_to_defaults_without_resetting_the_rest() {
+        // 2026-12-02 起「关闭弹窗」固定是 Esc：开关和改绑都去掉，带 Esc 的键也不能给别的动作。
+        // 关过开关、改过绑、把带 Esc 的键给了别的动作的旧文件：受影响的项回到默认，别的设置照旧。
+        let dir = store::temp_dir("settings-esc");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old["shortcuts"]["escape"] = false.into();
+        old["shortcuts"]["question"] = false.into();
+        let keys = &mut old["shortcuts"]["keys"];
+        keys["closeLayer"] = serde_json::json!({ "mac": "F7", "win": "F7" });
+        keys["collect"] = serde_json::json!({ "mac": "Shift+KeyS", "win": "Alt+KeyS" });
+        keys["next"] = serde_json::json!({ "mac": "Shift+Escape", "win": "Ctrl+Escape" });
+        keys["prev"] = serde_json::json!({ "mac": "KeyJ", "win": "KeyK" });
+        std::fs::write(&path, old.to_string()).unwrap();
+
+        let loaded = Settings::load(&path);
+        let keys = &loaded.shortcuts.keys;
+        assert!(!loaded.shortcuts.question, "别的设置照旧，没有整份回落默认");
+        assert_eq!(
+            (keys["collect"].mac.as_str(), keys["collect"].win.as_str()),
+            ("Shift+KeyS", "Alt+KeyS")
+        );
+        assert_eq!(keys["next"].win, "KeyJ", "带 Esc 的键回到默认键");
+        assert_eq!(keys["next"].mac, "", "默认键 J 已被上一题占着：未设置");
+        assert_eq!(keys["prev"].mac, "KeyJ");
+        assert!(
+            !keys.contains_key("closeLayer"),
+            "关闭弹窗不再是能改的快捷键"
+        );
+        assert!(loaded.validate().is_ok());
+
+        write_atomically(&path, &loaded).unwrap();
+        let disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(disk["shortcuts"].get("escape").is_none(), "开关写盘后消失");
+        assert!(disk["shortcuts"]["keys"].get("closeLayer").is_none());
+        assert_eq!(Settings::load(&path), loaded);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_v2_highlight_key_on_esc_falls_back_to_its_default() {
+        // 第二版文件里划词键存成 Esc：当作没存过，用默认键，别的旧键照样沿用。
+        let s = Settings::parse(r#"{"highlight":{"toggleKey":"Escape","colorKey":"KeyY"}}"#);
+        let keys = &s.shortcuts.keys;
+        assert_eq!(
+            keys["toggleMarks"],
+            Settings::default().shortcuts.keys["toggleMarks"]
+        );
+        assert_eq!(
+            (
+                keys["nextColor"].mac.as_str(),
+                keys["nextColor"].win.as_str()
+            ),
+            ("KeyY", "KeyY")
+        );
     }
 
     #[test]
@@ -863,7 +928,7 @@ mod tests {
             "旧 S 优先：收藏置为未设置"
         );
         let d = Settings::default();
-        for id in ["back", "clearQuestion", "draft", "flag", "closeLayer"] {
+        for id in ["back", "clearQuestion", "draft", "flag"] {
             assert_eq!(keys[id], d.shortcuts.keys[id], "{id}：没撞上的照默认");
         }
         // 其余设置一条不丢
@@ -989,7 +1054,7 @@ mod tests {
         settings.highlight.review = false;
         settings.split.left_percent = 41;
         settings.solution.expand = "collapse".into();
-        settings.shortcuts.escape = false;
+        settings.shortcuts.question = false;
         set_key(&mut settings, "collect", "Shift+KeyS", "Alt+KeyS");
         write_atomically(&path, &settings).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -1010,7 +1075,7 @@ mod tests {
         let path = dir.join("feature-settings.json");
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         old["highlight"]["retentionDays"] = 30.into();
-        old["shortcuts"]["escape"] = false.into();
+        old["shortcuts"]["question"] = false.into();
         old["shortcuts"]["blockBrowserKeys"] = false.into();
         std::fs::write(&path, old.to_string()).unwrap();
         let loaded = Settings::load(&path);
@@ -1018,7 +1083,7 @@ mod tests {
             loaded.highlight.retention_days, 30,
             "有版本号的 30 天是用户自选"
         );
-        assert!(!loaded.shortcuts.escape);
+        assert!(!loaded.shortcuts.question);
         write_atomically(&path, &loaded).unwrap();
         let disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -1215,14 +1280,16 @@ mod tests {
             "prev",
             "next",
             "answerCard",
-            "closeLayer",
         ] {
             assert!(ids.contains(&id), "{id}");
         }
-        assert_eq!(ids.len(), 20, "{ids:?}");
+        assert_eq!(ids.len(), 19, "{ids:?}");
         assert_eq!(table.system.0.len(), 12);
         assert_eq!(table.system.1.len(), 14);
-        assert!(table.named.iter().any(|n| n == "Escape"));
+        assert!(
+            !table.named.iter().any(|n| n == "Escape"),
+            "Esc 固定是「退出当前这一层」，不能录"
+        );
         let back = &table.entries[0];
         assert_eq!(
             (back.mac.as_str(), back.win.as_str()),
@@ -1279,7 +1346,7 @@ mod tests {
             "Alt+Digit3",
             "F1",
             "Meta+F12",
-            "Escape",
+            "Delete",
             "Shift+Backspace",
             "Meta+BracketLeft",
             "Alt+ArrowLeft",
@@ -1302,6 +1369,8 @@ mod tests {
             "Space",
             "Tab",
             "Enter",
+            "Escape",
+            "Shift+Escape",
             "Cmd+KeyV",
             "Shift+",
         ] {

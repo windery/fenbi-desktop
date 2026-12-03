@@ -164,7 +164,6 @@ async function bootFeatures({
     review: () => one(rowOf("在解析页显示"), ".fenbi-switch"),
     splitOn: () => one(rowOf("左右分栏"), ".fenbi-switch"),
     questionOn: () => all(".fenbi-question-on")[0],
-    escapeOn: () => all(".fenbi-escape-on")[0],
     wells: () => all(".fenbi-well"),
     resetColors: () => all(".fenbi-reset-colors")[0],
     palette: () => all(".fenbi-palette")[0],
@@ -314,7 +313,6 @@ test("默认值：每一页的控件都画对", async () => {
 
   env.go("keys");
   assert.equal(env.questionOn.checked, true);
-  assert.equal(env.escapeOn.checked, true);
   assert.equal(env.query.value, "");
   assert.ok(hidden(env.resetAll), "没改过键时「全部恢复默认」不出现");
   assert.deepEqual(env.saved, []);
@@ -348,7 +346,6 @@ test("每个控件都有名字（读屏）：指向它那一行的名称或页�
     assert.equal(byId(control.getAttribute("aria-labelledby")).getAttribute("for"), control.getAttribute("id"), "点名称就是点控件");
   }
   assert.equal(env.questionOn.getAttribute("aria-label"), "做题快捷键");
-  assert.equal(env.escapeOn.getAttribute("aria-label"), "按键关闭弹窗");
   assert.equal(env.query.getAttribute("aria-label"), "按名称搜索快捷键");
   assert.equal(env.query.getAttribute("placeholder"), "搜索快捷键名称");
   assert.equal(env.lookup.getAttribute("aria-label"), "按一下键，查它现在是哪个动作的快捷键");
@@ -377,8 +374,8 @@ test("快捷键页分三节，表里只有快捷键：做题（8 个题目键）
     ["通用", [["后退", "⌘["], ["前进", "⌘]"], ["刷新", "⌘R"], ["回题库", "⇧⌘["], ["工具栏", "⇧⌘B"], ["设置", "⌘,"], ["关闭弹窗", "Esc"]]],
   ]);
   const fixed = env.all(".fenbi-kb-fixed");
-  assert.equal(fixed.length, 2);
-  assert.ok(fixed.every((li) => env.one(li, "button") === null), "鼠标那两行只读，没有能点的键位");
+  assert.equal(fixed.length, 3);
+  assert.ok(fixed.every((li) => env.one(li, "button") === null && env.one(li, ".fenbi-switch") === null), "鼠标那两行和「关闭弹窗」只读：没有能点的键位，也没有开关");
 
   const win = await bootFeatures({ platform: "Win32" });
   win.go("keys");
@@ -387,7 +384,7 @@ test("快捷键页分三节，表里只有快捷键：做题（8 个题目键）
     ["Alt+←", "Ctrl+Shift+[", "Ctrl+Shift+B", "Shift+Delete", "Ctrl+Z", "Ctrl+,", "Shift+右键"]);
 });
 
-test("总开关放在它管的那一块的头上：划词标记在页标题旁、做题快捷键在「做题」节标题旁、按键关闭弹窗在「关闭弹窗」那一行；左右分栏的子项整组跟在它下面", async () => {
+test("总开关放在它管的那一块的头上：划词标记在页标题旁、做题快捷键在「做题」节标题旁；左右分栏的子项整组跟在它下面", async () => {
   const env = await bootFeatures();
   assert.equal(env.markOn.parentNode.querySelector(".fenbi-page-title").textContent, "划词标记");
   const markGroup = env.rowOf("标记方式").parentNode;
@@ -397,7 +394,6 @@ test("总开关放在它管的那一块的头上：划词标记在页标题旁�
 
   assert.equal(env.questionOn.closest(".fenbi-kb-sec-head").querySelector("h3").textContent, "做题");
   assert.equal(env.rowOf("做题快捷键"), null, "页顶没有单独一行「做题快捷键」");
-  assert.ok(env.keyRow("closeLayer").contains(env.escapeOn));
 
   const splitRow = env.rowOf("左右分栏");
   const splitGroup = env.rowOf("左栏宽度").parentNode;
@@ -461,8 +457,10 @@ test("划词关掉：存进设置；标记方式、颜色、在解析页显示�
     assert.equal(env.keyState(id), "灰", id);
     assert.ok(!hidden(env.keyRow(id)), `${id} 不藏`);
   }
-  assert.ok(env.all(".fenbi-kb-fixed").every((li) => /\bfenbi-kb-off\b/.test(li.className)), "右键两行也变灰");
-  for (const id of [...QUESTION_KEYS, ...TOOLBAR_KEYS, "closeLayer"]) assert.equal(env.keyState(id), "亮", id);
+  const offOf = (name) => /\bfenbi-kb-off\b/.test(env.all(".fenbi-kb-fixed").find((li) => env.one(li, ".fenbi-kb-name").textContent === name).className);
+  assert.ok(offOf("删除标记") && offOf("标记换色"), "右键两行也变灰");
+  assert.ok(!offOf("关闭弹窗"), "Esc 不归划词管");
+  for (const id of [...QUESTION_KEYS, ...TOOLBAR_KEYS]) assert.equal(env.keyState(id), "亮", id);
   env.go("review");
   assert.ok(!greyedOut(env.splitOn), "别的页不受影响");
 
@@ -500,21 +498,17 @@ test("「松手就标」时「标记选中文字」那一行变灰、点不进�
   assert.equal(env.keyState("markKey"), "亮");
 });
 
-test("做题快捷键关掉：8 个题目键变灰，「关闭弹窗」有自己的开关；按键关闭弹窗关掉只灰它那一行的键位，开关本身照样能拨回来", async () => {
+test("做题快捷键关掉：8 个题目键变灰，工具栏的键和固定的「关闭弹窗 Esc」照常亮着", async () => {
   const env = await bootFeatures();
   env.go("keys");
   changeTo(env.questionOn, false);
   await settle();
   assert.equal(env.saved.at(-1).shortcuts.question, false);
   for (const id of QUESTION_KEYS) assert.equal(env.keyState(id), "灰", id);
-  assert.equal(env.keyState("closeLayer"), "亮", "关闭弹窗有自己的开关");
   assert.ok(!greyedOut(env.questionOn), "总开关自己能拨回来");
-  changeTo(env.escapeOn, false);
-  await settle();
-  assert.equal(env.saved.at(-1).shortcuts.escape, false);
-  assert.equal(env.keyState("closeLayer"), "灰");
-  assert.ok(!greyedOut(env.escapeOn) && !hidden(env.escapeOn), "开关本身照样能拨回来");
   for (const id of TOOLBAR_KEYS) assert.equal(env.keyState(id), "亮", id);
+  const esc = env.all(".fenbi-kb-fixed").find((li) => env.one(li, ".fenbi-kb-name").textContent === "关闭弹窗");
+  assert.ok(!/\bfenbi-kb-off\b/.test(esc.className));
 });
 
 test("ADR 0010 题目定位（写作「快捷键作用于」）：「做题」一节的第一行，两段「鼠标指着的题｜当前题」，默认鼠标，选了存进 shortcuts.locate；做题快捷键关着时两段点不了、ⓘ 照样能看；跟着「做题」节显示和藏起；ⓘ 悬停、聚焦、点击都打开，Esc 先收它", async () => {
@@ -718,6 +712,9 @@ test("录快捷键：系统键、空格回车 Tab、录不了的键都拒绝，�
     ["MacIntel", { code: "Enter", key: "Enter" }, "空格、回车、Tab 不能用"],
     ["Win32", { code: "Tab", key: "Tab" }, "空格、回车、Tab 不能用"],
     ["MacIntel", { code: "Home", key: "Home" }, "这个键不能用"],
+    // Esc 固定是「退出当前这一层」：带修饰键也不收（单按 Esc 是取消录入）
+    ["MacIntel", { code: "Escape", key: "Escape", shiftKey: true }, "Esc 留给关闭弹窗，请换一个"],
+    ["Win32", { code: "Escape", key: "Escape", altKey: true }, "Esc 留给关闭弹窗，请换一个"],
   ]) {
     const env = await bootFeatures({ platform });
     env.go("keys");
@@ -1047,11 +1044,13 @@ test("在设置页面改了快捷键：齿轮的提示立即跟着变，关掉�
 
 /* ── 搜索与按键查找 ─────────────────────────────────────── */
 
-test("搜索：按名称筛快捷键行（含右键两行），一行都没有的节整节藏起来；搜不到时说「没有「…」」，「清除搜索」回到全部、焦点回搜索框", async () => {
+test("搜索：按名称筛快捷键行（含右键两行和「关闭弹窗」），一行都没有的节整节藏起来；搜不到时说「没有「…」」，「清除搜索」回到全部、焦点回搜索框", async () => {
   const env = await bootFeatures();
   env.go("keys");
   const everything = env.visibleKeyRows();
-  assert.equal(everything.length, 22, "20 个快捷键、2 行鼠标操作");
+  assert.equal(everything.length, 22, "19 个快捷键、2 行鼠标操作、1 行固定的 Esc");
+  typeInto(env.query, "弹窗");
+  assert.deepEqual(env.visibleKeyRows(), ["关闭弹窗"]);
   typeInto(env.query, "标记");
   assert.deepEqual(env.visibleKeyRows(), ["标记本题", "显示 / 隐藏标记", "标记选中文字", "清除本题标记", "撤销标记", "删除标记", "标记换色"]);
   const visibleSections = () => env.all(".fenbi-kb-sec").filter((section) => !hidden(section)).map((section) => section.querySelector("h3").textContent);
@@ -1869,7 +1868,7 @@ test("没有「屏蔽浏览器自带按键」开关（一直屏蔽，docs/adr/00
   assert.ok(words.every((text) => !/屏蔽|浏览器自带/.test(text)), words.find((text) => /屏蔽|浏览器自带/.test(text)));
   const byId = (id) => descendants(env.document.documentElement).find((node) => node.getAttribute("id") === id);
   const switchNames = env.all(".fenbi-switch").map((input) => input.getAttribute("aria-label") ?? byId(input.getAttribute("aria-labelledby")).textContent);
-  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题时隐藏快捷键提示", "做题快捷键", "按键关闭弹窗"]);
+  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题时隐藏快捷键提示", "做题快捷键"]);
   changeTo(env.review, false);
   await settle();
   assert.ok(!("blockBrowserKeys" in env.saved.at(-1).shortcuts));

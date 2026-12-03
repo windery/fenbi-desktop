@@ -856,19 +856,17 @@ test("Esc：点开着的放大图、提问老师弹窗、草稿自己的关闭 /
   assert.equal(press(env, ESC).defaultPrevented, false, "看不见的弹层不算开着");
 });
 
-test("Esc：站点自己已经处理了（放大图的 Esc，preventDefault）不重复关；开关关着不拦；改成别的键按新的", async () => {
+test("Esc 固定：站点自己已经处理了（放大图的 Esc，preventDefault）不重复关；带修饰键的 Esc 不管；做题快捷键关着、旧设置里存着关掉的开关，照样关", async () => {
   const env = await bootPage();
   const close = env.element("div", "close", env.element("div", "image-preview-operations", env.element("app-image-preview")));
   press(env, { ...ESC, defaultPrevented: true });
   assert.equal(close.clicks, 0);
 
-  env.applySettings(withShortcuts({ escape: false }));
-  assert.equal(press(env, ESC).defaultPrevented, false);
+  assert.equal(press(env, { ...ESC, shiftKey: true }).defaultPrevented, false);
   assert.equal(close.clicks, 0);
 
-  env.applySettings(withShortcuts({}, { closeLayer: "KeyQ" }));
-  assert.equal(press(env, ESC).defaultPrevented, false);
-  press(env, { code: "KeyQ", key: "q" });
+  env.applySettings(withShortcuts({ question: false, escape: false }));
+  assert.equal(press(env, ESC).defaultPrevented, true);
   assert.equal(close.clicks, 1);
 });
 
