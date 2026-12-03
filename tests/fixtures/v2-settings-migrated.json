@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 0,
   "highlight": {
     "enabled": true,
     "mode": "key",
@@ -9,7 +9,6 @@
       "#ffc9de"
     ],
     "remember": true,
-    "retentionDays": 90,
     "review": true
   },
   "split": {

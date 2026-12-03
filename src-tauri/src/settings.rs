@@ -4,8 +4,7 @@
 //! - 文件读不出、不是 JSON、任何一个字段非法（含快捷键重复或占了系统的键）：整份回落默认值（不逐字段拼凑）。
 //!   缺的字段按默认值补上，以后加设置项时老文件照样能读；快捷键缺的动作按 shortcuts.js 的快捷键表补默认。
 //!   第二版（WP-68）文件里自定义的划词三个键沿用，和它撞上的新动作置为「未设置」（见 [`Settings::adopt_v2_keys`]）。
-//! - 无版本号的旧文件按版本 0 读取。校验通过后将旧的 30 天保留期改为永久，并在启动清理标记前写回版本 1。
-//!   之后用户在设置页面选的 30 天照常保留。
+//! - 去掉的设置项（旧文件里的 `retentionDays`、`shortcuts.escape` 等）读时不认，下次写盘时消失。
 //! - 键位是空串表示「未设置」：不响应任何按键、不占键位，设置页面显示「未设置」，点开可以录。
 //! - 快捷键只有一处定义：`toolbar/shortcuts.js` 的快捷键表（这里 include_str! 解析），默认值、认得的动作、校验都从它来。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
@@ -44,10 +43,8 @@ pub struct Highlight {
     /// `release`：拖选松手即标记；`key`：选中后按标记键（快捷键表的 `markKey`）标记。
     pub mode: String,
     pub colors: Vec<String>,
-    /// 按练习记住标记（存在 app_data_dir，见 marks.rs）。
+    /// 按练习记住标记（存在 app_data_dir，见 marks.rs），开着就是永久保存，不自动过期。
     pub remember: bool,
-    /// 标记保留多少天（按练习最后一次修改算），启动时按此期限清理过期标记；0 表示永久。
-    pub retention_days: u32,
     /// 查看答案和解析时（`/ti/exam/solution/<id>`）显示做题时的标记，也能接着标、删，存回同一份练习。
     pub review: bool,
 }
@@ -96,7 +93,6 @@ pub const MIN_WIDTH: (u32, u32) = (960, 2560);
 const MODES: [&str; 2] = ["release", "key"];
 const EXPANDS: [&str; 3] = ["site", "expand", "collapse"];
 const LOCATES: [&str; 2] = ["mouse", "current"];
-pub const RETENTION_DAYS: [u32; 4] = [7, 30, 90, 0];
 /// 快捷键里修饰键的固定顺序；录入框按这个顺序拼字符串，这里按它校验。
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
 const PLATFORMS: [&str; 2] = ["mac", "win"];
@@ -121,8 +117,6 @@ impl Default for Highlight {
             mode: "release".into(),
             colors: DEFAULT_COLORS.iter().map(|c| c.to_string()).collect(),
             remember: true,
-            // 用户要的是「标记长期保留，不删除」（WP-84）：默认永久，想自动清的自己在设置里选天数。
-            retention_days: 0,
             review: true,
         }
     }
@@ -351,9 +345,6 @@ impl Settings {
         if h.colors.len() != DEFAULT_COLORS.len() || !h.colors.iter().all(|c| valid_color(c)) {
             return Err("颜色要写成 #rrggbb，共 3 种".into());
         }
-        if !RETENTION_DAYS.contains(&h.retention_days) {
-            return Err("保存标记只能选 7、30、90 天或一直保存".into());
-        }
         let s = &self.split;
         if !(LEFT_PERCENT.0..=LEFT_PERCENT.1).contains(&s.left_percent) {
             return Err(format!(
@@ -522,18 +513,7 @@ impl Settings {
         let Some(text) = store::read_capped(path, MAX_FILE_BYTES) else {
             return Self::default();
         };
-        let mut settings = Self::parse(&text);
-        if settings.version == 0 {
-            if settings.highlight.retention_days == 30 {
-                settings.highlight.retention_days = 0;
-            }
-            settings.version = SETTINGS_VERSION;
-            if let Err(error) = write_atomically(path, &settings) {
-                // 即使写回失败，本次启动也按迁移后的天数清理；原文件仍可在下次启动时重试。
-                eprintln!("功能设置迁移写回失败：{error}");
-            }
-        }
-        settings
+        Self::parse(&text)
     }
 
     /// 拼进 JS 的字面量。字段都过了校验（只有布尔、数字和受限字符），JSON 本身就是合法的 JS 表达式。
@@ -720,8 +700,7 @@ mod tests {
         let d = Settings::default();
         assert!(!d.split.enabled, "分栏默认关闭");
         assert_eq!(d.split.left_percent, 64);
-        assert_eq!(d.highlight.retention_days, 0, "0 = 永久保留");
-        assert!(RETENTION_DAYS.contains(&0));
+        assert!(d.highlight.remember, "标记默认保存（永久，不自动过期）");
         assert!(d.highlight.review, "解析页显示标记默认开");
         assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
         assert!(d.shortcuts.question);
@@ -840,6 +819,40 @@ mod tests {
     }
 
     #[test]
+    fn retention_days_are_gone_and_old_files_keep_the_rest() {
+        // 2026-12-02 起「保存」只有开和关：旧文件里的保存天数（7 / 30 / 90，以及以前就不合法的 14）不认，
+        // 等于永久，下次写盘时消失；有没有版本号都一样，别的设置照旧，不整份回落。
+        let dir = store::temp_dir("settings-retention-gone");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        for days in [7, 30, 90, 0, 14] {
+            for version in [serde_json::Value::Null, 1.into()] {
+                let mut old = serde_json::json!({
+                    "highlight": { "retentionDays": days, "review": false, "remember": true },
+                    "split": { "enabled": true, "leftPercent": 50 }
+                });
+                if !version.is_null() {
+                    old["version"] = version;
+                }
+                std::fs::write(&path, old.to_string()).unwrap();
+                let loaded = Settings::load(&path);
+                assert!(!loaded.highlight.review, "{days} 天：别的设置照旧");
+                assert!(loaded.highlight.remember);
+                assert_eq!(loaded.split.left_percent, 50);
+                write_atomically(&path, &loaded).unwrap();
+                let disk: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                assert!(
+                    disk["highlight"].get("retentionDays").is_none(),
+                    "{days} 天：写盘后消失"
+                );
+                assert_eq!(Settings::load(&path), loaded);
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn old_settings_default_to_quiet_practice_hints_and_preserve_customizations() {
         let dir = store::temp_dir("settings-practice-hints");
         std::fs::create_dir_all(&dir).unwrap();
@@ -859,45 +872,6 @@ mod tests {
         write_atomically(&path, &expected).unwrap();
         assert_eq!(Settings::load(&path), expected);
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn legacy_retention_is_migrated_on_disk_and_explicit_thirty_days_survive_restart() {
-        let dir = store::temp_dir("retention");
-        let path = dir.join("feature-settings.json");
-        std::fs::create_dir_all(&dir).unwrap();
-        for (days, expected) in [(7, 7), (90, 90), (0, 0), (30, 0)] {
-            let legacy = serde_json::json!({
-                "highlight": { "retentionDays": days, "review": false },
-                "split": { "enabled": true, "leftPercent": 50 }
-            });
-            std::fs::write(&path, legacy.to_string()).unwrap();
-            let loaded = Settings::load(&path);
-            assert_eq!(loaded.highlight.retention_days, expected);
-            assert!(!loaded.highlight.review);
-            assert!(loaded.split.enabled);
-            assert_eq!(loaded.split.left_percent, 50);
-            assert_eq!(loaded.version, SETTINGS_VERSION);
-            let disk: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!(disk, serde_json::to_value(&loaded).unwrap());
-        }
-
-        let state = SettingsState {
-            current: Mutex::new(Settings::load(&path)),
-            path: Some(path.clone()),
-        };
-        // 即使旧设置页面传回的对象缺版本号，保存时也应尊重用户刚选的 30 天。
-        let mut request = serde_json::to_value(state.current()).unwrap();
-        request.as_object_mut().unwrap().remove("version");
-        request["highlight"]["retentionDays"] = 30.into();
-        let saved = state
-            .save(serde_json::from_value(request).unwrap())
-            .unwrap();
-        assert_eq!(saved.version, SETTINGS_VERSION);
-        assert_eq!(saved.highlight.retention_days, 30);
-        assert_eq!(Settings::load(&path), saved);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// WP-86 #1：第二版真实格式的文件（`to_vec_pretty` 写出来的，划词三个键在 highlight 里）。
@@ -933,7 +907,6 @@ mod tests {
         }
         // 其余设置一条不丢
         assert_eq!(settings.highlight.mode, "key");
-        assert_eq!(settings.highlight.retention_days, 90);
         assert!(settings.split.enabled);
         assert_eq!(settings.split.left_percent, 55);
         assert!(settings.validate().is_ok());
@@ -943,7 +916,9 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(serde_json::to_value(&settings).unwrap(), fixture);
-        // 存一次就是第三版格式，读回来一样，旧字段不再出现
+        // 读的时候不改文件；存一次就是第三版格式，读回来一样，旧字段不再出现
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), V2_CUSTOM);
+        write_atomically(&path, &settings).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("toggleKey"));
         assert_eq!(Settings::parse(&saved), settings);
@@ -1074,43 +1049,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
         let mut old = serde_json::to_value(Settings::default()).unwrap();
-        old["highlight"]["retentionDays"] = 30.into();
         old["shortcuts"]["question"] = false.into();
         old["shortcuts"]["blockBrowserKeys"] = false.into();
         std::fs::write(&path, old.to_string()).unwrap();
         let loaded = Settings::load(&path);
-        assert_eq!(
-            loaded.highlight.retention_days, 30,
-            "有版本号的 30 天是用户自选"
-        );
         assert!(!loaded.shortcuts.question);
         write_atomically(&path, &loaded).unwrap();
         let disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(disk["shortcuts"].get("blockBrowserKeys").is_none());
         assert_eq!(Settings::load(&path), loaded);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_legacy_retention_migration_drops_the_retired_browser_keys_switch() {
-        // 无版本旧文件 30 → 0 的迁移写回时，旧的「屏蔽浏览器自带按键」字段一并消失。
-        let dir = store::temp_dir("settings-browser-keys-legacy");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("feature-settings.json");
-        let legacy = serde_json::json!({
-            "highlight": { "retentionDays": 30 },
-            "shortcuts": { "blockBrowserKeys": false }
-        });
-        std::fs::write(&path, legacy.to_string()).unwrap();
-        let loaded = Settings::load(&path);
-        assert_eq!(loaded.highlight.retention_days, 0);
-        let disk: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(disk["version"], SETTINGS_VERSION);
-        assert_eq!(disk["highlight"]["retentionDays"], 0);
-        assert!(disk["shortcuts"].get("blockBrowserKeys").is_none());
-        assert_eq!(Settings::load(&path), loaded, "写回后再读不变");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1138,14 +1086,13 @@ mod tests {
     fn any_invalid_field_resets_the_whole_file() {
         // 合法字段（左栏 40%）也不保留：整份回落默认值。
         let invalid = [
-            r##"{"version":"1","split":{"leftPercent":40},"highlight":{"retentionDays":30}}"##,
+            r##"{"version":"1","split":{"leftPercent":40}}"##,
             r##"{"split":{"leftPercent":40,"minWidth":100}}"##,
             r##"{"split":{"leftPercent":80}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"mode":"hover"}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#fff","#000000","#111111"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#ffffff"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#FFFFFF","#000000","#111111"]}}"##,
-            r##"{"split":{"leftPercent":40},"highlight":{"retentionDays":14}}"##,
             r##"{"split":{"leftPercent":40},"solution":{"expand":"half"}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"locate":"hover"}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyC","win":"KeyV"},"nextColor":{"mac":"KeyC","win":"KeyC"}}}}"##,

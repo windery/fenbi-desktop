@@ -625,12 +625,11 @@ pub fn run() {
             let feature_settings = settings::SettingsState::load(app.handle());
             let highlight = feature_settings.current().highlight;
             app.manage(feature_settings);
-            // 「记住标记」关着启动时不读标记文件、不清过期，打开时才读（marks.rs）。
+            // 「记住标记」关着启动时不读标记文件，打开时才读（marks.rs）。
             app.manage(marks::MarksState::load(
                 app.handle(),
                 marks::Policy {
                     remember: highlight.enabled && highlight.remember,
-                    retention_days: highlight.retention_days,
                     review: highlight.review,
                 },
             ));

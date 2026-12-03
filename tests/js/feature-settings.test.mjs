@@ -162,6 +162,7 @@ async function bootFeatures({
   const getters = {
     markOn: () => all(".fenbi-page-mark .fenbi-page-head .fenbi-switch")[0],
     review: () => one(rowOf("在解析页显示"), ".fenbi-switch"),
+    keep: () => one(rowOf("保存"), ".fenbi-switch"),
     splitOn: () => one(rowOf("左右分栏"), ".fenbi-switch"),
     questionOn: () => all(".fenbi-question-on")[0],
     wells: () => all(".fenbi-well"),
@@ -296,8 +297,7 @@ test("默认值：每一页的控件都画对", async () => {
   ]);
   assert.ok(hidden(env.resetColors), "默认颜色时「恢复默认」不出现");
   assert.equal(env.review.checked, true, "在解析页显示默认开");
-  assert.deepEqual(env.optionsOf("保存"), [["off", "不保存"], ["7", "7 天"], ["30", "30 天"], ["90", "90 天"], ["0", "永久"]]);
-  assert.equal(env.checkedOf("保存"), "0", "标记默认永久保存");
+  assert.equal(env.keep.checked, true, "标记默认保存（永久，没有天数可选）");
   assert.equal(env.clearName.textContent, "没有已存的标记");
 
   env.go("review");
@@ -332,7 +332,7 @@ test("每个控件都有名字（读屏）：指向它那一行的名称或页�
     [seg("标记方式"), "标记方式"],
     [env.all(".fenbi-wells")[0], "标记配色"],
     [env.review, "在解析页显示"],
-    [seg("保存"), "保存"],
+    [env.keep, "保存"],
     [seg("解析展开方式"), "解析展开方式"],
     [env.splitOn, "左右分栏"],
     [env.ratio, "左栏宽度"],
@@ -341,8 +341,7 @@ test("每个控件都有名字（读屏）：指向它那一行的名称或页�
   ]) {
     assert.equal(nameOf(control), name, name);
   }
-  assert.equal(seg("保存").getAttribute("role"), "radiogroup");
-  for (const control of [env.review, env.splitOn, env.ratio, env.width, env.all(".fenbi-quiet-hints")[0]]) {
+  for (const control of [env.review, env.keep, env.splitOn, env.ratio, env.width, env.all(".fenbi-quiet-hints")[0]]) {
     assert.equal(byId(control.getAttribute("aria-labelledby")).getAttribute("for"), control.getAttribute("id"), "点名称就是点控件");
   }
   assert.equal(env.questionOn.getAttribute("aria-label"), "做题快捷键");
@@ -1136,10 +1135,10 @@ test("录快捷键时点别处就是取消录入", async () => {
 /* ── Esc 一层层退 ─────────────────────────────────────── */
 
 test("Esc 一层层退（划词标记页）：先收颜色弹层（焦点回色块），再收正问着的那一问，都没有才关设置页面", async () => {
-  const env = await bootFeatures({ summary: (args) => (args ? [5, 40, 3] : [5, 40, 0]) });
-  env.pick("保存", "7");
+  const env = await bootFeatures({ summary: () => [5, 40] });
   await settle();
-  assert.equal(env.note("mark").kind, "ask", "前提：问着要不要改短");
+  env.clearButton.click();
+  assert.equal(env.note("clear").kind, "ask", "前提：问着要不要清除");
   env.wells[0].click();
   assert.ok(!hidden(env.palette), "前提：颜色弹层开着");
 
@@ -1147,12 +1146,12 @@ test("Esc 一层层退（划词标记页）：先收颜色弹层（焦点回色�
   assert.equal(esc.defaultPrevented, true);
   assert.ok(hidden(env.palette), "第一下收颜色弹层");
   same(env.document.activeElement, env.wells[0]);
-  assert.equal(env.note("mark").kind, "ask", "那一问还在");
+  assert.equal(env.note("clear").kind, "ask", "那一问还在");
 
   esc = await env.pressEscape();
   assert.equal(esc.defaultPrevented, true);
-  assert.equal(env.note("mark"), null, "第二下收那一问");
-  assert.equal(env.checkedOf("保存"), "0", "等于点了取消：退回原值");
+  assert.equal(env.note("clear"), null, "第二下收那一问");
+  assert.equal(env.sent("clear_practice_marks").length, 0, "等于点了取消：不清");
   assert.equal(env.sent("toggle_settings").length, 0);
   assert.ok(env.settingsPage());
 
@@ -1306,39 +1305,18 @@ test("颜色弹层：再点同一个色块收起；点弹层外面收起；方�
   assert.deepEqual(env.saved, []);
 });
 
-test("保存：不保存 = 只关 remember（天数不动）；改长、改成永久直接存", async () => {
-  const env = await bootFeatures({ current: withHighlight({ retentionDays: 30 }) });
-  assert.equal(env.checkedOf("保存"), "30");
-  env.pick("保存", "off");
+test("保存是开关：关掉存 remember=false，打开存回默认；拨开关不问、不删，存盘不带保存天数", async () => {
+  const env = await bootFeatures({ summary: () => [5, 40] });
   await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [false, 30]);
-  assert.equal(env.checkedOf("保存"), "off");
-  env.pick("保存", "0");
+  changeTo(env.keep, false);
   await settle();
-  assert.deepEqual(env.saved.at(-1), DEFAULT_SETTINGS, "选回永久时，整份默认设置连同版本号一起提交");
-
-  const longer = await bootFeatures({ current: withHighlight({ retentionDays: 30 }) });
-  longer.pick("保存", "90");
+  assert.equal(env.saved.at(-1).highlight.remember, false);
+  assert.ok(!("retentionDays" in env.saved.at(-1).highlight), "存盘不再带保存天数");
+  changeTo(env.keep, true);
   await settle();
-  assert.deepEqual([longer.saved.at(-1).highlight.remember, longer.saved.at(-1).highlight.retentionDays], [true, 90]);
-  assert.equal(longer.sent("marks_summary").length, 1, "改长不删东西，不用数");
-});
-
-test("同一时间只留一问：「保存」的确认还开着时点「清除全部标记…」，「保存」那一问收起、选项退回原值；确认清除不碰别的", async () => {
-  const env = await bootFeatures({ summary: (args) => (args ? [5, 40, 3] : [5, 40, 0]) });
-  await settle();
-  env.pick("保存", "7");
-  await settle();
-  assert.equal(env.note("mark").kind, "ask");
-  assert.equal(env.checkedOf("保存"), "7");
-  env.clearButton.click();
-  assert.equal(env.note("mark"), null, "前一问收起");
-  assert.equal(env.checkedOf("保存"), "0", "没确认的「7 天」退回「永久」");
-  assert.equal(env.note("clear").kind, "ask");
-  await env.pressEscape();
-  assert.equal(env.note("clear"), null, "Esc 收的是眼前这一问");
-  assert.equal(env.sent("toggle_settings").length, 0);
-  assert.deepEqual(env.saved, []);
+  assert.deepEqual(env.saved.at(-1), DEFAULT_SETTINGS, "打开时整份默认设置连同版本号一起提交");
+  assert.equal(env.note("mark"), null, "不问");
+  assert.equal(env.sent("clear_practice_marks").length, 0);
 });
 
 test("输入法组字时按 Esc（取消候选词）、回车（上屏）交给输入法：不清搜索、不关设置页面", async () => {
@@ -1351,163 +1329,6 @@ test("输入法组字时按 Esc（取消候选词）、回车（上屏）交给�
   }
   assert.equal(env.sent("toggle_settings").length, 0);
   assert.ok(env.settingsPage());
-});
-
-test("保存改短：先数；本机有存档就在「保存」下面问（哪怕眼下 0 份过期，焦点在「取消」），取消则选项退回原值；本机没存档直接存", async () => {
-  const asked = [];
-  const env = await bootFeatures({
-    summary: (args) => {
-      asked.push(args);
-      return args ? [5, 40, args.retentionDays === 7 ? 3 : 0] : [5, 40, 0];
-    },
-  });
-  env.pick("保存", "30");
-  await settle();
-  assert.deepEqual(asked.at(-1), { retentionDays: 30 }, "按新天数数一次");
-  assert.equal(env.saved.length, 0, "本机有存档：眼下 0 份过期也先确认（深审定向复核 #2）");
-  let note = env.note("mark");
-  assert.deepEqual([note.kind, note.text, note.buttons], ["ask", "超过 30 天没改过的标记，下次启动时删除（现有 0 份）", ["取消", "改成 30 天"]]);
-  note.button("改成 30 天").click();
-  await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 30]);
-  assert.equal(env.note("mark"), null);
-
-  const empty = await bootFeatures({ summary: () => [0, 0, 0] });
-  empty.pick("保存", "7");
-  await settle();
-  assert.deepEqual([empty.saved.at(-1).highlight.remember, empty.saved.at(-1).highlight.retentionDays], [true, 7], "本机一份都没存：直接存");
-  assert.equal(empty.note("mark"), null);
-
-  env.pick("保存", "7");
-  await settle();
-  assert.equal(env.saved.length, 1, "要删东西：先不存");
-  assert.equal(env.checkedOf("保存"), "7", "等确认时选项停在新选的值上");
-  note = env.note("mark");
-  assert.equal(note.text, "超过 7 天没改过的标记，下次启动时删除（现有 3 份）");
-  same(env.document.activeElement, note.button("取消"), "会删数据的默认焦点在「取消」");
-  assert.match(note.button("改成 7 天").className, /fenbi-btn-danger/);
-  note.button("取消").click();
-  assert.equal(env.checkedOf("保存"), "30", "取消退回原值");
-  same(env.document.activeElement, env.within(env.rowOf("保存"), "input").find((input) => input.value === "30"), "焦点回到选中的那一项");
-  assert.equal(env.saved.length, 1);
-
-  env.pick("保存", "7");
-  await settle();
-  await env.pressEscape();
-  assert.equal(env.checkedOf("保存"), "30", "Esc 同取消");
-  assert.equal(env.sent("toggle_settings").length, 0);
-
-  env.pick("保存", "7");
-  await settle();
-  env.note("mark").button("改成 7 天").click();
-  await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 7]);
-  assert.equal(env.checkedOf("保存"), "7");
-});
-
-test("保存：从不保存改回 N 天也会按 N 天清过期的，同样先数、要确认", async () => {
-  const env = await bootFeatures({
-    current: withHighlight({ remember: false, retentionDays: 90 }),
-    summary: (args) => (args ? [4, 9, 2] : [4, 9, 0]),
-  });
-  assert.equal(env.checkedOf("保存"), "off");
-  env.pick("保存", "90");
-  await settle();
-  assert.deepEqual(env.sent("marks_summary").at(-1).args, { retentionDays: 90 });
-  assert.deepEqual(env.saved, []);
-  assert.equal(env.note("mark").text, "超过 90 天没改过的标记，下次启动时删除（现有 2 份）");
-});
-
-test("保存改短时没读到本机标记：在「保存」下面报错，选项退回原值，不存", async () => {
-  const env = await bootFeatures({ summary: (args) => (args ? Promise.reject(new Error("读不了")) : [5, 40, 0]) });
-  env.pick("保存", "7");
-  await settle();
-  assert.deepEqual([env.note("mark").kind, env.note("mark").text], ["error", "没读到本机标记，请重试"]);
-  assert.equal(env.checkedOf("保存"), "0");
-  assert.deepEqual(env.saved, []);
-});
-
-/** marks_summary 带天数的那几次先不回：由测试按顺序交付；打开时的那次照常回。 */
-function heldSummaries(opened = [0, 0, 0]) {
-  const held = [];
-  return {
-    held,
-    summary: (args) => (args ? new Promise((resolve) => held.push({ args, resolve })) : opened),
-  };
-}
-
-test("审查 PR #22 #2：从永久选 7 天、统计没回就改选不保存——迟到的零过期回执不发起保存，非零回执不弹旧确认", async () => {
-  for (const expiring of [0, 3]) {
-    const counts = heldSummaries();
-    const env = await bootFeatures({ summary: counts.summary });
-    env.pick("保存", "7");
-    await settle();
-    assert.equal(counts.held.length, 1, "改短先数");
-    assert.equal(env.checkedOf("保存"), "7");
-    env.pick("保存", "off");
-    await settle();
-    assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[false, 0]], "不保存直接存");
-    counts.held.shift().resolve([5, 40, expiring]);
-    await settle();
-    assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[false, 0]], `迟到的回执（${expiring} 份过期）不发起保存`);
-    assert.equal(env.note("mark"), null, "不弹旧确认");
-    assert.equal(env.checkedOf("保存"), "off", "选项停在最后选的「不保存」");
-  }
-});
-
-test("审查 PR #22 #2：确认还开着时改选别的，旧确认收起、点到也不存；改选另一个要删的天数，只认新那次的回执", async () => {
-  const counts = heldSummaries();
-  const env = await bootFeatures({ summary: counts.summary });
-  env.pick("保存", "30");
-  await settle();
-  counts.held.shift().resolve([5, 40, 2]);
-  await settle();
-  assert.equal(env.note("mark").text, "超过 30 天没改过的标记，下次启动时删除（现有 2 份）");
-  const stale = env.note("mark").button("改成 30 天");
-
-  env.pick("保存", "7");
-  await settle();
-  assert.equal(env.note("mark"), null, "旧确认收起");
-  assert.equal(env.checkedOf("保存"), "7", "选项停在新选的值，不被旧确认的取消退回");
-  stale.click();
-  await settle();
-  assert.deepEqual(env.saved, [], "旧确认的按钮即使还被点到也不保存");
-  counts.held.shift().resolve([5, 40, 4]);
-  await settle();
-  assert.equal(env.note("mark").text, "超过 7 天没改过的标记，下次启动时删除（现有 4 份）");
-  env.note("mark").button("改成 7 天").click();
-  await settle();
-  assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[true, 7]]);
-});
-
-test("PR #22 第 2 轮 #2：确认改成 30 天、那笔还没存下又选 90 天——按已存下的「永久」比，90 天也先数、先确认；30 天那笔被拒后不会不经确认就存下 90 天", async () => {
-  const replies = [];
-  const counts = heldSummaries();
-  const env = await bootFeatures({
-    summary: counts.summary,
-    save: () => new Promise((resolve, reject) => replies.push({ resolve, reject })),
-  });
-  env.pick("保存", "30");
-  await settle();
-  counts.held.shift().resolve([5, 40, 2]);
-  await settle();
-  env.note("mark").button("改成 30 天").click();
-  await settle();
-  assert.equal(env.saved.length, 1, "30 天那笔发出、还没回执");
-
-  env.pick("保存", "90");
-  await settle();
-  assert.equal(counts.held.length, 1, "已存下的仍是永久：90 天也要先数");
-  assert.equal(env.saved.length, 1, "没确认前不发 90 天");
-  replies.shift().reject("磁盘满了");
-  await settle();
-  assert.equal(env.saved.length, 1, "30 天那笔被拒：排在后面的也没有不经确认就发出");
-  counts.held.shift().resolve([5, 40, 1]);
-  await settle();
-  assert.equal(env.note("mark").text, "超过 90 天没改过的标记，下次启动时删除（现有 1 份）");
-  env.note("mark").button("改成 90 天").click();
-  await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 90], "确认后才存");
 });
 
 test("清除标记：先在这一行下面问「删掉后找不回」、焦点在「取消」、确认按钮写明删几处；确认只发一次清除命令，清完重数、按钮收起、焦点留在这一行", async () => {
@@ -1662,21 +1483,18 @@ test("在宽度框里改完直接按 Esc 关设置页面：合法的值照样存
   }
 });
 
-test("审查 PR #22 #4：宽度框输入 1500 还没提交时，无关回执（标记统计、别处的保存）不刷回去；Esc 关设置页面后落盘 1500", async () => {
-  const counts = heldSummaries();
-  const env = await bootFeatures({ summary: counts.summary, current: withHighlight({ retentionDays: 30 }, SPLIT_ON) });
-  env.pick("保存", "7"); // 发起一笔统计，回执晚到
-  await settle();
+test("审查 PR #22 #4：宽度框输入 1500 还没提交时，无关回执（别处的保存）不刷回去；Esc 关设置页面后落盘 1500", async () => {
+  const env = await bootFeatures({ current: SPLIT_ON });
+  changeTo(env.keep, false); // 别处的保存：回执在下面输入宽度之后才处理
   env.go("review");
   typeInto(env.width, "1500");
-  counts.held.shift().resolve([0, 0, 0]); // 统计回来：本机没存标记，直接存「保存」
   await settle();
   assert.equal(env.saved.length, 1, "别处的保存照常");
   assert.equal(env.width.value, "1500", "正在输入的宽度不被回执刷回 1280");
   await env.pressEscape(env.width);
   assert.equal(env.settingsPage(), null);
   assert.equal(env.saved.at(-1).split.minWidth, 1500, "Esc 关掉时存下输入的值");
-  assert.equal(env.saved.at(-1).highlight.retentionDays, 7);
+  assert.equal(env.saved.at(-1).highlight.remember, false);
 });
 
 test("宽度框提交后不再算草稿：不合法的值提交后退回原值，之后的回执照常画", async () => {
@@ -1733,18 +1551,18 @@ test("第一份回执回来前连改左栏宽度和窗口多宽时分栏：按�
 test("第一份回执回来前把保存改成不保存再换颜色：两项都保存，后一次不会把保存悄悄打开", async () => {
   const rust = heldSaves();
   const env = await bootFeatures({ save: rust.save });
-  env.pick("保存", "off");
+  changeTo(env.keep, false);
   env.wells[0].click();
   env.chips[7].click();
   await settle();
-  assert.equal(env.checkedOf("保存"), "off");
+  assert.equal(env.keep.checked, false);
   assert.equal(swatch(env.wells[0]), "#e3e5ea");
   await rust.releaseNext();
   await rust.releaseNext();
   const last = env.saved.at(-1).highlight;
   assert.equal(last.remember, false);
   assert.equal(last.colors[0], "#e3e5ea");
-  assert.equal(env.checkedOf("保存"), "off");
+  assert.equal(env.keep.checked, false);
   assert.equal(swatch(env.wells[0]), "#e3e5ea");
 });
 
@@ -1838,10 +1656,10 @@ test("关掉设置页面再打开（第一份保存的回执还没回来）：�
   await env.toggleFromSite();
   assert.equal(env.ratio.value, "65", "重开后显示队列里最新的意图，不是磁盘上还没更新的那份");
   assert.equal(env.width.value, "1700");
-  assert.equal(env.checkedOf("保存"), "0");
+  assert.equal(env.keep.checked, true);
 
   env.go("mark");
-  env.pick("保存", "off");
+  changeTo(env.keep, false);
   await settle();
   while (held.length) {
     held.shift()();
@@ -1849,7 +1667,7 @@ test("关掉设置页面再打开（第一份保存的回执还没回来）：�
   }
   const expected = [false, 65, 1700];
   const pick = (s) => [s.highlight.remember, s.split.leftPercent, s.split.minWidth];
-  const shown = () => [env.checkedOf("保存") !== "off", Number(env.ratio.value), Number(env.width.value)];
+  const shown = () => [env.keep.checked, Number(env.ratio.value), Number(env.width.value)];
   assert.deepEqual(pick(disk), expected, "磁盘上三项俱在");
   assert.deepEqual(pick(pushed.at(-1)), expected, "最后推给粉笔页面的也是这份");
   assert.deepEqual(shown(), expected, "界面一致");
@@ -1868,7 +1686,7 @@ test("没有「屏蔽浏览器自带按键」开关（一直屏蔽，docs/adr/00
   assert.ok(words.every((text) => !/屏蔽|浏览器自带/.test(text)), words.find((text) => /屏蔽|浏览器自带/.test(text)));
   const byId = (id) => descendants(env.document.documentElement).find((node) => node.getAttribute("id") === id);
   const switchNames = env.all(".fenbi-switch").map((input) => input.getAttribute("aria-label") ?? byId(input.getAttribute("aria-labelledby")).textContent);
-  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题时隐藏快捷键提示", "做题快捷键"]);
+  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "保存", "左右分栏", "做题时隐藏快捷键提示", "做题快捷键"]);
   changeTo(env.review, false);
   await settle();
   assert.ok(!("blockBrowserKeys" in env.saved.at(-1).shortcuts));

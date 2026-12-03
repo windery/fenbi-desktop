@@ -29,8 +29,6 @@
 
   var MODIFIER_CODES = /^(Shift|Control|Alt|Meta|OS|CapsLock|Fn)/;
   var SVG_NS = "http://www.w3.org/2000/svg";
-  /* 「保存」：off 是 remember=false，数字是 remember=true 时的保存天数（0 = 永久）。 */
-  var KEEP = [["off", "不保存"], ["7", "7 天"], ["30", "30 天"], ["90", "90 天"], ["0", "永久"]];
   var EXPAND = [["site", "跟随粉笔"], ["expand", "全部展开"], ["collapse", "全部折叠"]];
   var WIDTH_MIN = 960;
   var WIDTH_MAX = 2560;
@@ -241,12 +239,8 @@
     var keyFilter = null;
     /* 正等用户点「确认 / 取消」的那一问：{ slot, dropped, keep }。同一个提示位换成别的内容就算取消。 */
     var asking = null;
-    /* 本机存的标记：[练习份数, 标记处数, 按当前保存期会过期的份数]；还没读到为 null。 */
+    /* 本机存的标记：[练习份数, 标记处数]；还没读到为 null。 */
     var summary = null;
-    /* 「保存」改短、正等统计或确认时，选项先停在新选的值上；取消就退回。
-     * keepAsk 是「保存」第几次选择：每选一次加一，之前那次的统计回执和确认一律作废。 */
-    var pendingKeep = null;
-    var keepAsk = 0;
     /* 宽度框里打了字、还没提交（change）：重画不覆盖它，关设置页面时由 commit() 存下。 */
     var widthDraft = false;
     /* 最近一次被拒的保存 { group, text }：排队的改绑重放时要重新问，那一行的提示把原因一并带上。 */
@@ -564,7 +558,7 @@
         onConfirm();
       });
       note(where, "ask", text, [cancel, ok]);
-      asking = { slot: where, dropped: opts.dropped, keep: !!opts.keep };
+      asking = { slot: where, dropped: opts.dropped };
       var target = opts.focusConfirm ? ok : cancel;
       if (target.focus) target.focus();
     }
@@ -666,8 +660,15 @@
         });
       });
 
-      var keep = row(ui.markChildren, "保存");
-      ui.keep = segmented(keep.ctl, keep.label, "keep", KEEP, changeKeep);
+      /* 开着就是永久保存，标记不自动过期；关掉不读不写文件，已存的不删。 */
+      var keep = row(ui.markChildren, "保存", "", "label");
+      ui.keep = forControl(keep.label, keep.ctl.appendChild(switchInput()));
+      ui.keep.addEventListener("change", function () {
+        var on = ui.keep.checked;
+        change("highlight", function (next) {
+          next.highlight.remember = on;
+        });
+      });
       ui.markNote = slot(settingsCard);
 
       var storedCard = card(page);
@@ -1076,88 +1077,14 @@
       if (ui.picker.click) ui.picker.click();
     }
 
-    /* ── 划词标记：保存、清除 ───────────────────────────────── */
-
-    /* 「保存」一项管两个存盘字段：不保存 → remember=false（保存天数不动）；其余 → remember=true + 天数。 */
-    function keepValue(h) {
-      return h.remember ? String(h.retentionDays) : "off";
-    }
-
-    /* 每选一次都作废上一次的统计和还开着的确认（审查 PR #22 #2）：统计回执回来、点确认时都核对
-     * 这还是最新的那次选择，不是就丢掉——迟到的回执不能把用户后选的「不保存」改回去。 */
-    function changeKeep(value) {
-      var asked = ++keepAsk;
-      pendingKeep = null;
-      if (asking && asking.keep) note(ui.markNote, null);
-      var latest = function () {
-        return attached && asked === keepAsk;
-      };
-      var refocus = function () {
-        var input = ui.keep.checked();
-        if (!quiet && input && input.focus) input.focus();
-      };
-      if (value === "off") {
-        change("highlight", function (next) {
-          next.highlight.remember = false;
-        });
-        return;
-      }
-      var days = Number(value);
-      var write = function (next) {
-        next.highlight.remember = true;
-        next.highlight.retentionDays = days;
-      };
-      /* 会删东西的情况：改成 N 天，而**已经存下的**是永久、更长的天数，或者不保存。按已存下的比，不按界面上
-       * 还在排队的意图比：排着的那笔可能被拒，排在后面的就成了真正落盘的那笔（PR #22 第 2 轮审查 #2）。
-       * Rust 不在保存时删，下次启动才按当时的天数清（marks.rs 的 open），确认写的就是这个时点。 */
-      var saved = (store.confirmed() || settings).highlight;
-      var loses = days > 0 && (!saved.remember || saved.retentionDays === 0 || days < saved.retentionDays);
-      if (!loses) {
-        change("highlight", write);
-        return;
-      }
-      pendingKeep = value;
-      call("marks_summary", { retentionDays: days }).then(function (counts) {
-        if (!latest()) return;
-        /* 本机有存档就先确认，哪怕眼下一份都没过期：存档会随时间过期，下次启动按规则删（深审定向复核 #2）。
-         * 本机一份都没存时直接存。 */
-        var stored = (counts && counts[0]) || 0;
-        var expiring = (counts && counts[2]) || 0;
-        if (!stored) {
-          pendingKeep = null;
-          change("highlight", write);
-          return;
-        }
-        ask(ui.markNote, "超过 " + days + " 天没改过的标记，下次启动时删除（现有 " + expiring + " 份）", "改成 " + days + " 天", "fenbi-btn-danger", function () {
-          if (!latest()) return;
-          pendingKeep = null;
-          change("highlight", write);
-          refocus();
-        }, {
-          keep: true,
-          dropped: function () {
-            if (!latest()) return;
-            pendingKeep = null;
-            paint();
-            refocus();
-          },
-        });
-      }, function (error) {
-        console.error("标记统计读取失败", error);
-        if (!latest()) return;
-        pendingKeep = null;
-        note(ui.markNote, "error", "没读到本机标记，请重试");
-        paint();
-      });
-      paint();
-    }
+    /* ── 划词标记：清除 ───────────────────────────────── */
 
     function confirmClear() {
-      var count = summary || [0, 0, 0];
+      var count = summary || [0, 0];
       ask(ui.clearNote, "删掉后找不回", "删除 " + count[1] + " 处", "fenbi-btn-danger", function () {
         call("clear_practice_marks").then(function () {
           if (!attached) return;
-          summary = [0, 0, 0];
+          summary = [0, 0];
           paint();
           if (ui.clearRow.focus) ui.clearRow.focus();
           say("已清除全部标记");
@@ -1586,7 +1513,7 @@
       });
       show(ui.resetColors, h.colors.join(",") !== defaults.highlight.colors.join(","));
       ui.review.checked = !!h.review;
-      ui.keep.set(pendingKeep !== null ? pendingKeep : keepValue(h));
+      ui.keep.checked = !!h.remember;
       /* 存了多少直接写进名称；没有存的就不出按钮（划词关着也留着：关掉功能不等于不想清）。 */
       var stored = !!summary && summary[1] > 0;
       ui.clearName.textContent = stored ? "本机全部练习共 " + summary[1] + " 处标记" : "没有已存的标记";
