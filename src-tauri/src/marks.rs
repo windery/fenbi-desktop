@@ -12,7 +12,7 @@
 //!   回 [`MOVED`]，绝不读写地址所指的另一份。读回值带上实际读的练习键，页面核对后才用。
 //!   写入时校验每条标记的结构、单个练习和整个文件的大小，超限直接拒绝。没有列举、删别的练习的能力。
 //! - 存储代次：读回 `[代次, 标记]`，写要带上读到的代次。「清除全部」把代次加一，清除之前发出的迟到写入一律拒绝。
-//! - 「记住标记」关着时两条命令都不碰文件，启动时也不读、不清过期；打开时才读文件并按保留天数清过期的。
+//! - 「记住标记」关着时两条命令都不碰文件，启动时也不读；打开时才读文件。标记不自动过期，只有「清除全部标记」会删。
 //! - 写盘失败（超限 / 磁盘）时让工具栏显示一条提示，不往粉笔页面插任何东西。
 //! - 「清除全部标记」只有本地工具栏能调。
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,6 @@ pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_QUESTION: u32 = 1000;
 const MAX_OFFSET: u32 = 1_000_000;
 const COLORS: u32 = 3;
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// 做题页所在的站点；`capabilities/practice-marks.json` 的 remote.urls 也只给它。
 const PRACTICE_HOST: &str = "spa.fenbi.com";
 /// 写入时带的代次已经过时（中间点过「清除全部」）。页面认这个串，不当成保存失败。
@@ -149,17 +148,6 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 去掉 `retention_days` 天前改过的练习；0 表示永久保留。返回有没有删掉东西。
-fn prune(book: &mut Book, retention_days: u32, now: u64) -> bool {
-    if retention_days == 0 {
-        return false;
-    }
-    let oldest = now.saturating_sub(u64::from(retention_days) * DAY_MS);
-    let before = book.len();
-    book.retain(|_, entry| entry.updated >= oldest);
-    book.len() != before
-}
-
 fn parse(text: &str) -> Book {
     let Ok(book) = serde_json::from_str::<Book>(text) else {
         return Book::new();
@@ -185,19 +173,18 @@ pub struct MarksState {
 #[derive(Clone, Copy)]
 pub struct Policy {
     pub remember: bool,
-    pub retention_days: u32,
     /// 「解析页显示标记」：关着时解析页读写不了标记。
     pub review: bool,
 }
 
 impl MarksState {
-    /// 「记住标记」开着才读文件并清过期条目；关着就一个字节都不碰，等打开时再读（[`MarksState::activate`]）。
+    /// 「记住标记」开着才读文件；关着就一个字节都不碰，等打开时再读（[`MarksState::activate`]）。
     pub fn load(app: &tauri::AppHandle, policy: Policy) -> Self {
         let path = store::data_dir(app).map(|dir| dir.join("practice-marks.json"));
-        Self::open(path, policy, now_ms())
+        Self::open(path, policy)
     }
 
-    fn open(path: Option<PathBuf>, policy: Policy, now: u64) -> Self {
+    fn open(path: Option<PathBuf>, policy: Policy) -> Self {
         let state = Self {
             inner: Mutex::new(Store {
                 book: None,
@@ -208,19 +195,12 @@ impl MarksState {
         if policy.remember
             && let Ok(mut inner) = state.inner.lock()
         {
-            let book = state.ensure_loaded(&mut inner);
-            if prune(book, policy.retention_days, now)
-                && let Err(e) = state.persist(book)
-            {
-                eprintln!("[fenbi-wrapper] marks prune: {e:?}");
-            }
+            state.ensure_loaded(&mut inner);
         }
         state
     }
 
-    /// 运行中打开「记住标记」：还没读过文件就读一次。**不清过期**：按保留天数删标记只在应用启动时做
-    /// （[`MarksState::open`]），设置页面改短保存期、重新打开保存时的确认写的就是「下次启动时删除」。
-    /// 运行中任何一次保存设置都不删东西，排队的保存、确认后又过了一阵才存，都不会删掉用户没看到的（PR #22 第 2 轮审查）。
+    /// 运行中打开「记住标记」：还没读过文件就读一次。
     pub fn activate(&self) {
         let Ok(mut inner) = self.inner.lock() else {
             return;
@@ -276,7 +256,6 @@ impl MarksState {
         practice: &str,
         generation: u64,
         marks: Vec<Mark>,
-        _retention_days: u32,
         now: u64,
     ) -> Result<(), WriteError> {
         validate(&marks)?;
@@ -308,12 +287,12 @@ impl MarksState {
     }
 
     /// 删掉文件、清空内存，代次加一；返回新代次（推给页面，页面之后的写入带它）。
-    /// 本机存了多少：(练习份数, 标记总处数, 按 `retention_days` 算已经过期、下次启动会被清掉的练习份数)。
-    /// 只数条数，不碰内容。读过文件就数内存里的；没读过（「记住标记」关着启动）就只读不存、不清过期：
-    /// 这是给设置页面看的，不能顺手把文件清了。
-    fn summary(&self, retention_days: u32, now: u64) -> (u32, u32, u32) {
+    /// 本机存了多少：(练习份数, 标记总处数)。
+    /// 只数条数，不碰内容。读过文件就数内存里的；没读过（「记住标记」关着启动）就只读不存：
+    /// 这是给设置页面看的，不能顺手改文件。
+    fn summary(&self) -> (u32, u32) {
         let Ok(inner) = self.inner.lock() else {
-            return (0, 0, 0);
+            return (0, 0);
         };
         let read;
         let book = match inner.book.as_ref() {
@@ -328,16 +307,10 @@ impl MarksState {
                 &read
             }
         };
-        let oldest = now.saturating_sub(u64::from(retention_days) * DAY_MS);
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         (
             count(book.len()),
             count(book.values().map(|e| e.marks.len()).sum()),
-            count(if retention_days == 0 {
-                0
-            } else {
-                book.values().filter(|e| e.updated < oldest).count()
-            }),
         )
     }
 
@@ -417,22 +390,13 @@ fn write_for_caller(
     if !policy.remember {
         return Err("「记住标记」已关闭".into());
     }
-    write_reporting(
-        state,
-        &practice,
-        generation,
-        marks,
-        policy.retention_days,
-        now,
-        notify,
-    )
+    write_reporting(state, &practice, generation, marks, now, notify)
 }
 
 fn policy(app: &tauri::AppHandle) -> Policy {
     let h = app.state::<SettingsState>().current().highlight;
     Policy {
         remember: h.enabled && h.remember,
-        retention_days: h.retention_days,
         review: h.review,
     }
 }
@@ -495,21 +459,18 @@ fn write_reporting(
     practice: &str,
     generation: u64,
     marks: Vec<Mark>,
-    retention_days: u32,
     now: u64,
     notify: impl FnOnce(&str),
 ) -> Result<(), String> {
-    state
-        .write(practice, generation, marks, retention_days, now)
-        .map_err(|e| {
-            if let Some(text) = e.notice() {
-                notify(&text);
-            }
-            e.message()
-        })
+    state.write(practice, generation, marks, now).map_err(|e| {
+        if let Some(text) = e.notice() {
+            notify(&text);
+        }
+        e.message()
+    })
 }
 
-/// 设置刚存下：「记住标记」开着而文件还没读过（启动时关着）就读一次。不清过期，见 [`MarksState::activate`]。
+/// 设置刚存下：「记住标记」开着而文件还没读过（启动时关着）就读一次，见 [`MarksState::activate`]。
 pub fn on_settings_saved(app: &tauri::AppHandle) {
     let policy = policy(app);
     if policy.remember {
@@ -534,17 +495,11 @@ pub fn clear_practice_marks(webview: Webview, app: tauri::AppHandle) -> Result<(
     Ok(())
 }
 
-/// 本地工具栏：本机存的标记有多少，见 [`MarksState::summary`]。`retention_days` 是设置页面上正要选的保留天数
-/// （改短之前告诉用户下次启动会清掉几份），不传按当前设置。
+/// 本地工具栏：本机存的标记有多少，见 [`MarksState::summary`]。
 #[tauri::command]
-pub fn marks_summary(
-    webview: Webview,
-    app: tauri::AppHandle,
-    retention_days: Option<u32>,
-) -> Result<(u32, u32, u32), String> {
+pub fn marks_summary(webview: Webview, app: tauri::AppHandle) -> Result<(u32, u32), String> {
     require_toolbar(webview.label())?;
-    let days = retention_days.unwrap_or_else(|| policy(&app).retention_days);
-    Ok(app.state::<MarksState>().summary(days, now_ms()))
+    Ok(app.state::<MarksState>().summary())
 }
 
 #[cfg(test)]
@@ -552,19 +507,13 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_800_000_000_000;
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
     const ON: Policy = Policy {
         remember: true,
-        retention_days: 30,
         review: true,
     };
     const OFF: Policy = Policy {
         remember: false,
-        retention_days: 30,
-        review: true,
-    };
-    const FOREVER: Policy = Policy {
-        remember: true,
-        retention_days: 0,
         review: true,
     };
 
@@ -652,10 +601,10 @@ mod tests {
         );
 
         let path = temp_path("review");
-        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let g = generation(&state);
         state
-            .write("exercise:A", g, vec![[2, 0, 5, 1]], 30, NOW)
+            .write("exercise:A", g, vec![[2, 0, 5, 1]], NOW)
             .unwrap();
         let off = Policy {
             review: false,
@@ -708,7 +657,7 @@ mod tests {
     #[test]
     fn reads_and_writes_land_only_on_the_practice_of_the_current_address() {
         let path = temp_path("bound");
-        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let generation = generation(&state);
         let at_a = caller_practice(
             CONTENT,
@@ -718,7 +667,7 @@ mod tests {
         )
         .unwrap();
         state
-            .write(&at_a, generation, vec![[0, 1, 2, 0]], 30, NOW)
+            .write(&at_a, generation, vec![[0, 1, 2, 0]], NOW)
             .unwrap();
         assert_eq!(read(&state, "exercise:A"), vec![[0, 1, 2, 0]]);
         assert_eq!(read(&state, "exercise:B"), Vec::<Mark>::new());
@@ -730,13 +679,13 @@ mod tests {
     fn a_request_sent_from_one_practice_and_delivered_after_an_spa_switch_touches_neither() {
         // 页面在 A 改完标记，站点立刻 SPA 换到 B，A 的读写这时才到 Rust：地址已经是 B。
         let path = temp_path("moved");
-        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let g = generation(&state);
         state
-            .write("exercise:A", g, vec![[0, 1, 2, 0]], 30, NOW)
+            .write("exercise:A", g, vec![[0, 1, 2, 0]], NOW)
             .unwrap();
         state
-            .write("exercise:B", g, vec![[1, 3, 4, 1]], 30, NOW)
+            .write("exercise:B", g, vec![[1, 3, 4, 1]], NOW)
             .unwrap();
         let before = std::fs::read(&path).unwrap();
         let at_a = Some(url("https://spa.fenbi.com/ti/exam/exercise/A"));
@@ -781,7 +730,7 @@ mod tests {
         // 地址回到 A 后再写（页面回来之后的新改动）：只落在 A。
         let (retry, _) = deliver(at_a, vec![[0, 1, 2, 0], [0, 5, 9, 2]]);
         assert!(retry.is_ok());
-        let reopened = MarksState::open(Some(path.clone()), ON, NOW);
+        let reopened = MarksState::open(Some(path.clone()), ON);
         assert_eq!(
             read(&reopened, "exercise:A"),
             vec![[0, 1, 2, 0], [0, 5, 9, 2]]
@@ -840,15 +789,15 @@ mod tests {
     #[test]
     fn writes_survive_a_restart_and_practices_stay_apart() {
         let path = temp_path("restart");
-        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let g = generation(&state);
         state
-            .write("exercise:a", g, vec![[0, 2, 7, 1]], 30, NOW)
+            .write("exercise:a", g, vec![[0, 2, 7, 1]], NOW)
             .unwrap();
         state
-            .write("memorize:a", g, vec![[3, 0, 4, 2]], 30, NOW)
+            .write("memorize:a", g, vec![[3, 0, 4, 2]], NOW)
             .unwrap();
-        let reopened = MarksState::open(Some(path.clone()), ON, NOW);
+        let reopened = MarksState::open(Some(path.clone()), ON);
         assert_eq!(read(&reopened, "exercise:a"), vec![[0, 2, 7, 1]]);
         assert_eq!(
             read(&reopened, "memorize:a"),
@@ -858,8 +807,8 @@ mod tests {
         assert_eq!(read(&reopened, "exercise:b"), Vec::<Mark>::new());
 
         let g = generation(&reopened);
-        reopened.write("exercise:a", g, vec![], 30, NOW).unwrap();
-        let again = MarksState::open(Some(path.clone()), ON, NOW);
+        reopened.write("exercise:a", g, vec![], NOW).unwrap();
+        let again = MarksState::open(Some(path.clone()), ON);
         assert_eq!(
             read(&again, "exercise:a"),
             Vec::<Mark>::new(),
@@ -872,10 +821,10 @@ mod tests {
     #[test]
     fn bad_writes_are_rejected_and_leave_the_file_alone() {
         let path = temp_path("reject");
-        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let g = generation(&state);
         state
-            .write("exercise:a", g, vec![[0, 1, 2, 0]], 30, NOW)
+            .write("exercise:a", g, vec![[0, 1, 2, 0]], NOW)
             .unwrap();
         let before = std::fs::read(&path).unwrap();
         let too_many = vec![[0, 1, 2, 0]; MAX_MARKS_PER_PRACTICE + 1];
@@ -888,7 +837,7 @@ mod tests {
             (too_many, WriteError::TooMany),
         ] {
             assert_eq!(
-                state.write("exercise:a", g, marks.clone(), 30, NOW),
+                state.write("exercise:a", g, marks.clone(), NOW),
                 Err(error),
                 "{:?}",
                 marks.first()
@@ -906,7 +855,7 @@ mod tests {
         marks: Vec<Mark>,
     ) -> (Result<(), String>, Vec<String>) {
         let mut notices = Vec::new();
-        let result = write_reporting(state, "exercise:a", generation, marks, 30, NOW, |text| {
+        let result = write_reporting(state, "exercise:a", generation, marks, NOW, |text| {
             notices.push(text.to_string())
         });
         (result, notices)
@@ -916,7 +865,7 @@ mod tests {
     fn failed_saves_tell_the_user_keep_the_old_file_and_a_retry_lands() {
         // 超限：工具栏提示「太多了」，旧档不动。
         let path = temp_path("fail");
-        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let g = generation(&state);
         let (ok, notices) = write_noting(&state, g, vec![[0, 1, 2, 0]]);
         assert!(ok.is_ok() && notices.is_empty(), "成功不提示");
@@ -946,7 +895,7 @@ mod tests {
         let (stale, notices) = write_noting(&state, g + 1, vec![[0, 1, 2, 0]]);
         assert_eq!(stale, Err(STALE.to_string()));
         assert!(notices.is_empty());
-        let reopened = MarksState::open(Some(path.clone()), ON, NOW);
+        let reopened = MarksState::open(Some(path.clone()), ON);
         assert_eq!(
             read(&reopened, "exercise:a"),
             vec![[0, 1, 2, 0], [0, 3, 4, 1]]
@@ -963,12 +912,12 @@ mod tests {
     #[test]
     fn a_full_file_rejects_new_practices() {
         let path = temp_path("full");
-        let state = MarksState::open(Some(path.clone()), FOREVER, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let g = generation(&state);
         let big = vec![[999, 999_000, 999_999, 2]; MAX_MARKS_PER_PRACTICE];
         let mut written = 0;
         let rejected = (0..1000).find_map(|i| {
-            match state.write(&format!("exercise:p{i}"), g, big.clone(), 0, NOW) {
+            match state.write(&format!("exercise:p{i}"), g, big.clone(), NOW) {
                 Ok(()) => {
                     written += 1;
                     None
@@ -983,59 +932,42 @@ mod tests {
     }
 
     #[test]
-    fn expired_practices_are_dropped_at_startup() {
-        let path = temp_path("expire");
-        let state = MarksState::open(Some(path.clone()), FOREVER, NOW);
+    fn old_practices_are_kept_at_startup() {
+        // 2026-12-02 起标记不自动过期：多久没改过的练习，重启后都还在，文件一个字节不改。
+        let path = temp_path("kept");
+        let state = MarksState::open(Some(path.clone()), ON);
         let g = generation(&state);
         state
-            .write("exercise:old", g, vec![[0, 1, 2, 0]], 0, NOW - 31 * DAY_MS)
+            .write("exercise:old", g, vec![[0, 1, 2, 0]], NOW - 400 * DAY_MS)
             .unwrap();
         state
-            .write("exercise:new", g, vec![[0, 1, 2, 0]], 0, NOW - 29 * DAY_MS)
+            .write("exercise:new", g, vec![[0, 1, 2, 0]], NOW)
             .unwrap();
+        let before = std::fs::read(&path).unwrap();
 
-        let forever = MarksState::open(Some(path.clone()), FOREVER, NOW);
-        assert_eq!(
-            forever.read("exercise:old", FOREVER, NOW).1.len(),
-            1,
-            "永久保留不清"
-        );
-
-        let month = MarksState::open(Some(path.clone()), ON, NOW);
-        assert!(read(&month, "exercise:old").is_empty());
-        assert_eq!(read(&month, "exercise:new").len(), 1);
-        let reopened = MarksState::open(Some(path.clone()), FOREVER, NOW);
-        assert!(
-            reopened.read("exercise:old", FOREVER, NOW).1.is_empty(),
-            "清掉的要写回文件"
-        );
-
-        let week = Policy {
-            remember: true,
-            retention_days: 7,
-            review: true,
-        };
-        let weekly = MarksState::open(Some(path.clone()), week, NOW);
-        assert!(weekly.read("exercise:new", week, NOW).1.is_empty());
+        let restarted = MarksState::open(Some(path.clone()), ON);
+        assert_eq!(read(&restarted, "exercise:old").len(), 1);
+        assert_eq!(read(&restarted, "exercise:new").len(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
-    fn with_remember_off_a_restart_neither_reads_nor_prunes_until_it_is_turned_on() {
+    fn with_remember_off_a_restart_does_not_read_the_file_until_it_is_turned_on() {
         let path = temp_path("remember-off");
-        let seed = MarksState::open(Some(path.clone()), FOREVER, NOW);
+        let seed = MarksState::open(Some(path.clone()), ON);
         let g = generation(&seed);
-        seed.write("exercise:old", g, vec![[0, 1, 2, 0]], 0, NOW - 90 * DAY_MS)
+        seed.write("exercise:old", g, vec![[0, 1, 2, 0]], NOW - 90 * DAY_MS)
             .unwrap();
-        seed.write("exercise:new", g, vec![[0, 1, 2, 0]], 0, NOW)
+        seed.write("exercise:new", g, vec![[0, 1, 2, 0]], NOW)
             .unwrap();
         let before = std::fs::read(&path).unwrap();
 
-        let state = MarksState::open(Some(path.clone()), OFF, NOW);
+        let state = MarksState::open(Some(path.clone()), OFF);
         assert_eq!(
             std::fs::read(&path).unwrap(),
             before,
-            "关着记忆启动：过期条目也不清"
+            "关着记忆启动：文件不动"
         );
         assert!(
             state.inner.lock().unwrap().book.is_none(),
@@ -1045,18 +977,14 @@ mod tests {
         assert!(state.inner.lock().unwrap().book.is_none());
         assert_eq!(std::fs::read(&path).unwrap(), before);
 
-        // 运行中重新打开：这时才读，但不清过期（只在启动时清，PR #22 第 2 轮审查）。
+        // 运行中重新打开：这时才读，什么都不删。
         state.activate();
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert_eq!(read(&state, "exercise:old").len(), 1);
         assert_eq!(read(&state, "exercise:new").len(), 1);
-        // 下次启动（开着、30 天）：才按保留天数清
-        let restarted = MarksState::open(Some(path.clone()), ON, NOW);
-        assert!(read(&restarted, "exercise:old").is_empty());
-        assert_eq!(read(&restarted, "exercise:new").len(), 1);
 
         // 关着记忆时「清除全部」照常可用。
-        let off_again = MarksState::open(Some(path.clone()), OFF, NOW);
+        let off_again = MarksState::open(Some(path.clone()), OFF);
         off_again.clear().unwrap();
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -1065,83 +993,34 @@ mod tests {
     #[test]
     fn summary_counts_without_touching_the_file() {
         let path = temp_path("summary");
-        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let current = generation(&state);
-        let old = NOW - 40 * DAY_MS;
         state
-            .write(
-                "exercise:a",
-                current,
-                vec![[0, 1, 2, 0], [1, 3, 4, 1]],
-                0,
-                old,
-            )
+            .write("exercise:a", current, vec![[0, 1, 2, 0], [1, 3, 4, 1]], NOW)
             .unwrap();
         state
-            .write("exercise:b", current, vec![[0, 1, 2, 0]], 0, NOW)
+            .write("exercise:b", current, vec![[0, 1, 2, 0]], NOW)
             .unwrap();
-        assert_eq!(state.summary(0, NOW), (2, 3, 0));
-        // 改成保存 30 天：a 40 天没动过，下次启动会被清掉——这里只数，不清。
-        assert_eq!(state.summary(30, NOW), (2, 3, 1));
-        assert_eq!(read(&state, "exercise:a").len(), 2);
+        assert_eq!(state.summary(), (2, 3));
 
         // 「记住标记」关着启动（没读过文件）：照样数得出来，文件一个字节不改。
         let before = std::fs::read(&path).unwrap();
-        let off = MarksState::open(Some(path.clone()), OFF, NOW);
-        assert_eq!(off.summary(7, NOW), (2, 3, 1));
+        let off = MarksState::open(Some(path.clone()), OFF);
+        assert_eq!(off.summary(), (2, 3));
         assert_eq!(std::fs::read(&path).unwrap(), before);
 
         state.clear().unwrap();
-        assert_eq!(state.summary(0, NOW), (0, 0, 0));
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn saving_settings_never_deletes_marks_only_the_next_startup_does() {
-        // 设置页面确认的是「下次启动时删除」：运行中改短保存期、重新打开保存，都不删；排队的保存、
-        // 确认后又过了几天才存也一样。下次启动才按当时的保留天数清。
-        let path = temp_path("retention-startup");
-        let state = MarksState::open(Some(path.clone()), FOREVER, NOW);
-        let current = generation(&state);
-        state
-            .write(
-                "exercise:old",
-                current,
-                vec![[0, 1, 2, 0]],
-                0,
-                NOW - 40 * DAY_MS,
-            )
-            .unwrap();
-        state
-            .write("exercise:new", current, vec![[0, 1, 2, 0]], 30, NOW)
-            .unwrap();
-        let before = std::fs::read(&path).unwrap();
-        state.activate();
-        assert_eq!(
-            state.summary(30, NOW),
-            (2, 2, 1),
-            "预览：改成 30 天会删 1 份"
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), before, "运行中一个字节不删");
-        assert_eq!(state.summary(0, NOW), (2, 2, 0));
-
-        let restarted = MarksState::open(Some(path.clone()), ON, NOW);
-        assert_eq!(
-            restarted.summary(0, NOW),
-            (1, 1, 0),
-            "下次启动按 30 天清掉旧的"
-        );
-        restarted.clear().unwrap();
+        assert_eq!(state.summary(), (0, 0));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
     fn clear_removes_everything_and_rejects_late_writes_from_before() {
         let path = temp_path("clear");
-        let state = MarksState::open(Some(path.clone()), ON, NOW);
+        let state = MarksState::open(Some(path.clone()), ON);
         let old = generation(&state);
         state
-            .write("exercise:a", old, vec![[0, 1, 2, 0]], 30, NOW)
+            .write("exercise:a", old, vec![[0, 1, 2, 0]], NOW)
             .unwrap();
         let new = state.clear().unwrap();
         assert!(new > old);
@@ -1150,15 +1029,15 @@ mod tests {
 
         // 清除之前发出、清除之后才到的写入：拒绝，磁盘保持清空。
         assert_eq!(
-            state.write("exercise:a", old, vec![[0, 1, 2, 0], [0, 5, 6, 1]], 30, NOW),
+            state.write("exercise:a", old, vec![[0, 1, 2, 0], [0, 5, 6, 1]], NOW),
             Err(WriteError::Stale)
         );
         assert!(!path.exists());
         // 清除之后带新代次的写入：只含新标记。
         state
-            .write("exercise:a", new, vec![[0, 7, 9, 2]], 30, NOW)
+            .write("exercise:a", new, vec![[0, 7, 9, 2]], NOW)
             .unwrap();
-        let reopened = MarksState::open(Some(path.clone()), ON, NOW);
+        let reopened = MarksState::open(Some(path.clone()), ON);
         assert_eq!(read(&reopened, "exercise:a"), vec![[0, 7, 9, 2]]);
         state.clear().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -1179,8 +1058,8 @@ mod tests {
         text.push_str(&" ".repeat(MAX_FILE_BYTES));
         text.push('}');
         std::fs::write(&path, &text).unwrap();
-        let state = MarksState::open(Some(path.clone()), FOREVER, NOW);
-        assert!(state.read("exercise:a", FOREVER, NOW).1.is_empty());
+        let state = MarksState::open(Some(path.clone()), ON);
+        assert!(state.read("exercise:a", ON, NOW).1.is_empty());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

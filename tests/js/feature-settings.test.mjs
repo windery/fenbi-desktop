@@ -95,7 +95,7 @@ async function bootFeatures({
   const anchors = {
     mark: () => rowOf("保存"),
     clear: () => all(".fenbi-clear-row")[0],
-    review: () => rowOf("窗口多宽时分栏"),
+    review: () => rowOf("左右分栏"),
     keys: () => all(".fenbi-kb-tools")[0],
   };
   const radios = (name) => within(rowOf(name), "input");
@@ -162,9 +162,9 @@ async function bootFeatures({
   const getters = {
     markOn: () => all(".fenbi-page-mark .fenbi-page-head .fenbi-switch")[0],
     review: () => one(rowOf("在解析页显示"), ".fenbi-switch"),
+    keep: () => one(rowOf("保存"), ".fenbi-switch"),
     splitOn: () => one(rowOf("左右分栏"), ".fenbi-switch"),
     questionOn: () => all(".fenbi-question-on")[0],
-    escapeOn: () => all(".fenbi-escape-on")[0],
     wells: () => all(".fenbi-well"),
     resetColors: () => all(".fenbi-reset-colors")[0],
     palette: () => all(".fenbi-palette")[0],
@@ -173,10 +173,7 @@ async function bootFeatures({
     picker: () => all(".fenbi-pal-input")[0],
     ratio: () => all(".fenbi-range")[0],
     ratioValue: () => all(".fenbi-ratio-value")[0],
-    width: () => all(".fenbi-number")[0],
-    widthUp: () => all(".fenbi-step-up")[0],
-    widthDown: () => all(".fenbi-step-down")[0],
-    widthNow: () => all(".fenbi-width-now")[0],
+    splitHint: () => all(".fenbi-row-hint")[0],
     clearRow: () => all(".fenbi-clear-row")[0],
     clearName: () => one(all(".fenbi-clear-row")[0], ".fenbi-row-name"),
     clearButton: () => all(".fenbi-clear")[0],
@@ -297,8 +294,7 @@ test("默认值：每一页的控件都画对", async () => {
   ]);
   assert.ok(hidden(env.resetColors), "默认颜色时「恢复默认」不出现");
   assert.equal(env.review.checked, true, "在解析页显示默认开");
-  assert.deepEqual(env.optionsOf("保存"), [["off", "不保存"], ["7", "7 天"], ["30", "30 天"], ["90", "90 天"], ["0", "永久"]]);
-  assert.equal(env.checkedOf("保存"), "0", "标记默认永久保存");
+  assert.equal(env.keep.checked, true, "标记默认保存（永久，没有天数可选）");
   assert.equal(env.clearName.textContent, "没有已存的标记");
 
   env.go("review");
@@ -308,20 +304,16 @@ test("默认值：每一页的控件都画对", async () => {
   assert.equal(env.ratio.value, "64");
   assert.equal(env.ratioValue.textContent, "64%");
   assert.deepEqual(["min", "max", "step"].map((name) => env.ratio.getAttribute(name)), ["30", "70", "1"], "64 这类不是 5 的倍数的值也能选");
-  assert.equal(env.width.value, "1280");
-  assert.equal(env.width.getAttribute("type"), "text");
-  assert.equal(env.width.getAttribute("inputmode"), "numeric");
 
   env.go("keys");
   assert.equal(env.questionOn.checked, true);
-  assert.equal(env.escapeOn.checked, true);
   assert.equal(env.query.value, "");
   assert.ok(hidden(env.resetAll), "没改过键时「全部恢复默认」不出现");
   assert.deepEqual(env.saved, []);
 });
 
 test("每个控件都有名字（读屏）：指向它那一行的名称或页标题，开关、搜索框、色块、键位、恢复默认各有说明", async () => {
-  const env = await bootFeatures({ innerWidth: 1440, current: SPLIT_ON });
+  const env = await bootFeatures();
   const byId = (id) => descendants(env.document.documentElement).find((node) => node.getAttribute("id") === id);
   const nameOf = (node) => byId(node.getAttribute("aria-labelledby"))?.textContent ?? null;
   const seg = (row) => env.one(env.rowOf(row), ".fenbi-seg");
@@ -334,27 +326,21 @@ test("每个控件都有名字（读屏）：指向它那一行的名称或页�
     [seg("标记方式"), "标记方式"],
     [env.all(".fenbi-wells")[0], "标记配色"],
     [env.review, "在解析页显示"],
-    [seg("保存"), "保存"],
+    [env.keep, "保存"],
     [seg("解析展开方式"), "解析展开方式"],
     [env.splitOn, "左右分栏"],
     [env.ratio, "左栏宽度"],
-    [env.width, "窗口多宽时分栏"],
     [env.all(".fenbi-quiet-hints")[0], "做题时隐藏快捷键提示"],
   ]) {
     assert.equal(nameOf(control), name, name);
   }
-  assert.equal(seg("保存").getAttribute("role"), "radiogroup");
-  for (const control of [env.review, env.splitOn, env.ratio, env.width, env.all(".fenbi-quiet-hints")[0]]) {
+  for (const control of [env.review, env.keep, env.splitOn, env.ratio, env.all(".fenbi-quiet-hints")[0]]) {
     assert.equal(byId(control.getAttribute("aria-labelledby")).getAttribute("for"), control.getAttribute("id"), "点名称就是点控件");
   }
   assert.equal(env.questionOn.getAttribute("aria-label"), "做题快捷键");
-  assert.equal(env.escapeOn.getAttribute("aria-label"), "按键关闭弹窗");
   assert.equal(env.query.getAttribute("aria-label"), "按名称搜索快捷键");
   assert.equal(env.query.getAttribute("placeholder"), "搜索快捷键名称");
   assert.equal(env.lookup.getAttribute("aria-label"), "按一下键，查它现在是哪个动作的快捷键");
-  assert.equal(env.widthUp.getAttribute("aria-label"), "增加 20 像素");
-  assert.equal(env.widthDown.getAttribute("aria-label"), "减少 20 像素");
-  assert.equal(env.widthNow.getAttribute("aria-label"), "设为当前窗口宽度 1440 像素");
   assert.equal(env.cap("collect").getAttribute("aria-label"), "「收藏」的快捷键，现在是 S。点一下重新设置");
   assert.equal(env.cap("catalog").getAttribute("aria-label"), "「回题库」的快捷键，现在是 Shift Command [。点一下重新设置");
   assert.equal(env.keyReset("back").getAttribute("aria-label"), "「后退」恢复默认键 Command [");
@@ -377,8 +363,8 @@ test("快捷键页分三节，表里只有快捷键：做题（8 个题目键）
     ["通用", [["后退", "⌘["], ["前进", "⌘]"], ["刷新", "⌘R"], ["回题库", "⇧⌘["], ["工具栏", "⇧⌘B"], ["设置", "⌘,"], ["关闭弹窗", "Esc"]]],
   ]);
   const fixed = env.all(".fenbi-kb-fixed");
-  assert.equal(fixed.length, 2);
-  assert.ok(fixed.every((li) => env.one(li, "button") === null), "鼠标那两行只读，没有能点的键位");
+  assert.equal(fixed.length, 3);
+  assert.ok(fixed.every((li) => env.one(li, "button") === null && env.one(li, ".fenbi-switch") === null), "鼠标那两行和「关闭弹窗」只读：没有能点的键位，也没有开关");
 
   const win = await bootFeatures({ platform: "Win32" });
   win.go("keys");
@@ -387,7 +373,7 @@ test("快捷键页分三节，表里只有快捷键：做题（8 个题目键）
     ["Alt+←", "Ctrl+Shift+[", "Ctrl+Shift+B", "Shift+Delete", "Ctrl+Z", "Ctrl+,", "Shift+右键"]);
 });
 
-test("总开关放在它管的那一块的头上：划词标记在页标题旁、做题快捷键在「做题」节标题旁、按键关闭弹窗在「关闭弹窗」那一行；左右分栏的子项整组跟在它下面", async () => {
+test("总开关放在它管的那一块的头上：划词标记在页标题旁、做题快捷键在「做题」节标题旁；左右分栏的子项整组跟在它下面", async () => {
   const env = await bootFeatures();
   assert.equal(env.markOn.parentNode.querySelector(".fenbi-page-title").textContent, "划词标记");
   const markGroup = env.rowOf("标记方式").parentNode;
@@ -397,12 +383,10 @@ test("总开关放在它管的那一块的头上：划词标记在页标题旁�
 
   assert.equal(env.questionOn.closest(".fenbi-kb-sec-head").querySelector("h3").textContent, "做题");
   assert.equal(env.rowOf("做题快捷键"), null, "页顶没有单独一行「做题快捷键」");
-  assert.ok(env.keyRow("closeLayer").contains(env.escapeOn));
 
   const splitRow = env.rowOf("左右分栏");
   const splitGroup = env.rowOf("左栏宽度").parentNode;
   assert.equal(splitGroup.tagName, "FIELDSET");
-  same(splitGroup, env.rowOf("窗口多宽时分栏").parentNode);
   same(splitRow.parentNode.children[splitRow.parentNode.children.indexOf(splitRow) + 1], splitGroup, "子项紧跟在分栏开关下面");
   assert.ok(!splitGroup.contains(env.splitOn));
   assert.equal(env.rowOf("解析展开方式").closest("fieldset"), null, "「解析展开方式」不归分栏开关管");
@@ -414,7 +398,7 @@ test("每页按话题分成几张卡片：划词标记（设置 / 已存的标�
   const cards = (page) => env.within(env.settingsSection(page), ".fenbi-card");
   assert.deepEqual(cards("mark").map(rowNames), [MARK_ROWS, ["本机全部练习共 5 处标记"]]);
   assert.deepEqual(cards("mark").map((card) => env.within(card, ".fenbi-note-slot").length), [1, 1], "提示紧贴着它说的那一行，在同一张卡片里");
-  assert.deepEqual(cards("review").map(rowNames), [["解析展开方式"], ["左右分栏", "左栏宽度", "窗口多宽时分栏"]]);
+  assert.deepEqual(cards("review").map(rowNames), [["解析展开方式"], ["左右分栏", "左栏宽度"]]);
   const keyCards = cards("keys");
   assert.deepEqual(keyCards.map((card) => card.querySelector("h3")?.textContent ?? rowNames(card)), [
     ["做题时隐藏快捷键提示"],
@@ -461,8 +445,10 @@ test("划词关掉：存进设置；标记方式、颜色、在解析页显示�
     assert.equal(env.keyState(id), "灰", id);
     assert.ok(!hidden(env.keyRow(id)), `${id} 不藏`);
   }
-  assert.ok(env.all(".fenbi-kb-fixed").every((li) => /\bfenbi-kb-off\b/.test(li.className)), "右键两行也变灰");
-  for (const id of [...QUESTION_KEYS, ...TOOLBAR_KEYS, "closeLayer"]) assert.equal(env.keyState(id), "亮", id);
+  const offOf = (name) => /\bfenbi-kb-off\b/.test(env.all(".fenbi-kb-fixed").find((li) => env.one(li, ".fenbi-kb-name").textContent === name).className);
+  assert.ok(offOf("删除标记") && offOf("标记换色"), "右键两行也变灰");
+  assert.ok(!offOf("关闭弹窗"), "Esc 不归划词管");
+  for (const id of [...QUESTION_KEYS, ...TOOLBAR_KEYS]) assert.equal(env.keyState(id), "亮", id);
   env.go("review");
   assert.ok(!greyedOut(env.splitOn), "别的页不受影响");
 
@@ -500,21 +486,17 @@ test("「松手就标」时「标记选中文字」那一行变灰、点不进�
   assert.equal(env.keyState("markKey"), "亮");
 });
 
-test("做题快捷键关掉：8 个题目键变灰，「关闭弹窗」有自己的开关；按键关闭弹窗关掉只灰它那一行的键位，开关本身照样能拨回来", async () => {
+test("做题快捷键关掉：8 个题目键变灰，工具栏的键和固定的「关闭弹窗 Esc」照常亮着", async () => {
   const env = await bootFeatures();
   env.go("keys");
   changeTo(env.questionOn, false);
   await settle();
   assert.equal(env.saved.at(-1).shortcuts.question, false);
   for (const id of QUESTION_KEYS) assert.equal(env.keyState(id), "灰", id);
-  assert.equal(env.keyState("closeLayer"), "亮", "关闭弹窗有自己的开关");
   assert.ok(!greyedOut(env.questionOn), "总开关自己能拨回来");
-  changeTo(env.escapeOn, false);
-  await settle();
-  assert.equal(env.saved.at(-1).shortcuts.escape, false);
-  assert.equal(env.keyState("closeLayer"), "灰");
-  assert.ok(!greyedOut(env.escapeOn) && !hidden(env.escapeOn), "开关本身照样能拨回来");
   for (const id of TOOLBAR_KEYS) assert.equal(env.keyState(id), "亮", id);
+  const esc = env.all(".fenbi-kb-fixed").find((li) => env.one(li, ".fenbi-kb-name").textContent === "关闭弹窗");
+  assert.ok(!/\bfenbi-kb-off\b/.test(esc.className));
 });
 
 test("ADR 0010 题目定位（写作「快捷键作用于」）：「做题」一节的第一行，两段「鼠标指着的题｜当前题」，默认鼠标，选了存进 shortcuts.locate；做题快捷键关着时两段点不了、ⓘ 照样能看；跟着「做题」节显示和藏起；ⓘ 悬停、聚焦、点击都打开，Esc 先收它", async () => {
@@ -580,16 +562,14 @@ test("ADR 0010 题目定位（写作「快捷键作用于」）：「做题」�
   assert.ok(hidden(tip), "失焦收起");
 });
 
-test("分栏关着时左栏宽度、窗口多宽时分栏整组变灰，「用当前 …」不出现；打开就能用", async () => {
-  const env = await bootFeatures({ innerWidth: 1440 });
+test("分栏关着时左栏宽度原地变灰（不藏）；打开就能用", async () => {
+  const env = await bootFeatures();
   env.go("review");
-  for (const control of [env.ratio, env.width, env.widthUp, env.widthDown]) assert.ok(greyedOut(control) && !hidden(control));
-  assert.ok(hidden(env.widthNow));
+  assert.ok(greyedOut(env.ratio) && !hidden(env.ratio));
   changeTo(env.splitOn, true);
   await settle();
   assert.equal(env.saved.at(-1).split.enabled, true);
-  for (const control of [env.ratio, env.width, env.widthUp, env.widthDown]) assert.ok(!greyedOut(control));
-  assert.ok(!hidden(env.widthNow));
+  assert.ok(!greyedOut(env.ratio));
 });
 
 test("当前系统不支持 CSS.highlights：划词开关变灰、关着，页上说明原因，子项和划词的键都变灰；别的功能照常", async () => {
@@ -718,6 +698,9 @@ test("录快捷键：系统键、空格回车 Tab、录不了的键都拒绝，�
     ["MacIntel", { code: "Enter", key: "Enter" }, "空格、回车、Tab 不能用"],
     ["Win32", { code: "Tab", key: "Tab" }, "空格、回车、Tab 不能用"],
     ["MacIntel", { code: "Home", key: "Home" }, "这个键不能用"],
+    // Esc 固定是「退出当前这一层」：带修饰键也不收（单按 Esc 是取消录入）
+    ["MacIntel", { code: "Escape", key: "Escape", shiftKey: true }, "Esc 留给关闭弹窗，请换一个"],
+    ["Win32", { code: "Escape", key: "Escape", altKey: true }, "Esc 留给关闭弹窗，请换一个"],
   ]) {
     const env = await bootFeatures({ platform });
     env.go("keys");
@@ -1047,11 +1030,13 @@ test("在设置页面改了快捷键：齿轮的提示立即跟着变，关掉�
 
 /* ── 搜索与按键查找 ─────────────────────────────────────── */
 
-test("搜索：按名称筛快捷键行（含右键两行），一行都没有的节整节藏起来；搜不到时说「没有「…」」，「清除搜索」回到全部、焦点回搜索框", async () => {
+test("搜索：按名称筛快捷键行（含右键两行和「关闭弹窗」），一行都没有的节整节藏起来；搜不到时说「没有「…」」，「清除搜索」回到全部、焦点回搜索框", async () => {
   const env = await bootFeatures();
   env.go("keys");
   const everything = env.visibleKeyRows();
-  assert.equal(everything.length, 22, "20 个快捷键、2 行鼠标操作");
+  assert.equal(everything.length, 22, "19 个快捷键、2 行鼠标操作、1 行固定的 Esc");
+  typeInto(env.query, "弹窗");
+  assert.deepEqual(env.visibleKeyRows(), ["关闭弹窗"]);
   typeInto(env.query, "标记");
   assert.deepEqual(env.visibleKeyRows(), ["标记本题", "显示 / 隐藏标记", "标记选中文字", "清除本题标记", "撤销标记", "删除标记", "标记换色"]);
   const visibleSections = () => env.all(".fenbi-kb-sec").filter((section) => !hidden(section)).map((section) => section.querySelector("h3").textContent);
@@ -1137,10 +1122,10 @@ test("录快捷键时点别处就是取消录入", async () => {
 /* ── Esc 一层层退 ─────────────────────────────────────── */
 
 test("Esc 一层层退（划词标记页）：先收颜色弹层（焦点回色块），再收正问着的那一问，都没有才关设置页面", async () => {
-  const env = await bootFeatures({ summary: (args) => (args ? [5, 40, 3] : [5, 40, 0]) });
-  env.pick("保存", "7");
+  const env = await bootFeatures({ summary: () => [5, 40] });
   await settle();
-  assert.equal(env.note("mark").kind, "ask", "前提：问着要不要改短");
+  env.clearButton.click();
+  assert.equal(env.note("clear").kind, "ask", "前提：问着要不要清除");
   env.wells[0].click();
   assert.ok(!hidden(env.palette), "前提：颜色弹层开着");
 
@@ -1148,12 +1133,12 @@ test("Esc 一层层退（划词标记页）：先收颜色弹层（焦点回色�
   assert.equal(esc.defaultPrevented, true);
   assert.ok(hidden(env.palette), "第一下收颜色弹层");
   same(env.document.activeElement, env.wells[0]);
-  assert.equal(env.note("mark").kind, "ask", "那一问还在");
+  assert.equal(env.note("clear").kind, "ask", "那一问还在");
 
   esc = await env.pressEscape();
   assert.equal(esc.defaultPrevented, true);
-  assert.equal(env.note("mark"), null, "第二下收那一问");
-  assert.equal(env.checkedOf("保存"), "0", "等于点了取消：退回原值");
+  assert.equal(env.note("clear"), null, "第二下收那一问");
+  assert.equal(env.sent("clear_practice_marks").length, 0, "等于点了取消：不清");
   assert.equal(env.sent("toggle_settings").length, 0);
   assert.ok(env.settingsPage());
 
@@ -1307,39 +1292,18 @@ test("颜色弹层：再点同一个色块收起；点弹层外面收起；方�
   assert.deepEqual(env.saved, []);
 });
 
-test("保存：不保存 = 只关 remember（天数不动）；改长、改成永久直接存", async () => {
-  const env = await bootFeatures({ current: withHighlight({ retentionDays: 30 }) });
-  assert.equal(env.checkedOf("保存"), "30");
-  env.pick("保存", "off");
+test("保存是开关：关掉存 remember=false，打开存回默认；拨开关不问、不删，存盘不带保存天数", async () => {
+  const env = await bootFeatures({ summary: () => [5, 40] });
   await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [false, 30]);
-  assert.equal(env.checkedOf("保存"), "off");
-  env.pick("保存", "0");
+  changeTo(env.keep, false);
   await settle();
-  assert.deepEqual(env.saved.at(-1), DEFAULT_SETTINGS, "选回永久时，整份默认设置连同版本号一起提交");
-
-  const longer = await bootFeatures({ current: withHighlight({ retentionDays: 30 }) });
-  longer.pick("保存", "90");
+  assert.equal(env.saved.at(-1).highlight.remember, false);
+  assert.ok(!("retentionDays" in env.saved.at(-1).highlight), "存盘不再带保存天数");
+  changeTo(env.keep, true);
   await settle();
-  assert.deepEqual([longer.saved.at(-1).highlight.remember, longer.saved.at(-1).highlight.retentionDays], [true, 90]);
-  assert.equal(longer.sent("marks_summary").length, 1, "改长不删东西，不用数");
-});
-
-test("同一时间只留一问：「保存」的确认还开着时点「清除全部标记…」，「保存」那一问收起、选项退回原值；确认清除不碰别的", async () => {
-  const env = await bootFeatures({ summary: (args) => (args ? [5, 40, 3] : [5, 40, 0]) });
-  await settle();
-  env.pick("保存", "7");
-  await settle();
-  assert.equal(env.note("mark").kind, "ask");
-  assert.equal(env.checkedOf("保存"), "7");
-  env.clearButton.click();
-  assert.equal(env.note("mark"), null, "前一问收起");
-  assert.equal(env.checkedOf("保存"), "0", "没确认的「7 天」退回「永久」");
-  assert.equal(env.note("clear").kind, "ask");
-  await env.pressEscape();
-  assert.equal(env.note("clear"), null, "Esc 收的是眼前这一问");
-  assert.equal(env.sent("toggle_settings").length, 0);
-  assert.deepEqual(env.saved, []);
+  assert.deepEqual(env.saved.at(-1), DEFAULT_SETTINGS, "打开时整份默认设置连同版本号一起提交");
+  assert.equal(env.note("mark"), null, "不问");
+  assert.equal(env.sent("clear_practice_marks").length, 0);
 });
 
 test("输入法组字时按 Esc（取消候选词）、回车（上屏）交给输入法：不清搜索、不关设置页面", async () => {
@@ -1352,163 +1316,6 @@ test("输入法组字时按 Esc（取消候选词）、回车（上屏）交给�
   }
   assert.equal(env.sent("toggle_settings").length, 0);
   assert.ok(env.settingsPage());
-});
-
-test("保存改短：先数；本机有存档就在「保存」下面问（哪怕眼下 0 份过期，焦点在「取消」），取消则选项退回原值；本机没存档直接存", async () => {
-  const asked = [];
-  const env = await bootFeatures({
-    summary: (args) => {
-      asked.push(args);
-      return args ? [5, 40, args.retentionDays === 7 ? 3 : 0] : [5, 40, 0];
-    },
-  });
-  env.pick("保存", "30");
-  await settle();
-  assert.deepEqual(asked.at(-1), { retentionDays: 30 }, "按新天数数一次");
-  assert.equal(env.saved.length, 0, "本机有存档：眼下 0 份过期也先确认（深审定向复核 #2）");
-  let note = env.note("mark");
-  assert.deepEqual([note.kind, note.text, note.buttons], ["ask", "超过 30 天没改过的标记，下次启动时删除（现有 0 份）", ["取消", "改成 30 天"]]);
-  note.button("改成 30 天").click();
-  await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 30]);
-  assert.equal(env.note("mark"), null);
-
-  const empty = await bootFeatures({ summary: () => [0, 0, 0] });
-  empty.pick("保存", "7");
-  await settle();
-  assert.deepEqual([empty.saved.at(-1).highlight.remember, empty.saved.at(-1).highlight.retentionDays], [true, 7], "本机一份都没存：直接存");
-  assert.equal(empty.note("mark"), null);
-
-  env.pick("保存", "7");
-  await settle();
-  assert.equal(env.saved.length, 1, "要删东西：先不存");
-  assert.equal(env.checkedOf("保存"), "7", "等确认时选项停在新选的值上");
-  note = env.note("mark");
-  assert.equal(note.text, "超过 7 天没改过的标记，下次启动时删除（现有 3 份）");
-  same(env.document.activeElement, note.button("取消"), "会删数据的默认焦点在「取消」");
-  assert.match(note.button("改成 7 天").className, /fenbi-btn-danger/);
-  note.button("取消").click();
-  assert.equal(env.checkedOf("保存"), "30", "取消退回原值");
-  same(env.document.activeElement, env.within(env.rowOf("保存"), "input").find((input) => input.value === "30"), "焦点回到选中的那一项");
-  assert.equal(env.saved.length, 1);
-
-  env.pick("保存", "7");
-  await settle();
-  await env.pressEscape();
-  assert.equal(env.checkedOf("保存"), "30", "Esc 同取消");
-  assert.equal(env.sent("toggle_settings").length, 0);
-
-  env.pick("保存", "7");
-  await settle();
-  env.note("mark").button("改成 7 天").click();
-  await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 7]);
-  assert.equal(env.checkedOf("保存"), "7");
-});
-
-test("保存：从不保存改回 N 天也会按 N 天清过期的，同样先数、要确认", async () => {
-  const env = await bootFeatures({
-    current: withHighlight({ remember: false, retentionDays: 90 }),
-    summary: (args) => (args ? [4, 9, 2] : [4, 9, 0]),
-  });
-  assert.equal(env.checkedOf("保存"), "off");
-  env.pick("保存", "90");
-  await settle();
-  assert.deepEqual(env.sent("marks_summary").at(-1).args, { retentionDays: 90 });
-  assert.deepEqual(env.saved, []);
-  assert.equal(env.note("mark").text, "超过 90 天没改过的标记，下次启动时删除（现有 2 份）");
-});
-
-test("保存改短时没读到本机标记：在「保存」下面报错，选项退回原值，不存", async () => {
-  const env = await bootFeatures({ summary: (args) => (args ? Promise.reject(new Error("读不了")) : [5, 40, 0]) });
-  env.pick("保存", "7");
-  await settle();
-  assert.deepEqual([env.note("mark").kind, env.note("mark").text], ["error", "没读到本机标记，请重试"]);
-  assert.equal(env.checkedOf("保存"), "0");
-  assert.deepEqual(env.saved, []);
-});
-
-/** marks_summary 带天数的那几次先不回：由测试按顺序交付；打开时的那次照常回。 */
-function heldSummaries(opened = [0, 0, 0]) {
-  const held = [];
-  return {
-    held,
-    summary: (args) => (args ? new Promise((resolve) => held.push({ args, resolve })) : opened),
-  };
-}
-
-test("审查 PR #22 #2：从永久选 7 天、统计没回就改选不保存——迟到的零过期回执不发起保存，非零回执不弹旧确认", async () => {
-  for (const expiring of [0, 3]) {
-    const counts = heldSummaries();
-    const env = await bootFeatures({ summary: counts.summary });
-    env.pick("保存", "7");
-    await settle();
-    assert.equal(counts.held.length, 1, "改短先数");
-    assert.equal(env.checkedOf("保存"), "7");
-    env.pick("保存", "off");
-    await settle();
-    assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[false, 0]], "不保存直接存");
-    counts.held.shift().resolve([5, 40, expiring]);
-    await settle();
-    assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[false, 0]], `迟到的回执（${expiring} 份过期）不发起保存`);
-    assert.equal(env.note("mark"), null, "不弹旧确认");
-    assert.equal(env.checkedOf("保存"), "off", "选项停在最后选的「不保存」");
-  }
-});
-
-test("审查 PR #22 #2：确认还开着时改选别的，旧确认收起、点到也不存；改选另一个要删的天数，只认新那次的回执", async () => {
-  const counts = heldSummaries();
-  const env = await bootFeatures({ summary: counts.summary });
-  env.pick("保存", "30");
-  await settle();
-  counts.held.shift().resolve([5, 40, 2]);
-  await settle();
-  assert.equal(env.note("mark").text, "超过 30 天没改过的标记，下次启动时删除（现有 2 份）");
-  const stale = env.note("mark").button("改成 30 天");
-
-  env.pick("保存", "7");
-  await settle();
-  assert.equal(env.note("mark"), null, "旧确认收起");
-  assert.equal(env.checkedOf("保存"), "7", "选项停在新选的值，不被旧确认的取消退回");
-  stale.click();
-  await settle();
-  assert.deepEqual(env.saved, [], "旧确认的按钮即使还被点到也不保存");
-  counts.held.shift().resolve([5, 40, 4]);
-  await settle();
-  assert.equal(env.note("mark").text, "超过 7 天没改过的标记，下次启动时删除（现有 4 份）");
-  env.note("mark").button("改成 7 天").click();
-  await settle();
-  assert.deepEqual(env.saved.map((s) => [s.highlight.remember, s.highlight.retentionDays]), [[true, 7]]);
-});
-
-test("PR #22 第 2 轮 #2：确认改成 30 天、那笔还没存下又选 90 天——按已存下的「永久」比，90 天也先数、先确认；30 天那笔被拒后不会不经确认就存下 90 天", async () => {
-  const replies = [];
-  const counts = heldSummaries();
-  const env = await bootFeatures({
-    summary: counts.summary,
-    save: () => new Promise((resolve, reject) => replies.push({ resolve, reject })),
-  });
-  env.pick("保存", "30");
-  await settle();
-  counts.held.shift().resolve([5, 40, 2]);
-  await settle();
-  env.note("mark").button("改成 30 天").click();
-  await settle();
-  assert.equal(env.saved.length, 1, "30 天那笔发出、还没回执");
-
-  env.pick("保存", "90");
-  await settle();
-  assert.equal(counts.held.length, 1, "已存下的仍是永久：90 天也要先数");
-  assert.equal(env.saved.length, 1, "没确认前不发 90 天");
-  replies.shift().reject("磁盘满了");
-  await settle();
-  assert.equal(env.saved.length, 1, "30 天那笔被拒：排在后面的也没有不经确认就发出");
-  counts.held.shift().resolve([5, 40, 1]);
-  await settle();
-  assert.equal(env.note("mark").text, "超过 90 天没改过的标记，下次启动时删除（现有 1 份）");
-  env.note("mark").button("改成 90 天").click();
-  await settle();
-  assert.deepEqual([env.saved.at(-1).highlight.remember, env.saved.at(-1).highlight.retentionDays], [true, 90], "确认后才存");
 });
 
 test("清除标记：先在这一行下面问「删掉后找不回」、焦点在「取消」、确认按钮写明删几处；确认只发一次清除命令，清完重数、按钮收起、焦点留在这一行", async () => {
@@ -1562,135 +1369,43 @@ test("左栏宽度：拖动时数字跟着变，松手才保存", async () => {
   assert.equal(env.saved.at(-1).split.leftPercent, 35);
 });
 
-test("窗口多宽时分栏：范围外、非整数不保存，退回原值并在下面提示（5 秒后自己收起）；范围内任意整数都保存，报错撤掉", async () => {
-  const env = await bootFeatures({ current: SPLIT_ON });
-  env.go("review");
-  for (const bad of ["300", "1300.5", "", "abc", "2561"]) {
-    typeInto(env.width, bad);
-    env.width.dispatch("change");
-    await settle();
-    assert.deepEqual(env.saved, [], bad);
-    assert.equal(env.width.value, "1280", `${bad}：退回原值`);
-    const note = env.note("review");
-    assert.deepEqual([note.kind, note.text], ["error", "只能填 960–2560，已退回 1280"], bad);
-    assert.deepEqual(note.line.scrolledIntoView, { block: "nearest" });
-  }
-  env.advance(5000);
-  assert.equal(env.note("review"), null, "只是纠正输入的报错，过一会儿自己收起");
+test("分栏开着、窗口窄于 1280 时，「左右分栏」名称下面写「窗口宽 1280 以上才分栏」；分栏关着、窗口 1280 及以上、拿不到窗口宽度时都不出现", async () => {
+  const narrow = await bootFeatures({ innerWidth: 1279, current: SPLIT_ON });
+  narrow.go("review");
+  assert.ok(!hidden(narrow.splitHint), "开着、窗口不够宽：出现");
+  assert.equal(narrow.splitHint.textContent, "窗口宽 1280 以上才分栏");
+  const name = narrow.one(narrow.rowOf("左右分栏"), ".fenbi-row-name");
+  same(name.parentNode.children[name.parentNode.children.indexOf(name) + 1], narrow.splitHint, "紧跟在「左右分栏」这个名称下面");
 
-  typeInto(env.width, "abc");
-  env.width.dispatch("change");
-  typeInto(env.width, "1333");
-  env.width.dispatch("change");
-  await settle();
-  assert.equal(env.saved.at(-1).split.minWidth, 1333);
-  assert.equal(env.width.value, "1333");
-  assert.equal(env.note("review"), null, "保存成功后报错撤掉");
-});
-
-test("窗口多宽时分栏的 ± 按钮：每次 20 像素、夹在 960–2560，到头的那个按钮变灰", async () => {
-  const env = await bootFeatures({ current: withSplit({ enabled: true, minWidth: 980 }) });
-  env.go("review");
-  assert.ok(!greyedOut(env.widthDown) && !greyedOut(env.widthUp));
-  env.widthDown.click();
-  await settle();
-  assert.equal(env.saved.at(-1).split.minWidth, 960);
-  assert.equal(env.width.value, "960");
-  assert.ok(greyedOut(env.widthDown), "到下限：减号变灰");
-  env.widthDown.click();
-  await settle();
-  assert.equal(env.saved.length, 1, "变灰的按钮点了没反应");
-  env.widthUp.click();
-  await settle();
-  assert.equal(env.saved.at(-1).split.minWidth, 980);
-  assert.ok(!greyedOut(env.widthDown));
-
-  const top = await bootFeatures({ current: withSplit({ enabled: true, minWidth: 2560 }) });
-  top.go("review");
-  assert.ok(greyedOut(top.widthUp), "到上限：加号变灰");
-  top.widthDown.click();
-  await settle();
-  assert.equal(top.saved.at(-1).split.minWidth, 2540);
-
-  const odd = await bootFeatures({ current: withSplit({ enabled: true, minWidth: 970 }) });
-  odd.go("review");
-  odd.widthDown.click();
-  await settle();
-  assert.equal(odd.saved.at(-1).split.minWidth, 960, "夹到下限，不会变成 950");
-});
-
-test("「用当前 …」：写着窗口现在多宽（夹到 960–2560），点了就填进去、焦点回宽度框；和填的一样、或拿不到窗口宽度时不出现", async () => {
-  const env = await bootFeatures({ innerWidth: 1440, current: SPLIT_ON });
-  env.go("review");
-  assert.ok(!hidden(env.widthNow));
-  assert.equal(env.widthNow.textContent, "用当前 1440");
-  env.window.innerWidth = 1180;
-  env.window.dispatch("resize", {});
-  assert.equal(env.widthNow.textContent, "用当前 1180", "跟着窗口实时变");
-  env.widthNow.click();
-  await settle();
-  assert.equal(env.saved.at(-1).split.minWidth, 1180);
-  same(env.document.activeElement, env.width);
-  assert.ok(hidden(env.widthNow), "已经是当前宽度：不出现");
-
-  env.window.innerWidth = 800.4;
-  env.window.dispatch("resize", {});
-  assert.equal(env.widthNow.textContent, "用当前 960");
-  env.widthNow.click();
-  await settle();
-  assert.equal(env.saved.at(-1).split.minWidth, 960, "夹到下限");
-  env.window.innerWidth = 3000;
-  env.window.dispatch("resize", {});
-  env.widthNow.click();
-  await settle();
-  assert.equal(env.saved.at(-1).split.minWidth, 2560, "夹到上限");
-
-  const unknown = await bootFeatures({ current: SPLIT_ON });
-  unknown.go("review");
-  assert.ok(hidden(unknown.widthNow), "拿不到窗口宽度时不出现");
-});
-
-test("在宽度框里改完直接按 Esc 关设置页面：合法的值照样存下；不合法的不存", async () => {
-  for (const [typed, expected] of [["1500", 1500], ["12", null]]) {
-    const env = await bootFeatures({ current: SPLIT_ON });
+  for (const [label, options] of [
+    ["分栏关着", { innerWidth: 1000 }],
+    ["窗口正好 1280", { innerWidth: 1280, current: SPLIT_ON }],
+    ["窗口比 1280 宽", { innerWidth: 1920, current: SPLIT_ON }],
+    ["拿不到窗口宽度", { current: SPLIT_ON }],
+  ]) {
+    const env = await bootFeatures(options);
     env.go("review");
-    env.width.focus();
-    typeInto(env.width, typed); // 打了字，还没离开框、没触发 change
-    await env.pressEscape(env.width);
-    assert.equal(env.sent("toggle_settings").length, 1, "Esc 关设置页面");
-    assert.equal(env.settingsPage(), null);
-    assert.deepEqual(env.saved.map((s) => s.split.minWidth), expected === null ? [] : [expected], typed);
+    assert.ok(hidden(env.splitHint), label);
   }
 });
 
-test("审查 PR #22 #4：宽度框输入 1500 还没提交时，无关回执（标记统计、别处的保存）不刷回去；Esc 关设置页面后落盘 1500", async () => {
-  const counts = heldSummaries();
-  const env = await bootFeatures({ summary: counts.summary, current: withHighlight({ retentionDays: 30 }, SPLIT_ON) });
-  env.pick("保存", "7"); // 发起一笔统计，回执晚到
-  await settle();
+test("「窗口宽 1280 以上才分栏」跟着变：拉宽窗口到 1280 收起、再拉窄又出现；在设置页面里拨分栏开关，提示跟着显隐", async () => {
+  const env = await bootFeatures({ innerWidth: 1100, current: SPLIT_ON });
   env.go("review");
-  typeInto(env.width, "1500");
-  counts.held.shift().resolve([0, 0, 0]); // 统计回来：本机没存标记，直接存「保存」
-  await settle();
-  assert.equal(env.saved.length, 1, "别处的保存照常");
-  assert.equal(env.width.value, "1500", "正在输入的宽度不被回执刷回 1280");
-  await env.pressEscape(env.width);
-  assert.equal(env.settingsPage(), null);
-  assert.equal(env.saved.at(-1).split.minWidth, 1500, "Esc 关掉时存下输入的值");
-  assert.equal(env.saved.at(-1).highlight.retentionDays, 7);
-});
+  assert.ok(!hidden(env.splitHint), "前提：窗口窄，提示出现");
+  env.window.innerWidth = 1280;
+  env.window.dispatch("resize", {});
+  assert.ok(hidden(env.splitHint), "拉宽到 1280：收起");
+  env.window.innerWidth = 1200;
+  env.window.dispatch("resize", {});
+  assert.ok(!hidden(env.splitHint), "再拉窄：又出现");
 
-test("宽度框提交后不再算草稿：不合法的值提交后退回原值，之后的回执照常画", async () => {
-  const env = await bootFeatures({ current: SPLIT_ON });
-  env.go("review");
-  typeInto(env.width, "12");
-  env.width.dispatch("change");
-  await settle();
-  assert.equal(env.width.value, "1280");
   changeTo(env.splitOn, false);
+  await settle();
+  assert.ok(hidden(env.splitHint), "关掉分栏：不出现");
   changeTo(env.splitOn, true);
   await settle();
-  assert.equal(env.width.value, "1280");
+  assert.ok(!hidden(env.splitHint), "再打开、窗口还是窄：出现");
 });
 
 /* ── 保存队列 ─────────────────────────────────────────── */
@@ -1708,44 +1423,43 @@ function heldSaves() {
   };
 }
 
-test("第一份回执回来前连改左栏宽度和窗口多宽时分栏：按操作顺序串行保存，最终控件、保存的整份都两项俱在", async () => {
+test("第一份回执回来前打开左右分栏、接着拖左栏宽度：按操作顺序串行保存，最终控件、保存的整份都两项俱在", async () => {
   const rust = heldSaves();
-  const env = await bootFeatures({ save: rust.save, current: SPLIT_ON });
+  const env = await bootFeatures({ save: rust.save });
   env.go("review");
+  changeTo(env.splitOn, true);
   env.ratio.value = "65";
   env.ratio.dispatch("change");
-  typeInto(env.width, "1700");
-  env.width.dispatch("change");
   await settle();
   assert.equal(env.saved.length, 1, "同一时间只有一个保存在路上");
-  assert.deepEqual([env.saved[0].split.leftPercent, env.saved[0].split.minWidth], [65, 1280]);
-  assert.equal(env.ratio.value, "65", "界面按最新意图画");
-  assert.equal(env.width.value, "1700");
+  assert.deepEqual([env.saved[0].split.enabled, env.saved[0].split.leftPercent], [true, 64]);
+  assert.equal(env.splitOn.checked, true, "界面按最新意图画");
+  assert.equal(env.ratio.value, "65");
 
   await rust.releaseNext();
   assert.equal(env.saved.length, 2);
-  assert.deepEqual([env.saved[1].split.leftPercent, env.saved[1].split.minWidth], [65, 1700], "第二份从最新意图算，不是从上次确认的快照算");
+  assert.deepEqual([env.saved[1].split.enabled, env.saved[1].split.leftPercent], [true, 65], "第二份从最新意图算，不是从上次确认的快照算");
   await rust.releaseNext();
+  assert.equal(env.splitOn.checked, true);
   assert.equal(env.ratio.value, "65");
-  assert.equal(env.width.value, "1700");
-  assert.deepEqual([env.saved.at(-1).split.leftPercent, env.saved.at(-1).split.minWidth], [65, 1700]);
+  assert.deepEqual([env.saved.at(-1).split.enabled, env.saved.at(-1).split.leftPercent], [true, 65]);
 });
 
 test("第一份回执回来前把保存改成不保存再换颜色：两项都保存，后一次不会把保存悄悄打开", async () => {
   const rust = heldSaves();
   const env = await bootFeatures({ save: rust.save });
-  env.pick("保存", "off");
+  changeTo(env.keep, false);
   env.wells[0].click();
   env.chips[7].click();
   await settle();
-  assert.equal(env.checkedOf("保存"), "off");
+  assert.equal(env.keep.checked, false);
   assert.equal(swatch(env.wells[0]), "#e3e5ea");
   await rust.releaseNext();
   await rust.releaseNext();
   const last = env.saved.at(-1).highlight;
   assert.equal(last.remember, false);
   assert.equal(last.colors[0], "#e3e5ea");
-  assert.equal(env.checkedOf("保存"), "off");
+  assert.equal(env.keep.checked, false);
   assert.equal(swatch(env.wells[0]), "#e3e5ea");
 });
 
@@ -1829,8 +1543,6 @@ test("关掉设置页面再打开（第一份保存的回执还没回来）：�
   env.go("review");
   env.ratio.value = "65";
   env.ratio.dispatch("change");
-  typeInto(env.width, "1700");
-  env.width.dispatch("change");
   await settle();
   assert.equal(held.length, 1, "第一份保存还在路上");
 
@@ -1838,20 +1550,19 @@ test("关掉设置页面再打开（第一份保存的回执还没回来）：�
   assert.equal(env.settingsPage(), null, "前提：设置页面关掉了");
   await env.toggleFromSite();
   assert.equal(env.ratio.value, "65", "重开后显示队列里最新的意图，不是磁盘上还没更新的那份");
-  assert.equal(env.width.value, "1700");
-  assert.equal(env.checkedOf("保存"), "0");
+  assert.equal(env.keep.checked, true);
 
   env.go("mark");
-  env.pick("保存", "off");
+  changeTo(env.keep, false);
   await settle();
   while (held.length) {
     held.shift()();
     await settle();
   }
-  const expected = [false, 65, 1700];
-  const pick = (s) => [s.highlight.remember, s.split.leftPercent, s.split.minWidth];
-  const shown = () => [env.checkedOf("保存") !== "off", Number(env.ratio.value), Number(env.width.value)];
-  assert.deepEqual(pick(disk), expected, "磁盘上三项俱在");
+  const expected = [false, 65];
+  const pick = (s) => [s.highlight.remember, s.split.leftPercent];
+  const shown = () => [env.keep.checked, Number(env.ratio.value)];
+  assert.deepEqual(pick(disk), expected, "磁盘上两项俱在");
   assert.deepEqual(pick(pushed.at(-1)), expected, "最后推给粉笔页面的也是这份");
   assert.deepEqual(shown(), expected, "界面一致");
 
@@ -1869,7 +1580,7 @@ test("没有「屏蔽浏览器自带按键」开关（一直屏蔽，docs/adr/00
   assert.ok(words.every((text) => !/屏蔽|浏览器自带/.test(text)), words.find((text) => /屏蔽|浏览器自带/.test(text)));
   const byId = (id) => descendants(env.document.documentElement).find((node) => node.getAttribute("id") === id);
   const switchNames = env.all(".fenbi-switch").map((input) => input.getAttribute("aria-label") ?? byId(input.getAttribute("aria-labelledby")).textContent);
-  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "左右分栏", "做题时隐藏快捷键提示", "做题快捷键", "按键关闭弹窗"]);
+  assert.deepEqual(switchNames, ["划词标记", "在解析页显示", "保存", "左右分栏", "做题时隐藏快捷键提示", "做题快捷键"]);
   changeTo(env.review, false);
   await settle();
   assert.ok(!("blockBrowserKeys" in env.saved.at(-1).shortcuts));

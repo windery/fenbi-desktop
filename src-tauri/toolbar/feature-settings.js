@@ -29,18 +29,15 @@
 
   var MODIFIER_CODES = /^(Shift|Control|Alt|Meta|OS|CapsLock|Fn)/;
   var SVG_NS = "http://www.w3.org/2000/svg";
-  /* 「保存」：off 是 remember=false，数字是 remember=true 时的保存天数（0 = 永久）。 */
-  var KEEP = [["off", "不保存"], ["7", "7 天"], ["30", "30 天"], ["90", "90 天"], ["0", "永久"]];
   var EXPAND = [["site", "跟随粉笔"], ["expand", "全部展开"], ["collapse", "全部折叠"]];
-  var WIDTH_MIN = 960;
-  var WIDTH_MAX = 2560;
-  var WIDTH_STEP = 20;
+  /* 分栏门槛：窗口内容区至少这么宽才分栏，和 init.js 的 SPLIT_MIN_WIDTH 是同一个数，负责人定的固定值，不给设置。 */
+  var SPLIT_MIN_WIDTH = 1280;
   /* 颜色弹层里的 8 种预设色（色值是设计定下的，和默认的 3 种同一套）。 */
   var PRESETS = [["#ffd8a8", "橙"], ["#fff1a6", "黄"], ["#c3f0c8", "绿"], ["#b8ecea", "青"], ["#c4dcff", "蓝"], ["#dfd2ff", "紫"], ["#ffc9de", "粉"], ["#e3e5ea", "灰"]];
   var PAGES = [["mark", "划词标记"], ["review", "解析页"], ["keys", "快捷键"], ["about", "关于"]];
   /* 快捷键页的三节：快捷键表的分组归到哪一节。 */
-  var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar", "page"]]];
-  /* 划词标记的鼠标操作：快捷键页「划词标记」一节里两行只读的。 */
+  var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar"]]];
+  /* 划词标记的鼠标操作：快捷键页「划词标记」一节里两行只读的。「通用」一节末尾另有一行只读的「关闭弹窗 Esc」（Esc 固定，不能改绑）。 */
   var MOUSE = [["删除标记", false], ["标记换色", true]];
   var DONE_MS = 12000;
   var INFO_MS = 5000;
@@ -56,8 +53,6 @@
     lookup: [16, 14, 1.4, ["M3.2 4h9.6a1.6 1.6 0 0 1 1.6 1.6v4.8a1.6 1.6 0 0 1-1.6 1.6H3.2a1.6 1.6 0 0 1-1.6-1.6V5.6A1.6 1.6 0 0 1 3.2 4z", "M4.4 6.8h.1M6.8 6.8h.1M9.2 6.8h.1M11.6 6.8h.1M5.4 9.4h5.2"]],
     clear: [10, 10, 1.5, ["m2 2 6 6M8 2 2 8"]],
     check: [12, 12, 1.8, ["m2.5 6.4 2.3 2.3 4.7-5.2"]],
-    up: [8, 8, 1.4, ["M1.5 5.5 4 3l2.5 2.5"]],
-    down: [8, 8, 1.4, ["M1.5 2.5 4 5l2.5-2.5"]],
     info: [14, 14, 1.3, ["M7 1.6a5.4 5.4 0 1 0 0 10.8A5.4 5.4 0 0 0 7 1.6z", "M7 6.4v3.4", "M7 4.4h.1"]],
   };
 
@@ -241,14 +236,8 @@
     var keyFilter = null;
     /* 正等用户点「确认 / 取消」的那一问：{ slot, dropped, keep }。同一个提示位换成别的内容就算取消。 */
     var asking = null;
-    /* 本机存的标记：[练习份数, 标记处数, 按当前保存期会过期的份数]；还没读到为 null。 */
+    /* 本机存的标记：[练习份数, 标记处数]；还没读到为 null。 */
     var summary = null;
-    /* 「保存」改短、正等统计或确认时，选项先停在新选的值上；取消就退回。
-     * keepAsk 是「保存」第几次选择：每选一次加一，之前那次的统计回执和确认一律作废。 */
-    var pendingKeep = null;
-    var keepAsk = 0;
-    /* 宽度框里打了字、还没提交（change）：重画不覆盖它，关设置页面时由 commit() 存下。 */
-    var widthDraft = false;
     /* 最近一次被拒的保存 { group, text }：排队的改绑重放时要重新问，那一行的提示把原因一并带上。 */
     var lastRejected = null;
     /* 颜色弹层正给第几种颜色选（没开为 -1）。 */
@@ -380,9 +369,8 @@
       document.addEventListener("mousedown", onMouseDown, true);
     }
 
-    /* 关掉设置页面（Esc、×、齿轮、快捷键都走到这里）：宽度框里改了还没提交的合法值先存下，不丢改动。 */
+    /* 关掉设置页面（Esc、×、齿轮、快捷键都走到这里）。 */
     function detach() {
-      commit();
       hidePalette(false);
       attached = false;
       store.detach(self);
@@ -402,7 +390,7 @@
 
     function onResize() {
       hidePalette(false);
-      if (attached && settings && ui.width) paintWidth();
+      if (attached && settings && ui.splitHint) paintSplitHint();
     }
 
     /* 录键、查键时点别处就是取消；颜色弹层点外面就收起。 */
@@ -564,7 +552,7 @@
         onConfirm();
       });
       note(where, "ask", text, [cancel, ok]);
-      asking = { slot: where, dropped: opts.dropped, keep: !!opts.keep };
+      asking = { slot: where, dropped: opts.dropped };
       var target = opts.focusConfirm ? ok : cancel;
       if (target.focus) target.focus();
     }
@@ -666,8 +654,15 @@
         });
       });
 
-      var keep = row(ui.markChildren, "保存");
-      ui.keep = segmented(keep.ctl, keep.label, "keep", KEEP, changeKeep);
+      /* 开着就是永久保存，标记不自动过期；关掉不读不写文件，已存的不删。 */
+      var keep = row(ui.markChildren, "保存", "", "label");
+      ui.keep = forControl(keep.label, keep.ctl.appendChild(switchInput()));
+      ui.keep.addEventListener("change", function () {
+        var on = ui.keep.checked;
+        change("highlight", function (next) {
+          next.highlight.remember = on;
+        });
+      });
       ui.markNote = slot(settingsCard);
 
       var storedCard = card(page);
@@ -691,6 +686,8 @@
 
       var splitCard = card(page);
       var split = row(splitCard, "左右分栏", "fenbi-row-master", "label");
+      /* 分栏开着、窗口眼下不够宽时才出现（paintSplitHint）：门槛不给设置，用户看不到这句就不知道为什么没分栏。 */
+      ui.splitHint = split.label.parentNode.appendChild(el("span", "fenbi-row-hint", "窗口宽 " + SPLIT_MIN_WIDTH + " 以上才分栏"));
       ui.splitOn = forControl(split.label, split.ctl.appendChild(switchInput()));
       ui.splitOn.addEventListener("change", function () {
         var on = ui.splitOn.checked;
@@ -717,44 +714,6 @@
         });
       });
 
-      var width = row(ui.splitChildren, "窗口多宽时分栏", "", "label");
-      ui.widthNow = width.ctl.appendChild(button("", "fenbi-link fenbi-width-now", function () {
-        setWidth(fitWidth(windowWidth()));
-        if (ui.width.focus) ui.width.focus();
-      }));
-      var stepper = width.ctl.appendChild(el("div", "fenbi-stepper"));
-      ui.width = forControl(width.label, stepper.appendChild(el("input", "fenbi-number")));
-      ui.width.setAttribute("type", "text");
-      ui.width.setAttribute("inputmode", "numeric");
-      ui.width.setAttribute("autocomplete", "off");
-      ui.widthInc = stepper.appendChild(button("", "fenbi-step fenbi-step-up", function () {
-        setWidth(settings.split.minWidth + WIDTH_STEP);
-      }));
-      ui.widthInc.setAttribute("aria-label", "增加 " + WIDTH_STEP + " 像素");
-      ui.widthInc.appendChild(icon("up"));
-      ui.widthDec = stepper.appendChild(button("", "fenbi-step fenbi-step-down", function () {
-        setWidth(settings.split.minWidth - WIDTH_STEP);
-      }));
-      ui.widthDec.setAttribute("aria-label", "减少 " + WIDTH_STEP + " 像素");
-      ui.widthDec.appendChild(icon("down"));
-      width.ctl.appendChild(el("span", "fenbi-unit", "像素"));
-      ui.width.addEventListener("input", function () {
-        widthDraft = true;
-      });
-      ui.width.addEventListener("keydown", function (event) {
-        if (event.key === "Enter" && ui.width.blur) ui.width.blur();
-      });
-      ui.width.addEventListener("change", function () {
-        widthDraft = false;
-        var raw = String(ui.width.value).trim();
-        var value = Number(raw);
-        if (raw === "" || !validWidth(value)) {
-          note(ui.reviewNote, "error", "只能填 " + WIDTH_MIN + "–" + WIDTH_MAX + "，已退回 " + settings.split.minWidth, null, INFO_MS);
-          paint();
-          return;
-        }
-        setWidth(value);
-      });
       ui.reviewNote = slot(splitCard);
     }
 
@@ -827,13 +786,14 @@
         keys.list.forEach(function (item) {
           if (sec[2].indexOf(item.group) >= 0) keyRow(list, item);
         });
-        var mouse = [];
+        var fixed = [];
         if (sec[0] === "highlight") {
-          mouse = MOUSE.map(function (entry) {
-            return mouseRow(list, entry[0], entry[1]);
+          fixed = MOUSE.map(function (entry) {
+            return fixedRow(list, entry[0], (entry[1] ? (mac ? "⇧" : "Shift+") : "") + "右键", true);
           });
         }
-        ui.sections[sec[0]] = { section: section, mouse: mouse };
+        if (sec[0] === "window") fixed = [fixedRow(list, "关闭弹窗", keys.label("Escape", mac), false)];
+        ui.sections[sec[0]] = { section: section, fixed: fixed };
       });
 
       ui.kbEmpty = page.appendChild(el("div", "fenbi-kb-empty"));
@@ -846,7 +806,7 @@
       show(ui.kbEmpty, false);
     }
 
-    /* 一行快捷键：名称、录入时的提示或「恢复默认」（改过才出现）、（Esc 那一行的开关）、贴右的键位。
+    /* 一行快捷键：名称、录入时的提示或「恢复默认」（改过才出现）、贴右的键位。
      * 点键位或这一行的空白处进入录入，按下组合键就保存，Esc 或点别处取消。 */
     function keyRow(list, item) {
       var li = list.appendChild(el("li", "fenbi-kb-row"));
@@ -859,18 +819,6 @@
         stopRecording();
         setOrAsk(item, bound(defaults)[item.id]);
       }));
-      var escape = null;
-      if (item.id === "closeLayer") {
-        escape = line.appendChild(switchInput("fenbi-escape-on"));
-        escape.setAttribute("aria-label", "按键关闭弹窗");
-        escape.addEventListener("change", function () {
-          var on = escape.checked;
-          change("keys", function (next) {
-            next.shortcuts.escape = on;
-          });
-        });
-        ui.escapeOn = escape;
-      }
       var cap = line.appendChild(button("", "fenbi-keycap", function () {
         if (recording === item.id) {
           stopRecording();
@@ -942,14 +890,13 @@
       };
     }
 
-    /* 鼠标操作的只读行：右键删除、⇧ 右键换色（画法在 highlight.js）。 */
-    function mouseRow(list, text, shift) {
+    /* 只读行：鼠标操作（右键删除、⇧ 右键换色，画法在 highlight.js）和固定的 Esc。mark 为真的跟着划词总开关变灰。 */
+    function fixedRow(list, text, keyText, mark) {
       var li = list.appendChild(el("li", "fenbi-kb-row fenbi-kb-fixed"));
       var line = li.appendChild(el("div", "fenbi-kb-line"));
       line.appendChild(el("span", "fenbi-kb-name", text));
-      var keyText = (shift ? (mac ? "⇧" : "Shift+") : "") + "右键";
       line.appendChild(el("span", "fenbi-keycap fenbi-keycap-fixed", keyText));
-      return { li: li, name: text };
+      return { li: li, name: text, mark: mark };
     }
 
     /* 颜色弹层：8 种预设色 + 「自定义…」（才调系统取色器）。放在对话框里（模态对话框外面的东西点不了）。 */
@@ -1088,88 +1035,14 @@
       if (ui.picker.click) ui.picker.click();
     }
 
-    /* ── 划词标记：保存、清除 ───────────────────────────────── */
-
-    /* 「保存」一项管两个存盘字段：不保存 → remember=false（保存天数不动）；其余 → remember=true + 天数。 */
-    function keepValue(h) {
-      return h.remember ? String(h.retentionDays) : "off";
-    }
-
-    /* 每选一次都作废上一次的统计和还开着的确认（审查 PR #22 #2）：统计回执回来、点确认时都核对
-     * 这还是最新的那次选择，不是就丢掉——迟到的回执不能把用户后选的「不保存」改回去。 */
-    function changeKeep(value) {
-      var asked = ++keepAsk;
-      pendingKeep = null;
-      if (asking && asking.keep) note(ui.markNote, null);
-      var latest = function () {
-        return attached && asked === keepAsk;
-      };
-      var refocus = function () {
-        var input = ui.keep.checked();
-        if (!quiet && input && input.focus) input.focus();
-      };
-      if (value === "off") {
-        change("highlight", function (next) {
-          next.highlight.remember = false;
-        });
-        return;
-      }
-      var days = Number(value);
-      var write = function (next) {
-        next.highlight.remember = true;
-        next.highlight.retentionDays = days;
-      };
-      /* 会删东西的情况：改成 N 天，而**已经存下的**是永久、更长的天数，或者不保存。按已存下的比，不按界面上
-       * 还在排队的意图比：排着的那笔可能被拒，排在后面的就成了真正落盘的那笔（PR #22 第 2 轮审查 #2）。
-       * Rust 不在保存时删，下次启动才按当时的天数清（marks.rs 的 open），确认写的就是这个时点。 */
-      var saved = (store.confirmed() || settings).highlight;
-      var loses = days > 0 && (!saved.remember || saved.retentionDays === 0 || days < saved.retentionDays);
-      if (!loses) {
-        change("highlight", write);
-        return;
-      }
-      pendingKeep = value;
-      call("marks_summary", { retentionDays: days }).then(function (counts) {
-        if (!latest()) return;
-        /* 本机有存档就先确认，哪怕眼下一份都没过期：存档会随时间过期，下次启动按规则删（深审定向复核 #2）。
-         * 本机一份都没存时直接存。 */
-        var stored = (counts && counts[0]) || 0;
-        var expiring = (counts && counts[2]) || 0;
-        if (!stored) {
-          pendingKeep = null;
-          change("highlight", write);
-          return;
-        }
-        ask(ui.markNote, "超过 " + days + " 天没改过的标记，下次启动时删除（现有 " + expiring + " 份）", "改成 " + days + " 天", "fenbi-btn-danger", function () {
-          if (!latest()) return;
-          pendingKeep = null;
-          change("highlight", write);
-          refocus();
-        }, {
-          keep: true,
-          dropped: function () {
-            if (!latest()) return;
-            pendingKeep = null;
-            paint();
-            refocus();
-          },
-        });
-      }, function (error) {
-        console.error("标记统计读取失败", error);
-        if (!latest()) return;
-        pendingKeep = null;
-        note(ui.markNote, "error", "没读到本机标记，请重试");
-        paint();
-      });
-      paint();
-    }
+    /* ── 划词标记：清除 ───────────────────────────────── */
 
     function confirmClear() {
-      var count = summary || [0, 0, 0];
+      var count = summary || [0, 0];
       ask(ui.clearNote, "删掉后找不回", "删除 " + count[1] + " 处", "fenbi-btn-danger", function () {
         call("clear_practice_marks").then(function () {
           if (!attached) return;
-          summary = [0, 0, 0];
+          summary = [0, 0];
           paint();
           if (ui.clearRow.focus) ui.clearRow.focus();
           say("已清除全部标记");
@@ -1185,43 +1058,11 @@
       });
     }
 
-    /* ── 解析页：分栏宽度 ───────────────────────────────────── */
-
-    function validWidth(value) {
-      return value >= WIDTH_MIN && value <= WIDTH_MAX && value % 1 === 0;
-    }
-
-    function fitWidth(w) {
-      return Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, w));
-    }
+    /* ── 解析页：分栏提示 ───────────────────────────────────── */
 
     function windowWidth() {
       var w = Math.round(Number(window.innerWidth) || 0);
       return w > 0 ? w : 0;
-    }
-
-    function setWidth(value) {
-      widthDraft = false;
-      var next = fitWidth(value);
-      if (!next || next === settings.split.minWidth) {
-        paint();
-        return;
-      }
-      change("review", function (s) {
-        s.split.minWidth = next;
-      });
-    }
-
-    /* 宽度框里合法、和设置不一样、还没提交（没触发 change）的值：关设置页面前存下。 */
-    function commit() {
-      if (!attached || !settings || !ui.width || !widthDraft) return;
-      var raw = String(ui.width.value).trim();
-      var value = Number(raw);
-      widthDraft = false;
-      if (raw === "" || !validWidth(value) || value === settings.split.minWidth) return;
-      change("review", function (next) {
-        next.split.minWidth = value;
-      });
     }
 
     /* ── 快捷键：录入、改绑、恢复默认、搜索、查键 ──────────────── */
@@ -1250,12 +1091,11 @@
       next.shortcuts.keys[id] = pair;
     }
 
-    /* 这一行眼下用不上就变灰：划词关着、「松手就标」时的标记键、做题快捷键或 Esc 关着。
+    /* 这一行眼下用不上就变灰：划词关着、「松手就标」时的标记键、做题快捷键关着。
      * 变灰的动作照样占着键位；别的行录到它的键时问一句改绑。 */
     function rowOff(item, s, markOn) {
       if (item.group === "highlight") return !markOn || (item.id === "markKey" && s.highlight.mode !== "key");
       if (item.group === "question") return !s.shortcuts.question;
-      if (item.group === "page") return !s.shortcuts.escape;
       return false;
     }
 
@@ -1295,6 +1135,7 @@
      * 和别的动作重了不算不能用：问一句要不要改绑。 */
     function rejectReason(code, shortcut, id) {
       if (/^(Space|Enter|NumpadEnter|Tab)$/.test(code)) return "空格、回车、Tab 不能用";
+      if (code === "Escape") return "Esc 留给关闭弹窗，请换一个";
       if (!keys.validCode(code)) return "这个键不能用";
       if (keys.isSystem(shortcut, mac, id)) return keys.label(shortcut, mac) + " 是系统快捷键";
       return "";
@@ -1489,13 +1330,10 @@
       ui.ratio.setAttribute("aria-valuetext", "左栏 " + value + "%");
     }
 
-    /* 「用当前 1180」：窗口现在多宽写在按钮上，点一下就填进去；和填的一样、或分栏关着时不出现。 */
-    function paintWidth() {
-      var s = settings.split;
-      var w = fitWidth(windowWidth());
-      ui.widthNow.textContent = "用当前 " + w;
-      ui.widthNow.setAttribute("aria-label", "设为当前窗口宽度 " + w + " 像素");
-      show(ui.widthNow, !!windowWidth() && w !== s.minWidth && s.enabled);
+    /* 「窗口宽 1280 以上才分栏」：分栏开着、窗口眼下窄于门槛时才出现；拉宽窗口（resize）就收起。 */
+    function paintSplitHint() {
+      var w = windowWidth();
+      show(ui.splitHint, !!settings.split.enabled && w > 0 && w < SPLIT_MIN_WIDTH);
     }
 
     function paintKeys() {
@@ -1540,11 +1378,11 @@
           r.reset.setAttribute("aria-label", "「" + item.name + "」恢复默认键 " + keys.spoken(fallback[item.id], mac));
         });
         var section = ui.sections[sec[0]];
-        section.mouse.forEach(function (m) {
+        section.fixed.forEach(function (m) {
           var shown = !keyFilter && (!query || m.name.indexOf(query) >= 0);
           if (shown) count++;
           show(m.li, shown);
-          flag(m.li, "fenbi-kb-off", !markOn);
+          flag(m.li, "fenbi-kb-off", m.mark && !markOn);
         });
         show(section.section, count > 0);
         if (count) any = true;
@@ -1560,7 +1398,6 @@
         disable(item.input, !sc.question);
       });
       ui.quietHints.checked = sc.hidePracticeKeyHints;
-      ui.escapeOn.checked = !!settings.shortcuts.escape;
       show(ui.resetAll, changedCount() > 0);
 
       var lb = ui.lookup;
@@ -1599,7 +1436,7 @@
       });
       show(ui.resetColors, h.colors.join(",") !== defaults.highlight.colors.join(","));
       ui.review.checked = !!h.review;
-      ui.keep.set(pendingKeep !== null ? pendingKeep : keepValue(h));
+      ui.keep.checked = !!h.remember;
       /* 存了多少直接写进名称；没有存的就不出按钮（划词关着也留着：关掉功能不等于不想清）。 */
       var stored = !!summary && summary[1] > 0;
       ui.clearName.textContent = stored ? "本机全部练习共 " + summary[1] + " 处标记" : "没有已存的标记";
@@ -1613,11 +1450,7 @@
         ui.ratio.value = String(s.leftPercent);
         paintRatio(s.leftPercent);
       }
-      /* 正在输入的宽度不被别的回执（统计、别处的保存）刷回去（审查 PR #22 #4）。 */
-      if (!widthDraft) ui.width.value = String(s.minWidth);
-      disable(ui.widthDec, s.minWidth <= WIDTH_MIN);
-      disable(ui.widthInc, s.minWidth >= WIDTH_MAX);
-      paintWidth();
+      paintSplitHint();
 
       paintKeys();
     }

@@ -27,8 +27,8 @@
   }
 
   /* group：toolbar 工具栏（返回、前进…，全站都能用）；highlight 划词标记（做题页、解析页）；
-   * question 题目快捷键（作用在鼠标指着的那道或当前题，看设置里的题目定位「快捷键作用于」，见 docs/adr/0010；替用户点粉笔页面上已有的按钮，见 docs/adr/0005）；
-   * page 页面上的弹层（Esc 关闭草稿、放大图和弹窗）。
+   * question 题目快捷键（作用在鼠标指着的那道或当前题，看设置里的题目定位「快捷键作用于」，见 docs/adr/0010；替用户点粉笔页面上已有的按钮，见 docs/adr/0005）。
+   * Esc 不在这张表里：它固定用来关弹层（question-actions.js）和关设置页面（toolbar.js），不能改绑，带修饰键的 Esc 也不收。
    * 默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发），
    * 只有「撤销标记」照系统习惯用 ⌘Z / Ctrl+Z（打字时同样不触发，归输入框自己撤销）。
    * name 是设置页面「快捷键」那一页里每一行的名称：那一页按「做题」「划词标记」「通用」分节，节名已经说过的不再重复
@@ -53,14 +53,14 @@
     { "id": "solution", "group": "question", "name": "展开 / 收起解析", "mac": "KeyE", "win": "KeyE" },
     { "id": "prev", "group": "question", "name": "上一题", "mac": "KeyK", "win": "KeyK" },
     { "id": "next", "group": "question", "name": "下一题", "mac": "KeyJ", "win": "KeyJ" },
-    { "id": "answerCard", "group": "question", "name": "答题卡", "mac": "KeyA", "win": "KeyA" },
-    { "id": "closeLayer", "group": "page", "name": "关闭弹窗", "mac": "Escape", "win": "Escape" }
+    { "id": "answerCard", "group": "question", "name": "答题卡", "mac": "KeyA", "win": "KeyA" }
   ] /* 快捷键表 JSON 结束 */;
 
-  /* 字母 KeyA–KeyZ、数字 Digit0–Digit9、F1–F12 之外能录的键。不收 Tab / 空格 / 回车：那是键盘操作页面的基本键。 */
+  /* 字母 KeyA–KeyZ、数字 Digit0–Digit9、F1–F12 之外能录的键。不收 Tab / 空格 / 回车：那是键盘操作页面的基本键；
+   * 也不收 Esc：它固定是「退出当前这一层」。 */
   var NAMED_KEYS = /* 可用的特殊键 JSON 开始 */ [
     "BracketLeft", "BracketRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
-    "Escape", "Delete", "Backspace", "Comma", "Period", "Slash", "Semicolon", "Quote",
+    "Delete", "Backspace", "Comma", "Period", "Slash", "Semicolon", "Quote",
     "Minus", "Equal", "Backquote", "Backslash"
   ] /* 可用的特殊键 JSON 结束 */;
 
@@ -251,9 +251,8 @@
    *     ⌘P / ⌘S / ⌘O（Windows / Linux 是 Ctrl）打印、保存网页、打开文件，Ctrl+U 查看源码，F7 光标浏览。
    * ⌘F、缩放、空格翻页、剪贴板和撤销重做都不在里面。用户绑成快捷键的照常执行：guardNative 挂在 document 的捕获阶段，
    * 晚于 window 捕获阶段的快捷键处理（工具栏、划词、题目快捷键、设置页面录入框），它们处理过的这里不再动；没人处理的
-   * （例如本题没有标记时的清本题键 ⇧⌫）才轮到这里兜底，不会漏给 WebKit。排在兜底之后的处理器（window 冒泡阶段的
-   * Esc 关弹层，改绑到 F7 / Backspace 时）用 handled(e) 判断「站点或别的处理器处理过没有」：兜底的 preventDefault 不算，
-   * 不然用户的绑定会被兜底吃掉（WP-135）。 */
+   * （例如本题没有标记时的清本题键 ⇧⌫）才轮到这里兜底，不会漏给 WebKit。按键处理器一律用 handled(e) 判断
+   * 「站点或别的处理器处理过没有」：兜底的 preventDefault 不算，不然排在兜底之后的处理器会把兜底拦下的键当成已处理（WP-135）。 */
   function nativeBlocked(e, mac) {
     var code = codeOf(e);
     var arrow = code === "ArrowLeft" || code === "ArrowRight";

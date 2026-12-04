@@ -9,13 +9,11 @@
       "#ffc9de"
     ],
     "remember": true,
-    "retentionDays": 0,
     "review": true
   },
   "split": {
     "enabled": false,
-    "leftPercent": 64,
-    "minWidth": 1280
+    "leftPercent": 64
   },
   "solution": {
     "expand": "site"
@@ -24,7 +22,6 @@
     "question": true,
     "locate": "mouse",
     "hidePracticeKeyHints": true,
-    "escape": true,
     "keys": {
       "answerCard": {
         "mac": "KeyA",
@@ -41,10 +38,6 @@
       "clearQuestion": {
         "mac": "Shift+Backspace",
         "win": "Shift+Delete"
-      },
-      "closeLayer": {
-        "mac": "Escape",
-        "win": "Escape"
       },
       "collect": {
         "mac": "KeyS",

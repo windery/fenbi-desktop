@@ -61,21 +61,6 @@ function stayed(env, label) {
   assert.equal(env.location.pathname, SEARCH, label);
 }
 
-/** 做题页：和生产一样，真实 init.js（兜底）之后再跑题目快捷键脚本 question-actions.js。 */
-async function bootPractice(settings) {
-  const env = await boot({ url: PRACTICE_URL, html: "", platform: "MacIntel", settings });
-  env.evalScript(readFileSync(new URL("../../src-tauri/question-actions.js", import.meta.url), "utf8"));
-  env.applySettings(settings);
-  await env.tick();
-  return env;
-}
-
-function stayedOnPractice(env, label) {
-  assert.deepEqual(env.navigations, [], label);
-  assert.deepEqual(env.reloads, [], label);
-  assert.equal(env.location.href, PRACTICE_URL, label);
-}
-
 function field(env, kind) {
   if (kind === "contenteditable") {
     const rich = env.element("div");
@@ -189,27 +174,6 @@ test("做题页：本题没有标记或鼠标不在题上时，清本题键 ⇧�
   assert.deepEqual(env.reloads, []);
 });
 
-test("用户把「关闭草稿、大图与弹窗」改绑到被屏蔽的键（F7 / Backspace）：兜底照拦，绑定照常执行；站点自己处理过的仍不重复关", async () => {
-  for (const key of ["F7", "Backspace"]) {
-    const env = await bootPractice(withKeys({ closeLayer: key }));
-    const close = env.element("div", "close", env.element("div", "image-preview-operations", env.element("app-image-preview")));
-    assert.equal(press(env, k(key)).defaultPrevented, true, `${key} 不交给 WebKit`);
-    assert.equal(close.clicks, 1, `${key}：兜底的 preventDefault 不能让 window 冒泡阶段的关弹层跳过`);
-    env.remove(close.parentNode.parentNode);
-    assert.equal(press(env, k(key)).defaultPrevented, true, `${key}：没有弹层时照样拦`);
-    stayedOnPractice(env, key);
-  }
-
-  // 站点在 document 冒泡阶段自己处理了（preventDefault，例如放大图的 Esc）：不重复关，兜底拦过的键也一样。
-  for (const key of ["Escape", "F7"]) {
-    const env = await bootPractice(withKeys({ closeLayer: key }));
-    const close = env.element("div", "close", env.element("div", "image-preview-operations", env.element("app-image-preview")));
-    env.document.addEventListener("keydown", (e) => { if (e.code === key) e.preventDefault(); });
-    assert.equal(press(env, k(key)).defaultPrevented, true, key);
-    assert.equal(close.clicks, 0, `${key}：站点处理过的不重复关`);
-  }
-});
-
 test("兜底之后的按键处理器都经 handled(e) 判断「别人处理过没有」，不直接看 defaultPrevented（否则兜底会让用户绑定失效）", () => {
   const root = new URL("../../src-tauri/", import.meta.url);
   const files = ["init.js", "highlight.js", "question-actions.js", "page-settings.js", "toolbar/toolbar.js", "toolbar/feature-settings.js"];
@@ -263,16 +227,12 @@ async function bootSettings({ platform = "MacIntel", current = DEFAULT_SETTINGS 
   });
 }
 
-test("工具栏 / 设置页面也用同一份规则：没在打字时 Backspace、打印、强制刷新拦下；设置页面的宽度框、快捷键搜索框里删字照常", async () => {
+test("工具栏 / 设置页面也用同一份规则：没在打字时 Backspace、打印、强制刷新拦下；设置页面的快捷键搜索框里删字照常", async () => {
   for (const { platform, edit, always, keep } of PLATFORMS) {
     const env = await bootSettings({ platform });
     assert.ok(env.settingsPage(), "设置页面开着");
     for (const key of [...edit, ...always]) assert.equal(press(env, key).defaultPrevented, true, `${platform} ${name(key)}`);
     for (const key of keep) assert.equal(press(env, key).defaultPrevented, false, `${platform} ${name(key)}`);
-    env.go("review");
-    const width = env.document.querySelectorAll(".fenbi-number")[0];
-    env.focus(width);
-    assert.equal(press(env, { ...k("Backspace"), target: width }).defaultPrevented, false, `${platform} 宽度框里删字`);
     env.go("keys");
     const search = env.document.querySelectorAll(".fenbi-search-input")[0];
     env.focus(search);

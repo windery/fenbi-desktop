@@ -1,11 +1,10 @@
-//! 功能设置：划词标记、解析页左右分栏、答案展开方式、快捷键（工具栏、划词、题目快捷键、Esc 关弹层）的开关和参数。
+//! 功能设置：划词标记、解析页左右分栏、答案展开方式、快捷键（工具栏、划词、题目快捷键）的开关和参数。
 //!
 //! - 存在数据目录（store.rs，debug 构建在 `dev/` 下）的 `feature-settings.json`，先写临时文件再改名，写一半断电也不会留下半个文件。
 //! - 文件读不出、不是 JSON、任何一个字段非法（含快捷键重复或占了系统的键）：整份回落默认值（不逐字段拼凑）。
 //!   缺的字段按默认值补上，以后加设置项时老文件照样能读；快捷键缺的动作按 shortcuts.js 的快捷键表补默认。
 //!   第二版（WP-68）文件里自定义的划词三个键沿用，和它撞上的新动作置为「未设置」（见 [`Settings::adopt_v2_keys`]）。
-//! - 无版本号的旧文件按版本 0 读取。校验通过后将旧的 30 天保留期改为永久，并在启动清理标记前写回版本 1。
-//!   之后用户在设置页面选的 30 天照常保留。
+//! - 去掉的设置项（旧文件里的 `retentionDays`、`shortcuts.escape` 等）读时不认，下次写盘时消失。
 //! - 键位是空串表示「未设置」：不响应任何按键、不占键位，设置页面显示「未设置」，点开可以录。
 //! - 快捷键只有一处定义：`toolbar/shortcuts.js` 的快捷键表（这里 include_str! 解析），默认值、认得的动作、校验都从它来。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
@@ -44,10 +43,8 @@ pub struct Highlight {
     /// `release`：拖选松手即标记；`key`：选中后按标记键（快捷键表的 `markKey`）标记。
     pub mode: String,
     pub colors: Vec<String>,
-    /// 按练习记住标记（存在 app_data_dir，见 marks.rs）。
+    /// 按练习记住标记（存在 app_data_dir，见 marks.rs），开着就是永久保存，不自动过期。
     pub remember: bool,
-    /// 标记保留多少天（按练习最后一次修改算），启动时按此期限清理过期标记；0 表示永久。
-    pub retention_days: u32,
     /// 查看答案和解析时（`/ti/exam/solution/<id>`）显示做题时的标记，也能接着标、删，存回同一份练习。
     pub review: bool,
 }
@@ -56,10 +53,8 @@ pub struct Highlight {
 #[serde(rename_all = "camelCase", default)]
 pub struct Split {
     pub enabled: bool,
-    /// 左栏占内容宽度的百分比。
+    /// 左栏占内容宽度的百分比。分栏门槛固定 1280 像素，写在 init.js，不给设置。
     pub left_percent: u32,
-    /// 窗口内容区至少多宽（CSS 像素）才分栏。
-    pub min_width: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,8 +74,6 @@ pub struct Shortcuts {
     pub locate: String,
     /// 练习、背题时收起提示中的快捷键，保留操作结果。
     pub hide_practice_key_hints: bool,
-    /// Esc（快捷键表的 `closeLayer`）关闭粉笔页面上的弹层。
-    pub escape: bool,
     /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
     pub keys: BTreeMap<String, Keys>,
 }
@@ -94,15 +87,13 @@ pub struct Keys {
 
 pub const DEFAULT_COLORS: [&str; 3] = ["#ffd8a8", "#c3f0c8", "#ffc9de"];
 pub const LEFT_PERCENT: (u32, u32) = (30, 70);
-pub const MIN_WIDTH: (u32, u32) = (960, 2560);
 const MODES: [&str; 2] = ["release", "key"];
 const EXPANDS: [&str; 3] = ["site", "expand", "collapse"];
 const LOCATES: [&str; 2] = ["mouse", "current"];
-pub const RETENTION_DAYS: [u32; 4] = [7, 30, 90, 0];
 /// 快捷键里修饰键的固定顺序；录入框按这个顺序拼字符串，这里按它校验。
 const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
 const PLATFORMS: [&str; 2] = ["mac", "win"];
-const GROUPS: [&str; 4] = ["toolbar", "highlight", "question", "page"];
+const GROUPS: [&str; 3] = ["toolbar", "highlight", "question"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -123,8 +114,6 @@ impl Default for Highlight {
             mode: "release".into(),
             colors: DEFAULT_COLORS.iter().map(|c| c.to_string()).collect(),
             remember: true,
-            // 用户要的是「标记长期保留，不删除」（WP-84）：默认永久，想自动清的自己在设置里选天数。
-            retention_days: 0,
             review: true,
         }
     }
@@ -133,11 +122,9 @@ impl Default for Highlight {
 impl Default for Split {
     fn default() -> Self {
         Self {
-            // WP-84：默认关闭、左栏 64%；WP-96：所需宽度 1400 → 1280（1080p 150% 缩放的笔记本正好 1280，
-            // 实测视口 1280 时内容区 1140 宽，比 1400 时的 1100 还宽）。已经存过设置的照存的走，不迁移。
+            // WP-84：默认关闭、左栏 64%。
             enabled: false,
             left_percent: 64,
-            min_width: 1280,
         }
     }
 }
@@ -156,7 +143,6 @@ impl Default for Shortcuts {
             question: true,
             locate: "mouse".into(),
             hide_practice_key_hints: true,
-            escape: true,
             keys: TABLE
                 .entries
                 .iter()
@@ -331,6 +317,11 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
     })
 });
 
+/// 键位的键是不是 Esc（带不带修饰键都算）。
+fn uses_escape(shortcut: &str) -> bool {
+    shortcut.rsplit('+').next() == Some("Escape")
+}
+
 fn valid_color(color: &str) -> bool {
     color.len() == 7
         && color.starts_with('#')
@@ -349,20 +340,11 @@ impl Settings {
         if h.colors.len() != DEFAULT_COLORS.len() || !h.colors.iter().all(|c| valid_color(c)) {
             return Err("颜色要写成 #rrggbb，共 3 种".into());
         }
-        if !RETENTION_DAYS.contains(&h.retention_days) {
-            return Err("保存标记只能选 7、30、90 天或一直保存".into());
-        }
         let s = &self.split;
         if !(LEFT_PERCENT.0..=LEFT_PERCENT.1).contains(&s.left_percent) {
             return Err(format!(
                 "左栏占比要在 {}%–{}% 之间",
                 LEFT_PERCENT.0, LEFT_PERCENT.1
-            ));
-        }
-        if !(MIN_WIDTH.0..=MIN_WIDTH.1).contains(&s.min_width) {
-            return Err(format!(
-                "分栏所需窗口宽度请输入 {}–{} 之间的整数",
-                MIN_WIDTH.0, MIN_WIDTH.1
             ));
         }
         if !EXPANDS.contains(&self.solution.expand.as_str()) {
@@ -417,32 +399,35 @@ impl Settings {
     }
 
     /// 快捷键表里有、设置里没有的动作补上默认键位；表里没有的动作丢掉（以后删了动作，老文件照样能读）。
+    /// 带 Esc 的键当作没存过：Esc 固定是「退出当前这一层」以后（2026-12-02），旧文件里给了别的动作的 Esc 回到那个动作的默认键。
     /// 补上的默认键已经被文件里存着的别的动作占了（例如用户早把 ⌘, 绑给了别的动作，新版又加了「打开 / 关闭设置」），
-    /// 新动作在那个平台置为未设置（空串）：不然整份校验不过、回落默认，用户改过的键全没了（WP-96）。
+    /// 在那个平台置为未设置（空串）：不然整份校验不过、回落默认，用户改过的键全没了（WP-96）。
     pub fn normalized(mut self) -> Self {
         let keys = std::mem::take(&mut self.shortcuts.keys);
-        let taken = |mac: bool, key: &str| {
-            TABLE.entries.iter().any(|e| {
-                keys.get(&e.id)
-                    .is_some_and(|pair| (if mac { &pair.mac } else { &pair.win }) == key)
-            })
+        let saved = |id: &str, mac: bool| {
+            keys.get(id)
+                .map(|pair| if mac { &pair.mac } else { &pair.win })
+                .filter(|key| !uses_escape(key))
         };
-        let fill = |e: &Entry, mac: bool| {
-            let key = e.default_on(mac);
-            if taken(mac, key) {
-                String::new()
-            } else {
-                key.into()
-            }
+        let taken = |mac: bool, key: &str| {
+            TABLE
+                .entries
+                .iter()
+                .any(|e| saved(&e.id, mac).is_some_and(|k| k == key))
+        };
+        let pick = |e: &Entry, mac: bool| match saved(&e.id, mac) {
+            Some(key) => key.clone(),
+            None if taken(mac, e.default_on(mac)) => String::new(),
+            None => e.default_on(mac).into(),
         };
         self.shortcuts.keys = TABLE
             .entries
             .iter()
             .map(|e| {
-                let pair = keys.get(&e.id).cloned().unwrap_or_else(|| Keys {
-                    mac: fill(e, true),
-                    win: fill(e, false),
-                });
+                let pair = Keys {
+                    mac: pick(e, true),
+                    win: pick(e, false),
+                };
                 (e.id.clone(), pair)
             })
             .collect();
@@ -454,13 +439,14 @@ impl Settings {
     /// - 旧键写进对应动作的两个平台；第三版新加进系统常用键表的（例如 mac 上的 ⇧⌘Z）在那个平台用默认值。
     /// - 别的动作（默认键或沿用不了旧键时的默认键）和沿用的旧键撞上：那个动作置为未设置（空串），设置页面显示「未设置」。
     /// - 文件里已经有第三版 `shortcuts.keys` 的那个动作：以第三版为准（存过一次就不再有旧字段）。
+    /// - 旧键是 Esc：当作没存过，用默认键（Esc 固定是「退出当前这一层」，见 [`Settings::normalized`]）。
     /// - 旧键写法不对：`None`，整份回落默认（第二版读到它也是整份回落）。
     fn adopt_v2_keys(mut self, file: &V2File) -> Option<Self> {
         let (old, saved) = (&file.highlight, &file.shortcuts.keys);
         let mut kept: Vec<(&str, bool, &str)> = Vec::new();
         for (id, key) in old.pairs() {
             let Some(key) = key else { continue };
-            if saved.contains_key(id) {
+            if saved.contains_key(id) || uses_escape(key) {
                 continue;
             }
             if !valid_shortcut(key) {
@@ -516,18 +502,7 @@ impl Settings {
         let Some(text) = store::read_capped(path, MAX_FILE_BYTES) else {
             return Self::default();
         };
-        let mut settings = Self::parse(&text);
-        if settings.version == 0 {
-            if settings.highlight.retention_days == 30 {
-                settings.highlight.retention_days = 0;
-            }
-            settings.version = SETTINGS_VERSION;
-            if let Err(error) = write_atomically(path, &settings) {
-                // 即使写回失败，本次启动也按迁移后的天数清理；原文件仍可在下次启动时重试。
-                eprintln!("功能设置迁移写回失败：{error}");
-            }
-        }
-        settings
+        Self::parse(&text)
     }
 
     /// 拼进 JS 的字面量。字段都过了校验（只有布尔、数字和受限字符），JSON 本身就是合法的 JS 表达式。
@@ -714,11 +689,10 @@ mod tests {
         let d = Settings::default();
         assert!(!d.split.enabled, "分栏默认关闭");
         assert_eq!(d.split.left_percent, 64);
-        assert_eq!(d.highlight.retention_days, 0, "0 = 永久保留");
-        assert!(RETENTION_DAYS.contains(&0));
+        assert!(d.highlight.remember, "标记默认保存（永久，不自动过期）");
         assert!(d.highlight.review, "解析页显示标记默认开");
         assert_eq!(d.solution.expand, "site", "答案展开默认跟随粉笔");
-        assert!(d.shortcuts.question && d.shortcuts.escape);
+        assert!(d.shortcuts.question);
         assert_eq!(d.shortcuts.locate, "mouse", "题目定位默认鼠标（ADR 0010）");
     }
 
@@ -729,7 +703,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
         let mut expected = Settings::default();
-        expected.shortcuts.escape = false;
+        expected.shortcuts.question = false;
         expected.solution.expand = "expand".into();
         let mut old = serde_json::to_value(&expected).unwrap();
         old["shortcuts"].as_object_mut().unwrap().remove("locate");
@@ -756,11 +730,10 @@ mod tests {
         old["shortcuts"]["currentBox"] = false.into();
         old["shortcuts"]["currentColor"] = "#7048e8".into();
         old["shortcuts"]["followReading"] = false.into(); // 没发布过的 0.3.1 草稿字段，读时不认
-        old["shortcuts"]["escape"] = false.into();
+        old["shortcuts"]["question"] = false.into();
         std::fs::write(&path, old.to_string()).unwrap();
         let loaded = Settings::load(&path);
-        assert!(!loaded.shortcuts.escape, "别的设置照旧，没有整份回落默认");
-        assert!(loaded.shortcuts.question);
+        assert!(!loaded.shortcuts.question, "别的设置照旧，没有整份回落默认");
         write_atomically(&path, &loaded).unwrap();
         let disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -771,6 +744,128 @@ mod tests {
             );
         }
         assert_eq!(Settings::load(&path), loaded);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn esc_is_fixed_and_old_esc_settings_return_to_defaults_without_resetting_the_rest() {
+        // 2026-12-02 起「关闭弹窗」固定是 Esc：开关和改绑都去掉，带 Esc 的键也不能给别的动作。
+        // 关过开关、改过绑、把带 Esc 的键给了别的动作的旧文件：受影响的项回到默认，别的设置照旧。
+        let dir = store::temp_dir("settings-esc");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old["shortcuts"]["escape"] = false.into();
+        old["shortcuts"]["question"] = false.into();
+        let keys = &mut old["shortcuts"]["keys"];
+        keys["closeLayer"] = serde_json::json!({ "mac": "F7", "win": "F7" });
+        keys["collect"] = serde_json::json!({ "mac": "Shift+KeyS", "win": "Alt+KeyS" });
+        keys["next"] = serde_json::json!({ "mac": "Shift+Escape", "win": "Ctrl+Escape" });
+        keys["prev"] = serde_json::json!({ "mac": "KeyJ", "win": "KeyK" });
+        std::fs::write(&path, old.to_string()).unwrap();
+
+        let loaded = Settings::load(&path);
+        let keys = &loaded.shortcuts.keys;
+        assert!(!loaded.shortcuts.question, "别的设置照旧，没有整份回落默认");
+        assert_eq!(
+            (keys["collect"].mac.as_str(), keys["collect"].win.as_str()),
+            ("Shift+KeyS", "Alt+KeyS")
+        );
+        assert_eq!(keys["next"].win, "KeyJ", "带 Esc 的键回到默认键");
+        assert_eq!(keys["next"].mac, "", "默认键 J 已被上一题占着：未设置");
+        assert_eq!(keys["prev"].mac, "KeyJ");
+        assert!(
+            !keys.contains_key("closeLayer"),
+            "关闭弹窗不再是能改的快捷键"
+        );
+        assert!(loaded.validate().is_ok());
+
+        write_atomically(&path, &loaded).unwrap();
+        let disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(disk["shortcuts"].get("escape").is_none(), "开关写盘后消失");
+        assert!(disk["shortcuts"]["keys"].get("closeLayer").is_none());
+        assert_eq!(Settings::load(&path), loaded);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_v2_highlight_key_on_esc_falls_back_to_its_default() {
+        // 第二版文件里划词键存成 Esc：当作没存过，用默认键，别的旧键照样沿用。
+        let s = Settings::parse(r#"{"highlight":{"toggleKey":"Escape","colorKey":"KeyY"}}"#);
+        let keys = &s.shortcuts.keys;
+        assert_eq!(
+            keys["toggleMarks"],
+            Settings::default().shortcuts.keys["toggleMarks"]
+        );
+        assert_eq!(
+            (
+                keys["nextColor"].mac.as_str(),
+                keys["nextColor"].win.as_str()
+            ),
+            ("KeyY", "KeyY")
+        );
+    }
+
+    #[test]
+    fn retention_days_are_gone_and_old_files_keep_the_rest() {
+        // 2026-12-02 起「保存」只有开和关：旧文件里的保存天数（7 / 30 / 90，以及以前就不合法的 14）不认，
+        // 等于永久，下次写盘时消失；有没有版本号都一样，别的设置照旧，不整份回落。
+        let dir = store::temp_dir("settings-retention-gone");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        for days in [7, 30, 90, 0, 14] {
+            for version in [serde_json::Value::Null, 1.into()] {
+                let mut old = serde_json::json!({
+                    "highlight": { "retentionDays": days, "review": false, "remember": true },
+                    "split": { "enabled": true, "leftPercent": 50 }
+                });
+                if !version.is_null() {
+                    old["version"] = version;
+                }
+                std::fs::write(&path, old.to_string()).unwrap();
+                let loaded = Settings::load(&path);
+                assert!(!loaded.highlight.review, "{days} 天：别的设置照旧");
+                assert!(loaded.highlight.remember);
+                assert_eq!(loaded.split.left_percent, 50);
+                write_atomically(&path, &loaded).unwrap();
+                let disk: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                assert!(
+                    disk["highlight"].get("retentionDays").is_none(),
+                    "{days} 天：写盘后消失"
+                );
+                assert_eq!(Settings::load(&path), loaded);
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn split_min_width_is_gone_and_old_files_keep_the_rest() {
+        // 2026-12-02 起分栏门槛固定 1280：旧文件里的「窗口多宽时分栏」（旧默认 1400、调低的 960、以前就不合法的 100）
+        // 不认，下次写盘时消失；分栏开关和左栏宽度照旧，不整份回落。
+        let dir = store::temp_dir("settings-min-width-gone");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feature-settings.json");
+        for width in [1400, 960, 100] {
+            let old = serde_json::json!({
+                "version": 1,
+                "split": { "enabled": true, "leftPercent": 55, "minWidth": width }
+            });
+            std::fs::write(&path, old.to_string()).unwrap();
+            let loaded = Settings::load(&path);
+            assert!(loaded.split.enabled, "{width}：分栏开关照旧");
+            assert_eq!(loaded.split.left_percent, 55);
+            write_atomically(&path, &loaded).unwrap();
+            let disk: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert!(
+                disk["split"].get("minWidth").is_none(),
+                "{width}：写盘后消失"
+            );
+            assert_eq!(Settings::load(&path), loaded);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -794,45 +889,6 @@ mod tests {
         write_atomically(&path, &expected).unwrap();
         assert_eq!(Settings::load(&path), expected);
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn legacy_retention_is_migrated_on_disk_and_explicit_thirty_days_survive_restart() {
-        let dir = store::temp_dir("retention");
-        let path = dir.join("feature-settings.json");
-        std::fs::create_dir_all(&dir).unwrap();
-        for (days, expected) in [(7, 7), (90, 90), (0, 0), (30, 0)] {
-            let legacy = serde_json::json!({
-                "highlight": { "retentionDays": days, "review": false },
-                "split": { "enabled": true, "leftPercent": 50 }
-            });
-            std::fs::write(&path, legacy.to_string()).unwrap();
-            let loaded = Settings::load(&path);
-            assert_eq!(loaded.highlight.retention_days, expected);
-            assert!(!loaded.highlight.review);
-            assert!(loaded.split.enabled);
-            assert_eq!(loaded.split.left_percent, 50);
-            assert_eq!(loaded.version, SETTINGS_VERSION);
-            let disk: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!(disk, serde_json::to_value(&loaded).unwrap());
-        }
-
-        let state = SettingsState {
-            current: Mutex::new(Settings::load(&path)),
-            path: Some(path.clone()),
-        };
-        // 即使旧设置页面传回的对象缺版本号，保存时也应尊重用户刚选的 30 天。
-        let mut request = serde_json::to_value(state.current()).unwrap();
-        request.as_object_mut().unwrap().remove("version");
-        request["highlight"]["retentionDays"] = 30.into();
-        let saved = state
-            .save(serde_json::from_value(request).unwrap())
-            .unwrap();
-        assert_eq!(saved.version, SETTINGS_VERSION);
-        assert_eq!(saved.highlight.retention_days, 30);
-        assert_eq!(Settings::load(&path), saved);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// WP-86 #1：第二版真实格式的文件（`to_vec_pretty` 写出来的，划词三个键在 highlight 里）。
@@ -863,12 +919,11 @@ mod tests {
             "旧 S 优先：收藏置为未设置"
         );
         let d = Settings::default();
-        for id in ["back", "clearQuestion", "draft", "flag", "closeLayer"] {
+        for id in ["back", "clearQuestion", "draft", "flag"] {
             assert_eq!(keys[id], d.shortcuts.keys[id], "{id}：没撞上的照默认");
         }
         // 其余设置一条不丢
         assert_eq!(settings.highlight.mode, "key");
-        assert_eq!(settings.highlight.retention_days, 90);
         assert!(settings.split.enabled);
         assert_eq!(settings.split.left_percent, 55);
         assert!(settings.validate().is_ok());
@@ -878,7 +933,9 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(serde_json::to_value(&settings).unwrap(), fixture);
-        // 存一次就是第三版格式，读回来一样，旧字段不再出现
+        // 读的时候不改文件；存一次就是第三版格式，读回来一样，旧字段不再出现
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), V2_CUSTOM);
+        write_atomically(&path, &settings).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("toggleKey"));
         assert_eq!(Settings::parse(&saved), settings);
@@ -989,7 +1046,7 @@ mod tests {
         settings.highlight.review = false;
         settings.split.left_percent = 41;
         settings.solution.expand = "collapse".into();
-        settings.shortcuts.escape = false;
+        settings.shortcuts.question = false;
         set_key(&mut settings, "collect", "Shift+KeyS", "Alt+KeyS");
         write_atomically(&path, &settings).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -1009,43 +1066,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feature-settings.json");
         let mut old = serde_json::to_value(Settings::default()).unwrap();
-        old["highlight"]["retentionDays"] = 30.into();
-        old["shortcuts"]["escape"] = false.into();
+        old["shortcuts"]["question"] = false.into();
         old["shortcuts"]["blockBrowserKeys"] = false.into();
         std::fs::write(&path, old.to_string()).unwrap();
         let loaded = Settings::load(&path);
-        assert_eq!(
-            loaded.highlight.retention_days, 30,
-            "有版本号的 30 天是用户自选"
-        );
-        assert!(!loaded.shortcuts.escape);
+        assert!(!loaded.shortcuts.question);
         write_atomically(&path, &loaded).unwrap();
         let disk: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(disk["shortcuts"].get("blockBrowserKeys").is_none());
         assert_eq!(Settings::load(&path), loaded);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_legacy_retention_migration_drops_the_retired_browser_keys_switch() {
-        // 无版本旧文件 30 → 0 的迁移写回时，旧的「屏蔽浏览器自带按键」字段一并消失。
-        let dir = store::temp_dir("settings-browser-keys-legacy");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("feature-settings.json");
-        let legacy = serde_json::json!({
-            "highlight": { "retentionDays": 30 },
-            "shortcuts": { "blockBrowserKeys": false }
-        });
-        std::fs::write(&path, legacy.to_string()).unwrap();
-        let loaded = Settings::load(&path);
-        assert_eq!(loaded.highlight.retention_days, 0);
-        let disk: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(disk["version"], SETTINGS_VERSION);
-        assert_eq!(disk["highlight"]["retentionDays"], 0);
-        assert!(disk["shortcuts"].get("blockBrowserKeys").is_none());
-        assert_eq!(Settings::load(&path), loaded, "写回后再读不变");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1073,14 +1103,12 @@ mod tests {
     fn any_invalid_field_resets_the_whole_file() {
         // 合法字段（左栏 40%）也不保留：整份回落默认值。
         let invalid = [
-            r##"{"version":"1","split":{"leftPercent":40},"highlight":{"retentionDays":30}}"##,
-            r##"{"split":{"leftPercent":40,"minWidth":100}}"##,
+            r##"{"version":"1","split":{"leftPercent":40}}"##,
             r##"{"split":{"leftPercent":80}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"mode":"hover"}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#fff","#000000","#111111"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#ffffff"]}}"##,
             r##"{"split":{"leftPercent":40},"highlight":{"colors":["#FFFFFF","#000000","#111111"]}}"##,
-            r##"{"split":{"leftPercent":40},"highlight":{"retentionDays":14}}"##,
             r##"{"split":{"leftPercent":40},"solution":{"expand":"half"}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"locate":"hover"}}"##,
             r##"{"split":{"leftPercent":40},"shortcuts":{"keys":{"toggleMarks":{"mac":"KeyC","win":"KeyV"},"nextColor":{"mac":"KeyC","win":"KeyC"}}}}"##,
@@ -1215,14 +1243,16 @@ mod tests {
             "prev",
             "next",
             "answerCard",
-            "closeLayer",
         ] {
             assert!(ids.contains(&id), "{id}");
         }
-        assert_eq!(ids.len(), 20, "{ids:?}");
+        assert_eq!(ids.len(), 19, "{ids:?}");
         assert_eq!(table.system.0.len(), 12);
         assert_eq!(table.system.1.len(), 14);
-        assert!(table.named.iter().any(|n| n == "Escape"));
+        assert!(
+            !table.named.iter().any(|n| n == "Escape"),
+            "Esc 固定是「退出当前这一层」，不能录"
+        );
         let back = &table.entries[0];
         assert_eq!(
             (back.mac.as_str(), back.win.as_str()),
@@ -1279,7 +1309,7 @@ mod tests {
             "Alt+Digit3",
             "F1",
             "Meta+F12",
-            "Escape",
+            "Delete",
             "Shift+Backspace",
             "Meta+BracketLeft",
             "Alt+ArrowLeft",
@@ -1302,6 +1332,8 @@ mod tests {
             "Space",
             "Tab",
             "Enter",
+            "Escape",
+            "Shift+Escape",
             "Cmd+KeyV",
             "Shift+",
         ] {

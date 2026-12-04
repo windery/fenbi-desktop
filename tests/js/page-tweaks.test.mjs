@@ -143,17 +143,17 @@ test("解析页左右分栏（打开、其余默认）：窗口 1280px 以上、
   assert.match(place("app-result-common"), /grid-row:\s*1 \/ span 2/, "右栏从题目顶部一直排到统计条下面");
 });
 
-test("解析页左右分栏：启动时带的左栏占比、触发宽度生效", async () => {
+test("解析页左右分栏：启动时带的左栏占比生效，分栏门槛固定 1280（旧设置里存的宽度不管）", async () => {
   const css = splitCss(await boot({ settings: withSplit({ enabled: true, leftPercent: 35, minWidth: 1200 }) }));
-  assert.match(css, /^@media \(min-width: 1200px\)/);
+  assert.match(css, /^@media \(min-width: 1280px\)/);
   assert.match(ruleFor(css, `${SPLIT_CONTAINER} {`), /grid-template-columns:\s*minmax\(0, 35fr\) minmax\(0, 65fr\)/);
 });
 
-test("解析页左右分栏：设置页面改了比例、宽度、开关，同一条样式立即重写", async () => {
+test("解析页左右分栏：设置页面改了比例、开关，同一条样式立即重写", async () => {
   const env = await boot({});
-  env.applySettings(withSplit({ enabled: true, leftPercent: 60, minWidth: 1600 }));
+  env.applySettings(withSplit({ enabled: true, leftPercent: 60 }));
   let css = splitCss(env);
-  assert.match(css, /^@media \(min-width: 1600px\)/);
+  assert.match(css, /^@media \(min-width: 1280px\)/);
   assert.match(ruleFor(css, `${SPLIT_CONTAINER} {`), /minmax\(0, 60fr\) minmax\(0, 40fr\)/);
 
   env.applySettings(withSplit({ enabled: false }));
