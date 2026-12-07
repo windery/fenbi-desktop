@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn page_hint_kinds_match_toolbar_texts() {
-        let toolbar = include_str!("../toolbar/toolbar.js");
+        let toolbar = include_str!("../../toolbar/toolbar.js");
         let start = toolbar
             .find("var HINTS = {")
             .expect("toolbar.js 里要有 HINTS 表");

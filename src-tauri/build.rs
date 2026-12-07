@@ -17,12 +17,12 @@ fn main() {
         .to_path_buf();
 
     for name in [
-        "init.js",
-        "init-debug.js",
-        "highlight.js",
-        "question-actions.js",
-        "page-settings.js",
-        "toolbar/shortcuts.js",
+        "../page/init.js",
+        "../page/init-debug.js",
+        "../page/highlight.js",
+        "../page/question-actions.js",
+        "../page/page-settings.js",
+        "../shared/shortcuts.js",
     ] {
         let src = Path::new(name);
         println!("cargo:rerun-if-changed={name}");

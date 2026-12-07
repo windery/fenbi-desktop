@@ -290,7 +290,7 @@ fn build_window(
 
     // debug 构建才把诊断片段拼进去，release 产物里不含调试代码
     let debug_hook = if cfg!(debug_assertions) {
-        load_script("init-debug.js", include_str!("../init-debug.js"))
+        load_script("init-debug.js", include_str!("../../page/init-debug.js"))
     } else {
         String::new()
     };
@@ -301,20 +301,23 @@ fn build_window(
     // shortcuts.js 是快捷键表（匹配、键位都从它来），排在用它的三个脚本前面。
     // highlight.js 是做题页的划词标记（docs/adr/0004），question-actions.js 是题目快捷键、Esc 关弹层、
     // 解析默认展开 / 折叠（替用户点粉笔页面上已有的按钮，docs/adr/0005），都独立成文件、自己判断页面。
-    let page_settings = load_script("page-settings.js", include_str!("../page-settings.js"))
-        .replace(
-            "__FENBI_SETTINGS__",
-            &app.state::<settings::SettingsState>().current().to_js(),
-        );
+    let page_settings = load_script(
+        "page-settings.js",
+        include_str!("../../page/page-settings.js"),
+    )
+    .replace(
+        "__FENBI_SETTINGS__",
+        &app.state::<settings::SettingsState>().current().to_js(),
+    );
     let script = format!(
         "{}\n{}\n{}\n{}\n{}\n{}",
         page_settings,
-        load_script("shortcuts.js", include_str!("../toolbar/shortcuts.js")),
-        load_script("init.js", include_str!("../init.js")),
-        load_script("highlight.js", include_str!("../highlight.js")),
+        load_script("shortcuts.js", include_str!("../../shared/shortcuts.js")),
+        load_script("init.js", include_str!("../../page/init.js")),
+        load_script("highlight.js", include_str!("../../page/highlight.js")),
         load_script(
             "question-actions.js",
-            include_str!("../question-actions.js")
+            include_str!("../../page/question-actions.js")
         ),
         debug_hook
     )
@@ -754,7 +757,7 @@ mod tests {
     fn init_script_takes_the_target_as_a_bare_json_literal() {
         // lib.rs 用 serde_json 生成**带引号**的字面量去替换占位符，
         // 所以 init.js 里那个占位符不能自己再包一层引号。两边必须同步改。
-        let script = include_str!("../init.js");
+        let script = include_str!("../../page/init.js");
         assert!(
             script.contains("var TARGET_URL = __TARGET_URL__;"),
             "init.js 的 TARGET_URL 占位符写法变了，需同步 lib.rs 的替换方式"

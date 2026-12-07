@@ -14,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const DEFAULT_INIT_JS = path.join(REPO_ROOT, "src-tauri/init.js");
+const DEFAULT_INIT_JS = path.join(REPO_ROOT, "page/init.js");
 
 export const TARGET_URL = "https://www.fenbi.com/spa/tiku/guide/catalog";
 export const CATALOG_PATH = "/spa/tiku/guide/catalog";
@@ -25,14 +25,14 @@ export const DEFAULT_SETTINGS = JSON.parse(readFileSync(path.join(REPO_ROOT, "te
 
 /** page-settings.js：Rust 把启动时的设置填进 __FENBI_SETTINGS__，拼在注入脚本最前面。 */
 export function pageSettingsSource(settings = DEFAULT_SETTINGS) {
-  return readFileSync(path.join(REPO_ROOT, "src-tauri/page-settings.js"), "utf8").replace("__FENBI_SETTINGS__", JSON.stringify(settings));
+  return readFileSync(path.join(REPO_ROOT, "page/page-settings.js"), "utf8").replace("__FENBI_SETTINGS__", JSON.stringify(settings));
 }
 
 /** init.js 的原始文本，占位符已替换成可在 Node 里执行的字面量。 */
 export function initSource() {
   const file = process.env.FENBI_INIT_JS ?? DEFAULT_INIT_JS;
   return (
-    readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar/shortcuts.js"), "utf8") + "\n" + readFileSync(file, "utf8")
+    readFileSync(path.join(REPO_ROOT, "shared/shortcuts.js"), "utf8") + "\n" + readFileSync(file, "utf8")
       // 现在 init.js 里占位符不带引号（由 serde_json 生成字面量）；
       // 旧版本写成 "__TARGET_URL__"，两种都兼容，方便拿旧版本验证测试有效性。
       .replace('"__TARGET_URL__"', JSON.stringify(TARGET_URL))
@@ -896,14 +896,14 @@ export function createEnv(options = {}) {
   // 用 new Function 把 init.js 的源码直接跑起来：测的是真实实现，不是副本。
   // 粉笔页面的两种脚本都和生产一样，前面先跑 page-settings.js（带 options.settings）。
   // 粉笔页面上 shortcuts.js（快捷键表）排在 init.js / highlight.js / question-actions.js 前面，和 lib.rs 拼的顺序一样。
-  const shortcuts = readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar/shortcuts.js"), "utf8");
+  const shortcuts = readFileSync(path.join(REPO_ROOT, "shared/shortcuts.js"), "utf8");
   const source = options.toolbar
-    ? ["shortcuts.js", "feature-settings.js", "toolbar.js"].map((name) => readFileSync(path.join(REPO_ROOT, "src-tauri/toolbar", name), "utf8")).join("\n")
+    ? ["shortcuts.js", "feature-settings.js", "toolbar.js"].map((name) => readFileSync(path.join(REPO_ROOT, name === "shortcuts.js" ? "shared" : "toolbar", name), "utf8")).join("\n")
     : pageSettingsSource(options.settings) + "\n" +
       (options.highlight
-        ? shortcuts + "\n" + readFileSync(path.join(REPO_ROOT, "src-tauri/highlight.js"), "utf8")
+        ? shortcuts + "\n" + readFileSync(path.join(REPO_ROOT, "page/highlight.js"), "utf8")
         : options.questionActions
-          ? shortcuts + "\n" + readFileSync(path.join(REPO_ROOT, "src-tauri/question-actions.js"), "utf8")
+          ? shortcuts + "\n" + readFileSync(path.join(REPO_ROOT, "page/question-actions.js"), "utf8")
           : initSource());
   // options.preload：在注入脚本之前先在同一个页面里跑的代码（模拟 Rust 的 eval 早于 initialization_script 到达）。
   new Function(...names, (options.preload ?? "") + "\n" + source)(...Object.values(sandbox));

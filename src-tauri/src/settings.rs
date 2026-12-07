@@ -310,7 +310,7 @@ fn parse_table(source: &str) -> Result<Table, String> {
 /// 设置页面录入框、粉笔页面匹配用的是同一份 shortcuts.js（工具栏和页面都加载它），这里 include_str! 进来解析，
 /// 默认键位、认得的动作、落盘校验都从它来。解析失败由测试拦在合并前（见 [`parse_table`]）。
 static TABLE: LazyLock<Table> = LazyLock::new(|| {
-    parse_table(include_str!("../toolbar/shortcuts.js")).unwrap_or(Table {
+    parse_table(include_str!("../../shared/shortcuts.js")).unwrap_or(Table {
         entries: Vec::new(),
         named: Vec::new(),
         system: (Vec::new(), Vec::new()),
@@ -1219,7 +1219,7 @@ mod tests {
 
     #[test]
     fn the_tables_in_shortcuts_js_parse_completely() {
-        let source = include_str!("../toolbar/shortcuts.js");
+        let source = include_str!("../../shared/shortcuts.js");
         let table = parse_table(source).unwrap_or_else(|e| panic!("{e}"));
         let ids: Vec<&str> = table.entries.iter().map(|e| e.id.as_str()).collect();
         // 工具栏 5 个、划词 4 个、题目 8 个、弹层 1 个：一个都不能丢
