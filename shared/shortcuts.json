@@ -1,0 +1,30 @@
+{
+  "shortcuts": [
+    { "id": "back", "group": "toolbar", "name": "后退", "mac": "Meta+BracketLeft", "win": "Alt+ArrowLeft" },
+    { "id": "forward", "group": "toolbar", "name": "前进", "mac": "Meta+BracketRight", "win": "Alt+ArrowRight" },
+    { "id": "reload", "group": "toolbar", "name": "刷新", "mac": "Meta+KeyR", "win": "Ctrl+KeyR" },
+    { "id": "catalog", "group": "toolbar", "name": "回题库", "mac": "Shift+Meta+BracketLeft", "win": "Ctrl+Shift+BracketLeft" },
+    { "id": "toggle", "group": "toolbar", "name": "工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
+    { "id": "settings", "group": "toolbar", "name": "设置", "mac": "Meta+Comma", "win": "Ctrl+Comma" },
+    { "id": "toggleMarks", "group": "highlight", "name": "显示 / 隐藏标记", "mac": "KeyV", "win": "KeyV" },
+    { "id": "nextColor", "group": "highlight", "name": "切换颜色", "mac": "KeyC", "win": "KeyC" },
+    { "id": "markKey", "group": "highlight", "name": "标记选中文字", "mac": "KeyH", "win": "KeyH" },
+    { "id": "clearQuestion", "group": "highlight", "name": "清除本题标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
+    { "id": "undoMark", "group": "highlight", "name": "撤销标记", "mac": "Meta+KeyZ", "win": "Ctrl+KeyZ" },
+    { "id": "collect", "group": "question", "name": "收藏", "mac": "KeyS", "win": "KeyS" },
+    { "id": "note", "group": "question", "name": "写笔记", "mac": "KeyN", "win": "KeyN" },
+    { "id": "draft", "group": "question", "name": "草稿", "mac": "KeyD", "win": "KeyD" },
+    { "id": "flag", "group": "question", "name": "标记本题", "mac": "KeyM", "win": "KeyM" },
+    { "id": "solution", "group": "question", "name": "展开 / 收起解析", "mac": "KeyE", "win": "KeyE" },
+    { "id": "prev", "group": "question", "name": "上一题", "mac": "KeyK", "win": "KeyK" },
+    { "id": "next", "group": "question", "name": "下一题", "mac": "KeyJ", "win": "KeyJ" },
+    { "id": "answerCard", "group": "question", "name": "答题卡", "mac": "KeyA", "win": "KeyA" }
+  ],
+  "namedKeys": [
+    "BracketLeft", "BracketRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Delete", "Backspace", "Comma", "Period", "Slash", "Semicolon", "Quote", "Minus", "Equal", "Backquote", "Backslash"
+  ],
+  "systemShortcuts": {
+    "mac": ["Meta+KeyA", "Meta+KeyC", "Meta+KeyH", "Meta+KeyM", "Meta+KeyN", "Meta+KeyQ", "Meta+KeyT", "Meta+KeyV", "Meta+KeyW", "Meta+KeyX", "Meta+KeyZ", "Shift+Meta+KeyZ"],
+    "win": ["Ctrl+KeyA", "Ctrl+KeyC", "Ctrl+KeyH", "Ctrl+KeyM", "Ctrl+KeyN", "Ctrl+KeyQ", "Ctrl+KeyT", "Ctrl+KeyV", "Ctrl+KeyW", "Ctrl+KeyX", "Ctrl+KeyY", "Ctrl+KeyZ", "Ctrl+Shift+KeyZ", "Alt+F4"]
+  }
+}

@@ -1,20 +1,16 @@
-/* 快捷键：**唯一的**键位定义和匹配、显示规则。
+/* 快捷键：键位的匹配和显示规则。工具栏页面和粉笔页面都加载这一份。
  *
- * 工具栏 WebView（toolbar/index.html）和粉笔页面（lib.rs 拼进 initialization_script，排在 init.js 前面）都加载这一份。
- * settings.rs 用 include_str! 读这个文件，把下面夹在注释中间的三段纯 JSON 切出来解析：
- *   - 快捷键表：每个动作的 id、分组、名称和 mac / Windows·Linux 的默认键位。Rust 拿它生成默认设置、
- *     认得哪些动作、校验存盘的键位；设置页面拿它画「划词标记」「题目快捷键」「工具栏快捷键」几组里的每一行键位；匹配和按钮提示都按它找。
- *   - 可用的特殊键：字母、数字、F1–F12 之外还能录哪些键（KeyboardEvent.code 写法）。
- *   - 系统快捷键：不能占的系统 / 编辑常用键。
- * 改格式前先看 settings.rs 的 parse_table。
+ * 快捷键表本身是数据，在 shared/shortcuts.json：每个动作的 id、分组、名称和 mac / Windows·Linux 的默认键位（shortcuts），
+ * 字母、数字、F1–F12 之外还能录哪些键（namedKeys），不能占的系统 / 编辑常用键（systemShortcuts）。
+ * 拼脚本时把它整段填进下面 TABLE 的占位符：粉笔页面由 Rust 的页面脚本包填（src-tauri/src/page_bundle.rs，
+ * 填的就是 Rust 编译进去、拿来校验的那一份），工具栏页面由 scripts/build-ui.mjs 复制到 dist 时填。
+ * Rust 的 shortcuts.rs 读同一个文件，拿它生成默认设置、认得哪些动作、校验存盘的键位；
+ * 设置页面拿它画「快捷键」页的每一行；提示文字（label）、匹配（hits / match）、录入校验（validCode）也都按它，不另写一份。
  *
  * 键位写成「Ctrl+Alt+Shift+Meta+<KeyboardEvent.code>」的子集，修饰键按这个顺序、不重复；匹配时修饰键全等
  * （没写的必须没按）。用户改过的键位存在设置的 shortcuts.keys 里（每个动作 mac / win 各一份），
  * 没改过的按这张表的默认值；当前平台用哪份由 bindings() 决定。键位是空串表示「未设置」（老用户升级时被旧划词键占了，
- * 见 settings.rs 的 adopt_v2_keys）：hits() 永远不中、不占键位，提示文字写「未设置」。
- *
- * 曾经这里是两份实现：按钮提示手写一份，匹配逻辑另写一份，于是「收起 ⌃」写着一个根本没有绑定的键。
- * 现在提示文字（label）、匹配（hits / match）、录入校验（validCode）、Rust 落盘校验都从这里来。 */
+ * 见 settings.rs 的 adopt_v2_keys）：hits() 永远不中、不占键位，提示文字写「未设置」。 */
 (function () {
   "use strict";
 
@@ -26,50 +22,23 @@
     return /Mac|iPhone|iPad|iPod/i.test(probe);
   }
 
-  /* group：toolbar 工具栏（返回、前进…，全站都能用）；highlight 划词标记（做题页、解析页）；
-   * question 题目快捷键（作用在鼠标指着的那道或当前题，看设置里的题目定位「快捷键作用于」，见 docs/adr/0010；替用户点粉笔页面上已有的按钮，见 docs/adr/0005）。
-   * Esc 不在这张表里：它固定用来关弹层（question-actions.js）和关设置页面（toolbar.js），不能改绑，带修饰键的 Esc 也不收。
-   * 默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发），
-   * 只有「撤销标记」照系统习惯用 ⌘Z / Ctrl+Z（打字时同样不触发，归输入框自己撤销）。
-   * name 是设置页面「快捷键」那一页里每一行的名称：那一页按「做题」「划词标记」「通用」分节，节名已经说过的不再重复
-   * （「划词标记」节里写「显示 / 隐藏标记」，不写「显示 / 隐藏划词标记」）；切换显示状态的动作写出两头（「展开 / 收起解析」），
-   * 开关一个面板的只写名词（「答题卡」）。 */
-  var SHORTCUTS = /* 快捷键表 JSON 开始 */ [
-    { "id": "back", "group": "toolbar", "name": "后退", "mac": "Meta+BracketLeft", "win": "Alt+ArrowLeft" },
-    { "id": "forward", "group": "toolbar", "name": "前进", "mac": "Meta+BracketRight", "win": "Alt+ArrowRight" },
-    { "id": "reload", "group": "toolbar", "name": "刷新", "mac": "Meta+KeyR", "win": "Ctrl+KeyR" },
-    { "id": "catalog", "group": "toolbar", "name": "回题库", "mac": "Shift+Meta+BracketLeft", "win": "Ctrl+Shift+BracketLeft" },
-    { "id": "toggle", "group": "toolbar", "name": "工具栏", "mac": "Shift+Meta+KeyB", "win": "Ctrl+Shift+KeyB" },
-    { "id": "settings", "group": "toolbar", "name": "设置", "mac": "Meta+Comma", "win": "Ctrl+Comma" },
-    { "id": "toggleMarks", "group": "highlight", "name": "显示 / 隐藏标记", "mac": "KeyV", "win": "KeyV" },
-    { "id": "nextColor", "group": "highlight", "name": "切换颜色", "mac": "KeyC", "win": "KeyC" },
-    { "id": "markKey", "group": "highlight", "name": "标记选中文字", "mac": "KeyH", "win": "KeyH" },
-    { "id": "clearQuestion", "group": "highlight", "name": "清除本题标记", "mac": "Shift+Backspace", "win": "Shift+Delete" },
-    { "id": "undoMark", "group": "highlight", "name": "撤销标记", "mac": "Meta+KeyZ", "win": "Ctrl+KeyZ" },
-    { "id": "collect", "group": "question", "name": "收藏", "mac": "KeyS", "win": "KeyS" },
-    { "id": "note", "group": "question", "name": "写笔记", "mac": "KeyN", "win": "KeyN" },
-    { "id": "draft", "group": "question", "name": "草稿", "mac": "KeyD", "win": "KeyD" },
-    { "id": "flag", "group": "question", "name": "标记本题", "mac": "KeyM", "win": "KeyM" },
-    { "id": "solution", "group": "question", "name": "展开 / 收起解析", "mac": "KeyE", "win": "KeyE" },
-    { "id": "prev", "group": "question", "name": "上一题", "mac": "KeyK", "win": "KeyK" },
-    { "id": "next", "group": "question", "name": "下一题", "mac": "KeyJ", "win": "KeyJ" },
-    { "id": "answerCard", "group": "question", "name": "答题卡", "mac": "KeyA", "win": "KeyA" }
-  ] /* 快捷键表 JSON 结束 */;
-
-  /* 字母 KeyA–KeyZ、数字 Digit0–Digit9、F1–F12 之外能录的键。不收 Tab / 空格 / 回车：那是键盘操作页面的基本键；
-   * 也不收 Esc：它固定是「退出当前这一层」。 */
-  var NAMED_KEYS = /* 可用的特殊键 JSON 开始 */ [
-    "BracketLeft", "BracketRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
-    "Delete", "Backspace", "Comma", "Period", "Slash", "Semicolon", "Quote",
-    "Minus", "Equal", "Backquote", "Backslash"
-  ] /* 可用的特殊键 JSON 结束 */;
-
-  /* 不能占的系统 / 编辑常用键：mac 上是 ⌘ + 这些字母和重做 ⇧⌘Z，Windows / Linux 上是 Ctrl + 这些字母、
-   * 重做 Ctrl+Y / Ctrl+Shift+Z 和 Alt+F4。重做键漏了的话能绑成「刷新」，在笔记框里一按重做就丢字（WP-86 #3）。 */
-  var SYSTEM_SHORTCUTS = /* 系统快捷键 JSON 开始 */ {
-    "mac": ["Meta+KeyA", "Meta+KeyC", "Meta+KeyH", "Meta+KeyM", "Meta+KeyN", "Meta+KeyQ", "Meta+KeyT", "Meta+KeyV", "Meta+KeyW", "Meta+KeyX", "Meta+KeyZ", "Shift+Meta+KeyZ"],
-    "win": ["Ctrl+KeyA", "Ctrl+KeyC", "Ctrl+KeyH", "Ctrl+KeyM", "Ctrl+KeyN", "Ctrl+KeyQ", "Ctrl+KeyT", "Ctrl+KeyV", "Ctrl+KeyW", "Ctrl+KeyX", "Ctrl+KeyY", "Ctrl+KeyZ", "Ctrl+Shift+KeyZ", "Alt+F4"]
-  } /* 系统快捷键 JSON 结束 */;
+  /* 快捷键表（shared/shortcuts.json）各项的约定：
+   * - shortcuts[].group：toolbar 工具栏（返回、前进…，全站都能用）；highlight 划词标记（做题页、解析页）；
+   *   question 题目快捷键（作用在鼠标指着的那道或当前题，看设置里的题目定位「快捷键作用于」，见 docs/adr/0010；替用户点粉笔页面上已有的按钮，见 docs/adr/0005）。
+   *   Esc 不在表里：它固定用来关弹层（question-actions.js）和关设置页面（toolbar.js），不能改绑，带修饰键的 Esc 也不收。
+   *   默认键：工具栏的都带 ⌘ / Ctrl / Alt；划词和题目的是单键（站点做题页不处理这些字母，打字时一律不触发），
+   *   只有「撤销标记」照系统习惯用 ⌘Z / Ctrl+Z（打字时同样不触发，归输入框自己撤销）。
+   * - shortcuts[].name：设置页面「快捷键」那一页里每一行的名称。那一页按「做题」「划词标记」「通用」分节，节名已经说过的不再重复
+   *   （「划词标记」节里写「显示 / 隐藏标记」，不写「显示 / 隐藏划词标记」）；切换显示状态的动作写出两头（「展开 / 收起解析」），
+   *   开关一个面板的只写名词（「答题卡」）。
+   * - namedKeys：字母 KeyA–KeyZ、数字 Digit0–Digit9、F1–F12 之外能录的键。不收 Tab / 空格 / 回车：那是键盘操作页面的基本键；
+   *   也不收 Esc：它固定是「退出当前这一层」。
+   * - systemShortcuts：mac 上是 ⌘ + 常用字母和重做 ⇧⌘Z，Windows / Linux 上是 Ctrl + 常用字母、
+   *   重做 Ctrl+Y / Ctrl+Shift+Z 和 Alt+F4。重做键漏了的话能绑成「刷新」，在笔记框里一按重做就丢字（WP-86 #3）。 */
+  var TABLE = __SHORTCUT_TABLE__;
+  var SHORTCUTS = TABLE.shortcuts;
+  var NAMED_KEYS = TABLE.namedKeys;
+  var SYSTEM_SHORTCUTS = TABLE.systemShortcuts;
 
   var MODS = ["Ctrl", "Alt", "Shift", "Meta"];
 

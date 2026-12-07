@@ -2,11 +2,11 @@
 //!
 //! - 存在数据目录（store.rs，debug 构建在 `dev/` 下）的 `feature-settings.json`，先写临时文件再改名，写一半断电也不会留下半个文件。
 //! - 文件读不出、不是 JSON、任何一个字段非法（含快捷键重复或占了系统的键）：整份回落默认值（不逐字段拼凑）。
-//!   缺的字段按默认值补上，以后加设置项时老文件照样能读；快捷键缺的动作按 shortcuts.js 的快捷键表补默认。
+//!   缺的字段按默认值补上，以后加设置项时老文件照样能读；快捷键缺的动作按快捷键表补默认。
 //!   第二版（WP-68）文件里自定义的划词三个键沿用，和它撞上的新动作置为「未设置」（见 [`Settings::adopt_v2_keys`]）。
 //! - 去掉的设置项（旧文件里的 `retentionDays`、`shortcuts.escape` 等）读时不认，下次写盘时消失。
 //! - 键位是空串表示「未设置」：不响应任何按键、不占键位，设置页面显示「未设置」，点开可以录。
-//! - 快捷键只有一处定义：`toolbar/shortcuts.js` 的快捷键表（这里 include_str! 解析），默认值、认得的动作、校验都从它来。
+//! - 快捷键只有一处定义：`shared/shortcuts.json` 的快捷键表（见 shortcuts.rs），默认值、认得的动作、校验都从它来。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
 //! - 粉笔页面拿设置只有两条路，都是 Rust 主动推：启动时拼进 initialization_script
 //!   （`page-settings.js` 的 `__FENBI_SETTINGS__`），之后保存时、每个文档提交时（Started）和加载完成时 `eval` 推一次新值。
@@ -14,9 +14,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 use tauri::{Manager, Webview};
 
+use super::shortcuts::{Entry, TABLE, valid_shortcut};
 use super::store;
 use super::toolbar::{CONTENT, require_toolbar};
 
@@ -74,7 +75,7 @@ pub struct Shortcuts {
     pub locate: String,
     /// 练习、背题时收起提示中的快捷键，保留操作结果。
     pub hide_practice_key_hints: bool,
-    /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按 shortcuts.js 快捷键表补默认，不认识的动作丢掉。
+    /// 每个动作的键位，mac 和 Windows / Linux 各一份；空串是「未设置」。缺的按快捷键表补默认，不认识的动作丢掉。
     pub keys: BTreeMap<String, Keys>,
 }
 
@@ -90,10 +91,6 @@ pub const LEFT_PERCENT: (u32, u32) = (30, 70);
 const MODES: [&str; 2] = ["release", "key"];
 const EXPANDS: [&str; 3] = ["site", "expand", "collapse"];
 const LOCATES: [&str; 2] = ["mouse", "current"];
-/// 快捷键里修饰键的固定顺序；录入框按这个顺序拼字符串，这里按它校验。
-const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Meta"];
-const PLATFORMS: [&str; 2] = ["mac", "win"];
-const GROUPS: [&str; 3] = ["toolbar", "highlight", "question"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -159,163 +156,6 @@ impl Default for Shortcuts {
         }
     }
 }
-
-/// `Ctrl+Alt+Shift+Meta+<code>` 的子集，修饰键按固定顺序、不重复；可以不带修饰键。
-/// 键用 KeyboardEvent.code：字母 `KeyA`–`KeyZ`、数字 `Digit0`–`Digit9`、`F1`–`F12`，
-/// 以及 shortcuts.js「可用的特殊键」里列的那些。
-pub fn valid_shortcut(shortcut: &str) -> bool {
-    valid_shortcut_with(shortcut, &TABLE.named)
-}
-
-fn valid_shortcut_with(shortcut: &str, named: &[String]) -> bool {
-    let mut parts: Vec<&str> = shortcut.split('+').collect();
-    let Some(code) = parts.pop() else {
-        return false;
-    };
-    let mut last = None;
-    for part in parts {
-        let Some(at) = MODIFIERS.iter().position(|m| *m == part) else {
-            return false;
-        };
-        if last.is_some_and(|prev| at <= prev) {
-            return false;
-        }
-        last = Some(at);
-    }
-    let single = |prefix: &str, range: std::ops::RangeInclusive<char>| {
-        code.strip_prefix(prefix).is_some_and(|rest| {
-            let mut chars = rest.chars();
-            chars.next().is_some_and(|c| range.contains(&c)) && chars.next().is_none()
-        })
-    };
-    single("Key", 'A'..='Z')
-        || single("Digit", '0'..='9')
-        || code
-            .strip_prefix('F')
-            .and_then(|n| n.parse::<u32>().ok())
-            .is_some_and(|n| (1..=12).contains(&n) && code == format!("F{n}"))
-        || named.iter().any(|n| n == code)
-}
-
-/// shortcuts.js 里夹在「/* <name> JSON 开始 */」「/* <name> JSON 结束 */」之间的那段 JSON。
-fn json_block<'a>(source: &'a str, name: &str) -> Option<&'a str> {
-    let start = format!("/* {name} JSON 开始 */");
-    let end = format!("/* {name} JSON 结束 */");
-    let from = source.find(&start)? + start.len();
-    let to = from + source[from..].find(&end)?;
-    Some(&source[from..to])
-}
-
-fn block<T: serde::de::DeserializeOwned>(source: &str, name: &str) -> Result<T, String> {
-    let text = json_block(source, name)
-        .ok_or_else(|| format!("shortcuts.js 里切不出「{name} JSON」那一段"))?;
-    serde_json::from_str(text).map_err(|e| format!("{name}不是纯 JSON：{e}"))
-}
-
-/// 快捷键表的一行。
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    id: String,
-    group: String,
-    name: String,
-    mac: String,
-    win: String,
-}
-
-impl Entry {
-    fn default_on(&self, mac: bool) -> &str {
-        if mac { &self.mac } else { &self.win }
-    }
-}
-
-/// shortcuts.js 的三段 JSON：快捷键表、可用的特殊键、系统快捷键 (mac, Windows / Linux)。
-struct Table {
-    entries: Vec<Entry>,
-    named: Vec<String>,
-    system: (Vec<String>, Vec<String>),
-}
-
-impl Table {
-    fn system(&self, mac: bool) -> &[String] {
-        if mac { &self.system.0 } else { &self.system.1 }
-    }
-
-    fn name<'a>(&'a self, id: &'a str) -> &'a str {
-        self.entries
-            .iter()
-            .find(|e| e.id == id)
-            .map_or(id, |e| e.name.as_str())
-    }
-}
-
-/// 解析 shortcuts.js。任何一段切不出来、不是 JSON、多了不认识的字段或平台、动作重名、分组不认识、
-/// 默认键位写法不对，都返回原因。测试 `the_tables_in_shortcuts_js_parse_completely` 锁住当前文件一条不漏。
-fn parse_table(source: &str) -> Result<Table, String> {
-    let entries: Vec<Entry> = block(source, "快捷键表")?;
-    let named: Vec<String> = block(source, "可用的特殊键")?;
-    let system: BTreeMap<String, Vec<String>> = block(source, "系统快捷键")?;
-    if entries.is_empty() {
-        return Err("快捷键表是空的".into());
-    }
-    if let Some(bad) = named
-        .iter()
-        .find(|n| n.is_empty() || !n.chars().all(|c| c.is_ascii_alphanumeric()))
-    {
-        return Err(format!(
-            "可用的特殊键里的 {bad:?} 不是 KeyboardEvent.code 写法"
-        ));
-    }
-    for (i, e) in entries.iter().enumerate() {
-        if e.id.is_empty() || !e.id.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(format!("快捷键表里的动作名 {:?} 只能是字母和数字", e.id));
-        }
-        if entries[..i].iter().any(|other| other.id == e.id) {
-            return Err(format!("快捷键表里的动作「{}」重复了", e.id));
-        }
-        if !GROUPS.contains(&e.group.as_str()) {
-            return Err(format!("快捷键表「{}」的分组 {} 不认识", e.id, e.group));
-        }
-        if e.name.is_empty() {
-            return Err(format!("快捷键表「{}」没写名称", e.id));
-        }
-        for platform in [&e.mac, &e.win] {
-            if !valid_shortcut_with(platform, &named) {
-                return Err(format!("快捷键表「{}」的默认键 {platform} 写法不对", e.id));
-            }
-        }
-    }
-    if let Some(extra) = system.keys().find(|p| !PLATFORMS.contains(&p.as_str())) {
-        return Err(format!("系统快捷键表里有不认识的平台 {extra}"));
-    }
-    let mut lists = Vec::new();
-    for platform in PLATFORMS {
-        let listed = system
-            .get(platform)
-            .ok_or_else(|| format!("系统快捷键表缺 {platform}"))?;
-        if let Some(bad) = listed.iter().find(|k| !valid_shortcut_with(k, &named)) {
-            return Err(format!("系统快捷键表 {platform} 里的 {bad} 写法不对"));
-        }
-        lists.push(listed.clone());
-    }
-    let win = lists.pop().unwrap_or_default();
-    let mac = lists.pop().unwrap_or_default();
-    Ok(Table {
-        entries,
-        named,
-        system: (mac, win),
-    })
-}
-
-/// 设置页面录入框、粉笔页面匹配用的是同一份 shortcuts.js（工具栏和页面都加载它），这里 include_str! 进来解析，
-/// 默认键位、认得的动作、落盘校验都从它来。解析失败由测试拦在合并前（见 [`parse_table`]）。
-static TABLE: LazyLock<Table> = LazyLock::new(|| {
-    parse_table(include_str!("../../shared/shortcuts.js")).unwrap_or(Table {
-        entries: Vec::new(),
-        named: Vec::new(),
-        system: (Vec::new(), Vec::new()),
-    })
-});
 
 /// 键位的键是不是 Esc（带不带修饰键都算）。
 fn uses_escape(shortcut: &str) -> bool {
@@ -1215,130 +1055,6 @@ mod tests {
             Settings::default().shortcuts.keys["back"]
         );
         assert_eq!(settings.shortcuts.keys.len(), TABLE.entries.len());
-    }
-
-    #[test]
-    fn the_tables_in_shortcuts_js_parse_completely() {
-        let source = include_str!("../../shared/shortcuts.js");
-        let table = parse_table(source).unwrap_or_else(|e| panic!("{e}"));
-        let ids: Vec<&str> = table.entries.iter().map(|e| e.id.as_str()).collect();
-        // 工具栏 5 个、划词 4 个、题目 8 个、弹层 1 个：一个都不能丢
-        for id in [
-            "back",
-            "forward",
-            "reload",
-            "catalog",
-            "toggle",
-            "toggleMarks",
-            "nextColor",
-            "markKey",
-            "clearQuestion",
-            "undoMark",
-            "settings",
-            "collect",
-            "note",
-            "draft",
-            "flag",
-            "solution",
-            "prev",
-            "next",
-            "answerCard",
-        ] {
-            assert!(ids.contains(&id), "{id}");
-        }
-        assert_eq!(ids.len(), 19, "{ids:?}");
-        assert_eq!(table.system.0.len(), 12);
-        assert_eq!(table.system.1.len(), 14);
-        assert!(
-            !table.named.iter().any(|n| n == "Escape"),
-            "Esc 固定是「退出当前这一层」，不能录"
-        );
-        let back = &table.entries[0];
-        assert_eq!(
-            (back.mac.as_str(), back.win.as_str()),
-            ("Meta+BracketLeft", "Alt+ArrowLeft")
-        );
-
-        // 将来改坏了也要变红，不能悄悄变成空表
-        let broken = [
-            (
-                "切不出那一段",
-                source.replace("/* 快捷键表 JSON 结束 */", ""),
-            ),
-            (
-                "合法 JS 但不是 JSON",
-                source.replace(r#"{ "id": "back","#, r#"{ id: "back","#),
-            ),
-            (
-                "默认键写法不对",
-                source.replace(r#""mac": "Meta+KeyR""#, r#""mac": "Cmd+R""#),
-            ),
-            (
-                "不认识的字段",
-                source.replace(r#""id": "reload","#, r#""id": "reload", "hint": 1,"#),
-            ),
-            (
-                "动作重名",
-                source.replace(r#""id": "forward""#, r#""id": "back""#),
-            ),
-            (
-                "分组不认识",
-                source.replace(
-                    r#""id": "draft", "group": "question""#,
-                    r#""id": "draft", "group": "other""#,
-                ),
-            ),
-            ("缺一个平台", source.replace(r#", "win": "Ctrl+KeyR""#, "")),
-            (
-                "系统键写法不对",
-                source.replace(r#""Meta+KeyA""#, r#""Cmd+A""#),
-            ),
-        ];
-        for (what, text) in broken {
-            assert_ne!(text, source, "{what}：替换没生效，测试本身要改");
-            assert!(parse_table(&text).is_err(), "{what}");
-        }
-    }
-
-    #[test]
-    fn shortcuts_are_codes_with_ordered_modifiers() {
-        for ok in [
-            "KeyV",
-            "Shift+KeyV",
-            "Ctrl+Alt+Shift+Meta+KeyZ",
-            "Alt+Digit3",
-            "F1",
-            "Meta+F12",
-            "Delete",
-            "Shift+Backspace",
-            "Meta+BracketLeft",
-            "Alt+ArrowLeft",
-            "Period",
-        ] {
-            assert!(valid_shortcut(ok), "{ok}");
-        }
-        for bad in [
-            "",
-            "V",
-            "KeyV+Shift",
-            "Shift+Ctrl+KeyV",
-            "Shift+Shift+KeyV",
-            "Keyv",
-            "KeyAB",
-            "F0",
-            "F13",
-            "F01",
-            "Digit10",
-            "Space",
-            "Tab",
-            "Enter",
-            "Escape",
-            "Shift+Escape",
-            "Cmd+KeyV",
-            "Shift+",
-        ] {
-            assert!(!valid_shortcut(bad), "{bad}");
-        }
     }
 
     #[test]

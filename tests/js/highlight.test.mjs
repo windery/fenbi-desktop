@@ -16,7 +16,7 @@ const V = { code: "KeyV", key: "v" };
 const C = { code: "KeyC", key: "c" };
 const SHIFT_DELETE = { code: "Delete", key: "Delete", shiftKey: true };
 const SHIFT_BACKSPACE = { code: "Backspace", key: "Backspace", shiftKey: true };
-/* 清除本题标记的默认键：mac Shift+⌫（harness 默认是 mac），Windows / Linux Shift+Delete（shortcuts.js 的快捷键表）。 */
+/* 清除本题标记的默认键：mac Shift+⌫（harness 默认是 mac），Windows / Linux Shift+Delete（shared/shortcuts.json 的快捷键表）。 */
 const CLEAR = SHIFT_BACKSPACE;
 /* 撤销上一步划词标记、系统复制键（harness 默认是 mac）。 */
 const UNDO = { code: "KeyZ", key: "z", metaKey: true };

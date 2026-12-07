@@ -29,7 +29,7 @@ export function scriptPath(entry) {
 /**
  * 拼粉笔页面的脚本，和 Rust 的 page_bundle::assemble 同一个顺序、同一套占位符。
  * - only：只要其中几个（按文件名）。只筛不改序，清单里没有的名字直接报错。
- * - values：占位符的值，键是占位符本身。拼出来的脚本里出现的占位符都得给值。
+ * - values：占位符的值，键是占位符本身。拼出来的脚本里出现的占位符都得给值；快捷键表不给就用 shared/shortcuts.json。
  * - debugBuild：false 时跳过只在 debug 构建里拼的脚本。
  * - override：按文件名换成另一段源码（拿旧版本验证测试是否有效时用）。
  */
@@ -38,6 +38,7 @@ export function pageScript({ only, values = {}, debugBuild = true, override = {}
   for (const name of only ?? []) {
     if (!scripts.some((entry) => scriptName(entry) === name)) throw new Error(`page/manifest.json 里没有 ${name}`);
   }
+  values = { __SHORTCUT_TABLE__: shortcutTable(), ...values };
   let source = scripts
     .filter((entry) => debugBuild || !entry.debugBuildOnly)
     .filter((entry) => !only || only.includes(scriptName(entry)))
@@ -52,6 +53,11 @@ export function pageScript({ only, values = {}, debugBuild = true, override = {}
   return source;
 }
 
+/** 快捷键表的原文（shared/shortcuts.json），填进 shortcuts.js 的 __SHORTCUT_TABLE__。 */
+export function shortcutTable() {
+  return readFileSync(path.join(SHARED_DIR, "shortcuts.json"), "utf8");
+}
+
 /** 工具栏页面按 <script src> 加载的文件名，顺序同 toolbar/index.html。 */
 export function toolbarScriptNames() {
   const html = readFileSync(path.join(TOOLBAR_DIR, "index.html"), "utf8");
@@ -64,9 +70,12 @@ export function toolbarFile(name) {
   return existsSync(own) ? own : path.join(SHARED_DIR, name);
 }
 
+/** 工具栏页面要的一个脚本的源码，快捷键表已经填好（scripts/build-ui.mjs 照它往 dist 里写）。 */
+export function toolbarSource(name) {
+  return readFileSync(toolbarFile(name), "utf8").split("__SHORTCUT_TABLE__").join(shortcutTable());
+}
+
 /** 工具栏页面的全部脚本，按 index.html 的顺序拼在一起（测试在一个沙箱里跑它们）。 */
 export function toolbarScript() {
-  return toolbarScriptNames()
-    .map((name) => readFileSync(toolbarFile(name), "utf8"))
-    .join("\n");
+  return toolbarScriptNames().map(toolbarSource).join("\n");
 }

@@ -52,8 +52,10 @@ fn assemble_with(fill: &Fill, debug_build: bool, load: impl Fn(&PageScript) -> S
 }
 
 /// 每个占位符填什么，按填的先后排。清单里的占位符和这里必须一一对应（有测试锁住）。
-fn values(fill: &Fill) -> [(&'static str, String); 3] {
+fn values(fill: &Fill) -> [(&'static str, String); 4] {
     [
+        // 快捷键表填的是 Rust 编译进去、拿来校验的同一份，粉笔页面和 Rust 不会各用一份。
+        ("__SHORTCUT_TABLE__", super::shortcuts::RAW.to_string()),
         ("__DEBUG__", fill.debug.to_string()),
         ("__TARGET_URL__", fill.target.to_string()),
         ("__FENBI_SETTINGS__", fill.settings.to_string()),

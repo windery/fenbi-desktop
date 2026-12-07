@@ -59,6 +59,10 @@ fn placeholders_take_the_values_as_bare_literals() {
     let script = assemble_with(&FILL, false, embedded);
     assert!(script.contains(r#"var TARGET_URL = "https://www.fenbi.com/spa/tiku/guide/catalog";"#));
     assert!(script.contains("var DEBUG = false;"));
+    assert!(
+        script.contains(&format!("var TABLE = {};", crate::shortcuts::RAW)),
+        "粉笔页面拿到的快捷键表就是 Rust 校验用的那一份"
+    );
     assert!(script.contains(r#"var current = {"highlight":{"enabled":true}};"#));
 }
 
