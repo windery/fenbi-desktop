@@ -1,0 +1,34 @@
+{
+  "scripts": [
+    {
+      "file": "page-settings.js",
+      "note": "排最前：带着启动时的功能设置，并接住 Rust 之后推来的设置；后面的脚本都从它读设置和做题页的地址规则"
+    },
+    {
+      "file": "../shared/shortcuts.js",
+      "note": "快捷键的匹配和显示规则（工具栏页面也加载同一份）；init.js、highlight.js、question-actions.js 一开头就要用，排在它们前面"
+    },
+    {
+      "file": "init.js",
+      "note": "登录提示、页面裁剪、分栏、工具栏快捷键"
+    },
+    {
+      "file": "highlight.js",
+      "note": "做题页的划词标记（docs/adr/0004），自己判断页面"
+    },
+    {
+      "file": "question-actions.js",
+      "note": "题目快捷键、Esc 关弹层、解析展开方式（docs/adr/0005），自己判断页面"
+    },
+    {
+      "file": "init-debug.js",
+      "debugBuildOnly": true,
+      "note": "只在 debug 构建里拼进去的诊断片段，release 产物里没有"
+    }
+  ],
+  "placeholders": {
+    "__FENBI_SETTINGS__": "启动时的功能设置（JSON 对象），page-settings.js 用",
+    "__TARGET_URL__": "跳转目标（JSON 字符串字面量，带引号），init.js 用",
+    "__DEBUG__": "诊断日志开关（true / false），init.js 用"
+  }
+}

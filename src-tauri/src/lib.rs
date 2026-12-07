@@ -30,6 +30,7 @@
 
 mod login_state;
 mod marks;
+mod page_bundle;
 mod settings;
 mod store;
 mod toolbar;
@@ -235,33 +236,6 @@ fn debug_request_logout(window: tauri::Webview) -> Result<(), String> {
     Ok(())
 }
 
-/// 读取注入脚本。
-///
-/// debug 构建下优先从 target 目录读磁盘副本（由 build.rs 拷贝），
-/// 这样改脚本只需重开 app，不用重编译（release 的 LTO 编译要一分半）。
-/// 读不到就回退到 `include_str!` 内嵌的版本，保证任何情况下都能跑。
-/// release 构建直接用内嵌版本，产物自包含。
-fn load_script(name: &str, embedded: &'static str) -> String {
-    if cfg!(debug_assertions) {
-        // build.rs 把脚本副本放在可执行文件同目录（target/debug/）与 target/ 下
-        if let Ok(exe) = std::env::current_exe() {
-            let mut candidates = Vec::new();
-            if let Some(dir) = exe.parent() {
-                candidates.push(dir.join(name));
-                if let Some(parent) = dir.parent() {
-                    candidates.push(parent.join(name));
-                }
-            }
-            for path in candidates {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    return text;
-                }
-            }
-        }
-    }
-    embedded.to_string()
-}
-
 /// 启动前把两个会被环境变量覆盖的地址解析并校验好。
 ///
 /// 必须在 `tauri::Builder::run()` **之前**调用：setup 里返回的错误会被 Tauri 的
@@ -288,41 +262,15 @@ fn build_window(
         println!("[fenbi-wrapper] entry={entry} target={target}");
     }
 
-    // debug 构建才把诊断片段拼进去，release 产物里不含调试代码
-    let debug_hook = if cfg!(debug_assertions) {
-        load_script("init-debug.js", include_str!("../../page/init-debug.js"))
-    } else {
-        String::new()
-    };
     // 跳转目标用 JSON 序列化嵌进脚本，而不是手工转义引号——
     // 序列化器负责所有转义，目标里出现换行或引号也逃不出字符串字面量。
     let target_literal = serde_json::to_string(parsed_target.as_str())?;
-    // page-settings.js 带着启动时的功能设置排在最前面，init.js（分栏、工具栏快捷键）、highlight.js、question-actions.js 从它读；
-    // shortcuts.js 是快捷键表（匹配、键位都从它来），排在用它的三个脚本前面。
-    // highlight.js 是做题页的划词标记（docs/adr/0004），question-actions.js 是题目快捷键、Esc 关弹层、
-    // 解析默认展开 / 折叠（替用户点粉笔页面上已有的按钮，docs/adr/0005），都独立成文件、自己判断页面。
-    let page_settings = load_script(
-        "page-settings.js",
-        include_str!("../../page/page-settings.js"),
-    )
-    .replace(
-        "__FENBI_SETTINGS__",
-        &app.state::<settings::SettingsState>().current().to_js(),
-    );
-    let script = format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
-        page_settings,
-        load_script("shortcuts.js", include_str!("../../shared/shortcuts.js")),
-        load_script("init.js", include_str!("../../page/init.js")),
-        load_script("highlight.js", include_str!("../../page/highlight.js")),
-        load_script(
-            "question-actions.js",
-            include_str!("../../page/question-actions.js")
-        ),
-        debug_hook
-    )
-    .replace("__TARGET_URL__", &target_literal)
-    .replace("__DEBUG__", if debug_enabled() { "true" } else { "false" });
+    // 注入粉笔页面的脚本按 page/manifest.json 拼（见 page_bundle.rs）。
+    let script = page_bundle::assemble(&page_bundle::Fill {
+        settings: &app.state::<settings::SettingsState>().current().to_js(),
+        target: &target_literal,
+        debug: debug_enabled(),
+    });
 
     // 页面加载事件（Started/Finished）直接写进共享状态，watcher 用 Condvar 等它。
     app.manage(toolbar::ToolbarState::new(app, parsed_target.as_str()));
@@ -751,19 +699,5 @@ mod tests {
         // 可能被取消，不能停线程；它带私有的 CloseRequestApi，构造不出来，
         // 所以这里只锁定 Destroyed 这一侧。
         assert!(window_destroyed(&tauri::WindowEvent::Destroyed));
-    }
-
-    #[test]
-    fn init_script_takes_the_target_as_a_bare_json_literal() {
-        // lib.rs 用 serde_json 生成**带引号**的字面量去替换占位符，
-        // 所以 init.js 里那个占位符不能自己再包一层引号。两边必须同步改。
-        let script = include_str!("../../page/init.js");
-        assert!(
-            script.contains("var TARGET_URL = __TARGET_URL__;"),
-            "init.js 的 TARGET_URL 占位符写法变了，需同步 lib.rs 的替换方式"
-        );
-
-        let substituted = script.replace("__TARGET_URL__", &format!("\"{PRACTICE_URL}\""));
-        assert!(substituted.contains(&format!("var TARGET_URL = \"{PRACTICE_URL}\";")));
     }
 }

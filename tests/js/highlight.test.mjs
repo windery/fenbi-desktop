@@ -961,14 +961,8 @@ test("做题页地址规则和 Rust（marks.rs 的 practice_of）是同一条：
   }
 });
 
-test("highlight.js 和 page-settings.js 的每个挂接点都在：注入、热加载拷贝、语法检查", () => {
+test("Rust 往粉笔页面推设置：每次页面加载都推，只推给粉笔来源的文档", () => {
   const read = (file) => readFileSync(path.join(REPO_ROOT, file), "utf8");
-  for (const name of ["highlight.js", "page-settings.js"]) {
-    const escaped = name.replace(".", "\\.");
-    assert.match(read("src-tauri/src/lib.rs"), new RegExp(`load_script\\(\\s*"${escaped}",\\s*include_str!\\("\\.\\./\\.\\./page/${escaped}"\\),?\\s*\\)`), `lib.rs 要把 ${name} 拼进 initialization_script`);
-    assert.match(read("src-tauri/build.rs"), new RegExp(`"\\.\\./page/${escaped}"`), `build.rs 的热加载拷贝清单要带上 ${name}`);
-    assert.match(read("package.json"), new RegExp(`node --check page/${escaped}`), `package.json 的 check:js 要检查 ${name} 的语法`);
-  }
   // 划词脚本等「这个文档收到 Rust 推来的设置」才开始干活：文档一提交（Started）就推，不能只在 Finished 推——
   // 页面挂着一张迟迟加载不完的图片时 Finished 一直不来。
   const lib = read("src-tauri/src/lib.rs");

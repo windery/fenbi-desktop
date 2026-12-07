@@ -1,5 +1,5 @@
 /* 仅诊断用的注入代码片段。只拼接进 debug 构建的注入脚本，
- * release 构建里根本不存在（见 lib.rs 的 cfg!(debug_assertions)）。
+ * release 构建里根本不存在（page/manifest.json 里标了 debugBuildOnly）。
  *
  * 用途：
  *   1. 驱动站点自己的「退出登录」，验证登出检测链路

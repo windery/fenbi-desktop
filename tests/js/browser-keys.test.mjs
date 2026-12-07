@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { boot, bootToolbar, DEFAULT_SETTINGS, press } from "../support/boot.mjs";
+import { boot, bootToolbar, DEFAULT_SETTINGS, pageSource, press } from "../support/boot.mjs";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const clone = (value) => structuredClone(value);
@@ -157,7 +157,7 @@ test("用户把被屏蔽的键绑成快捷键：先执行用户的动作（F5 �
 
 test("做题页：本题没有标记或鼠标不在题上时，清本题键 ⇧⌫ 也拦下，不穿透给 WebKit 前进；在笔记框里打字时 ⇧⌫ 照常删字", async () => {
   const env = await boot({ url: PRACTICE_URL, html: "", platform: "MacIntel" });
-  env.evalScript(readFileSync(new URL("../../page/highlight.js", import.meta.url), "utf8"));
+  env.evalScript(pageSource(["highlight.js"]));
   env.applySettings(DEFAULT_SETTINGS);
   await env.tick();
   const question = env.element("app-ti", "question-multiple");

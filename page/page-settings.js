@@ -1,6 +1,6 @@
 /* 粉笔刷题 wrapper —— 粉笔页面拿到的功能设置（划词标记、解析页分栏）
  *
- * 由 src-tauri/src/lib.rs 拼在 initialization_script 最前面；下面 current 的占位符由 Rust 换成
+ * 排在页面脚本包（page/manifest.json）的最前面；下面 current 的占位符由 Rust 换成
  * 启动时的设置（settings.rs，过了校验的 JSON）。之后 Rust 用 eval 推新值（settings.rs 的 apply_script）：
  * 每个文档提交时（PageLoadEvent::Started，三个平台都是新文档已经提交、页面资源还没加载完的时候）一次，
  * 加载完成时（Finished）再补一次，设置页面保存时一次。

@@ -1,6 +1,6 @@
 /* 粉笔刷题 wrapper —— 做题页的划词标记
  *
- * 由 src-tauri/src/lib.rs 和 init.js 一起拼进 initialization_script，每个粉笔页面都带，
+ * 按页面脚本包的清单（page/manifest.json）和 init.js 等一起拼进 initialization_script，每个粉笔页面都带，
  * 但只在 spa.fenbi.com 的做题页（和设置里开着「解析页显示标记」时它的解析页）生效：每次操作时按当前地址判断
  * （站点是 SPA，换页不重载）。
  *
@@ -57,7 +57,7 @@
   var source = window.__fenbiSettings;
   if (!source) return;
   var invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
-  /* 快捷键表（toolbar/shortcuts.js，lib.rs 拼在这个脚本前面）。 */
+  /* 快捷键（shared/shortcuts.js，清单里排在这个脚本前面）。 */
   var KEYS = window.__fenbiKeys;
   if (!KEYS) return;
   var MAC = KEYS.isMac();

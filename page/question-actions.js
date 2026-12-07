@@ -1,6 +1,6 @@
 /* 粉笔刷题 wrapper —— 题目快捷键、Esc 关弹层、解析默认展开 / 折叠
  *
- * 由 src-tauri/src/lib.rs 拼进 initialization_script（排在 shortcuts.js、init.js、highlight.js 后面），每个粉笔页面都带，
+ * 按页面脚本包的清单（page/manifest.json）拼进 initialization_script，排在 shortcuts.js、init.js、highlight.js 后面，每个粉笔页面都带，
  * 只在 spa.fenbi.com 上生效。这三件事都是「替用户点一下粉笔页面上**已有**的按钮」，这是 WP-84 用户授权的新例外，
  * 理由和范围见 docs/adr/0005：
  *   - 只点站点自己画出来的按钮（收藏、草稿、标记、解析的折叠箭头、答题卡、弹层的关闭 / 退出），不往页面插元素；

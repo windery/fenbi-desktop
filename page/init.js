@@ -1,6 +1,6 @@
 /* 粉笔刷题 wrapper —— 注入脚本
  *
- * 由 src-tauri/src/lib.rs 通过 WebviewBuilder::initialization_script() 注入。
+ * 按页面脚本包的清单（page/manifest.json）拼好，由 src-tauri/src/lib.rs 通过 WebviewBuilder::initialization_script() 注入。
  *
  * ## 职责边界
  *
