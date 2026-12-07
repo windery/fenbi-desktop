@@ -241,7 +241,7 @@ flowchart TB
     subgraph win["原生窗口"]
         direction TB
         toolbar["toolbar WebView<br/>本地 HTML：工具栏 + 设置页面"]
-        main["main WebView<br/>www.fenbi.com + 注入的 5 个脚本<br/>page-settings.js · shortcuts.js · init.js<br/>highlight.js · question-actions.js"]
+        main["main WebView<br/>www.fenbi.com + 页面脚本包<br/>（page/manifest.json 列的脚本）"]
     end
     rust["Rust 核心（Tauri 2）<br/>布局 · 新窗口策略 · 登录观察 · 权限<br/>功能设置 · 划词标记 · 查新版"]
     github["GitHub 发布页"]
@@ -329,9 +329,17 @@ iframe 的导航也交给同一个回调，按 host 一刀切会误伤站内的�
 `permissions/wrapper-commands.toml` 把 debug 命令单独声明成 `allow-debug-logout`，
 只被 `capabilities/dev/` 引用；release 下它既没注册也没授权。
 
-`init.js` 里那个 `__TARGET_URL__` 占位符**不带引号**：Rust 用
-`serde_json::to_string` 生成完整字符串字面量再替换进去，手工转义被彻底移除。
-改占位符写法必须同时改 `lib.rs` 的替换逻辑（有测试盯着）。
+### 页面脚本包：注入脚本只认一份清单
+
+注入粉笔页面的脚本按 `page/manifest.json` 拼成一整串（页面脚本包），交给 `initialization_script`。清单写着拼哪几个、
+按什么顺序（每项的 `note` 写了为什么排在那里）、哪个只在 debug 构建里拼、有哪些占位符。`build.rs` 读清单生成
+`SCRIPTS` 常量，`src-tauri/src/page_bundle.rs` 只露一个 `assemble`；测试和构建脚本用的 `scripts/page-bundle.mjs`
+读同一份清单。新加一个注入脚本，只要放进 `page/` 再写进清单（漏写会被 `tests/js/page-bundle.test.mjs` 拦下）。
+
+占位符在脚本里**不带引号**，Rust 填完整的字面量：跳转目标用 `serde_json::to_string` 生成带引号的字符串，设置是 JSON 对象，
+快捷键表是 `shared/shortcuts.json` 原文，开关是 `true` / `false`，手工转义被彻底移除。用户数据（设置）最后填，填进去的值不会被
+别的替换再扫一遍。改占位符写法必须同时改 `page_bundle.rs` 的 `values`；每个占位符在脚本里只能出现一次，注释里写占位符的名字
+也会被整段换掉（两条都有测试盯着）。
 
 ### 页面侧的登录提示状态机
 
@@ -371,11 +379,12 @@ Rust 负责布局和受限命令；网站仍由 `init.js` 注入快捷键与裁�
 | 展开 / 收起工具栏 | `Cmd+⇧+B` | `Ctrl+Shift+B` | 切换应用的 `toolbar-state` 偏好 |
 | 打开 / 关闭设置 | `Cmd+,` | `Ctrl+,` | `toggle_settings`；工具栏收起时也能开（工具栏 WebView 撑满窗口，设置页面是画在上面的全屏页面，关掉回到原来的收起 / 展开），粉笔页面里按也行 |
 
-**键位只有一处定义**：`src-tauri/toolbar/shortcuts.js` 的快捷键表（夹在注释中间的纯 JSON：每个动作的 id、分组、名称、
-mac 和 Windows / Linux 的默认键位）。工具栏、划词、题目快捷键都在这张表里；Esc 不在，它固定是「退出当前这一层」（关弹层、关设置页面），不能改绑。用户改过的键位存在设置的
+**键位只有一处定义**：`shared/shortcuts.json` 的快捷键表（每个动作的 id、分组、名称、
+mac 和 Windows / Linux 的默认键位；外加还能录的特殊键和不能占的系统常用键）。工具栏、划词、题目快捷键都在这张表里；Esc 不在，它固定是「退出当前这一层」（关弹层、关设置页面），不能改绑。用户改过的键位存在设置的
 `shortcuts.keys` 里（每个动作 mac / win 各一份），`bindings()` 按当前平台取「存的，没存就默认」；匹配（`hits` / `match`）、
-按钮上的提示文字（`label`：mac 的修饰键按 ⌃⌥⇧⌘ 的顺序、符号直接串接，如 `⇧⌘B`；Windows / Linux 用 `+` 串接，如 `Ctrl+Shift+B`）、设置页面录入框的校验（`validCode` / `isSystem`）都从这一份来，`settings.rs` 用 `include_str!`
-解析同一张表生成默认设置、校验存盘的键位。工具栏 WebView 启动时就读一次设置（`__fenbiFeatureStore`），每次存下后重画按钮提示；
+按钮上的提示文字（`label`：mac 的修饰键按 ⌃⌥⇧⌘ 的顺序、符号直接串接，如 `⇧⌘B`；Windows / Linux 用 `+` 串接，如 `Ctrl+Shift+B`）、设置页面录入框的校验（`validCode` / `isSystem`）按 `shared/shortcuts.js` 的规则、从这一份表来，Rust 的 `shortcuts.rs`
+读同一张表生成默认设置、校验存盘的键位。粉笔页面拿到的表由页面脚本包填进 `shortcuts.js`（就是 Rust 编译进去、拿来校验的那份），
+工具栏页面那份由 `scripts/build-ui.mjs` 复制到 `dist` 时填。工具栏 WebView 启动时就读一次设置（`__fenbiFeatureStore`），每次存下后重画按钮提示；
 粉笔页面上 `init.js` 按 Rust 推来的设置匹配（`__fenbiSettings`）。用户把工具栏动作改成不带 ⌘ / Ctrl / Alt 的键时，焦点在输入框里不拦。
 粉笔页面上的工具栏快捷键还有三条护栏（WP-86）：只认 `isTrusted` 的按键（页面脚本造的事件不能借包装层刷新、跳走）；
 焦点在多行输入（`textarea`、可编辑区域，例如解析页的笔记框）里时，返回 / 前进 / 刷新 / 回题库这四个会离开文档的不拦不执行（没保存的笔记会丢），并经 `page_hint` 提示 `leaveBlocked`。笔记失焦后站点仍显示保存栏时也提示，并拦下离开快捷键；
@@ -467,7 +476,7 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
   读到它们且文件里还没有第三版的同名动作时，旧键写进对应动作（旧键优先）；别的动作和它撞上的置为未设置（空串），设置页面显示「未设置」。
   旧键在某个平台上是第三版才列进去的系统常用键时，那个平台用默认值；旧键写法不对时整份回落默认（和第二版一样）。见 `settings.rs` 的 `adopt_v2_keys`，
   `tests/fixtures/v2-settings-custom-keys.json`（第二版真实格式）和 `v2-settings-migrated.json`（迁移结果，JS 测试拿它断言按 `S` 不收藏）锁住。
-  快捷键表、可用的特殊键、系统常用键是 `shortcuts.js` 里夹在注释中间的三段纯 JSON，`settings.rs` 用 `include_str!` 切出来解析，落盘校验和录入框查的是同一份。
+  快捷键表、可用的特殊键、系统常用键都在 `shared/shortcuts.json`，`shortcuts.rs` 用 serde 读，格式不对当场报错（不回落成空表）；落盘校验和录入框查的是同一份。
 
 | 设置 | 默认 | 范围 |
 | --- | --- | --- |
@@ -501,7 +510,7 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
 
 ### 做题页的划词标记
 
-`src-tauri/highlight.js` 是独立的注入脚本，`lib.rs` 把它和 `init.js` 一起拼进 `initialization_script`，
+`page/highlight.js` 是独立的注入脚本，按页面脚本包的清单和 `init.js` 等一起拼进 `initialization_script`，
 每个粉笔页面都带；它在每次操作时按当前路径判断是不是做题页（站点是 SPA，换页不重载），不是就什么都不做、不拦。
 做题页写死成真实页面上核实过的两种：`spa.fenbi.com` 上的 `/ti/exam/exercise/<id>` 和 `/ti/memorize/<id>`，路径必须正好带一个 id
 （允许结尾的 `/` 和查询串；别的粉笔子域、没有 id、多一级子路径都不算），见「已验证的站点事实」。
@@ -596,7 +605,7 @@ Rust 看不到页面结构，只校验记录是数字、容量不超；非选择
 
 ### 题目快捷键、Esc 关弹层、答案展开方式
 
-`src-tauri/question-actions.js` 是独立的注入脚本（`lib.rs` 拼在 `highlight.js` 后面），只在 `spa.fenbi.com` 上生效。
+`page/question-actions.js` 是独立的注入脚本（清单里排在 `highlight.js` 后面），只在 `spa.fenbi.com` 上生效。
 它做的都是「替用户点一下粉笔页面上已有的按钮」，这是 `AGENTS.md`「允许的例外」第二条，理由与范围见 `docs/adr/0005-快捷键替用户点粉笔页面上已有的按钮.md`。
 
 | 动作（默认键） | 作用在 | 点什么 |
@@ -742,23 +751,36 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
 
 ## 目录结构
 
+按使用方分：注入粉笔页面的、工具栏页面的、两个页面共用的、Rust 工程，各放一处（理由见 `docs/adr/0011`）。
+
 ```
 .
 ├── AGENTS.md               # 面向 AI 助手的任务边界与验证要求
-├── scripts/build-ui.mjs    # 本地工具栏资源复制到 dist
-├── scripts/dev-run.mjs     # pnpm dev：关掉旧实例、增量编译、启动 debug 版
+├── page/                   # 注入粉笔页面的脚本（页面脚本包）
+│   ├── manifest.json       # 唯一清单：拼哪几个、什么顺序（每项带理由）、哪个只在 debug 构建拼、占位符
+│   ├── page-settings.js    # 排在最前：粉笔页面拿到的功能设置
+│   ├── init.js             # 登录提示 + UI 裁剪 + 分栏 + 工具栏快捷键
+│   ├── highlight.js        # 做题页的划词标记
+│   ├── question-actions.js # 题目快捷键、Esc 关弹层、答案展开方式（点站点已有的按钮）
+│   └── init-debug.js       # 只在 debug 构建拼进去的诊断片段
+├── toolbar/                # 工具栏 WebView 的本地页面：工具栏、设置页面（feature-settings.js）、样式
+├── shared/                 # 两个页面共用
+│   ├── shortcuts.json      # 快捷键表（数据），Rust 也读它
+│   └── shortcuts.js        # 按键匹配和提示文字的规则
+├── scripts/
+│   ├── page-bundle.mjs     # 页面脚本包的 Node 这一侧：测试和 build-ui 按清单 / index.html 拼脚本
+│   ├── build-ui.mjs        # 工具栏资源复制到 dist（共用脚本填好快捷键表）
+│   ├── check-js.mjs        # 按目录给全部脚本做语法检查
+│   └── dev-run.mjs         # pnpm dev：关掉旧实例、增量编译、启动 debug 版
 ├── package.json            # 只有 @tauri-apps/cli
-├── tests/                  # 行为测试与模拟页面
-└── src-tauri/
-    ├── init.js             # 网站注入脚本：登录提示 + UI 裁剪 + 快捷键
-    ├── init-debug.js       # 仅 debug 构建注入的诊断片段
-    ├── highlight.js        # 网站注入脚本：做题页的划词标记
-    ├── question-actions.js # 网站注入脚本：题目快捷键、Esc 关弹层、答案展开方式（点站点已有的按钮）
-    ├── page-settings.js    # 网站注入脚本，排在最前：粉笔页面拿到的功能设置
+├── tests/                  # JS 行为测试与模拟页面
+└── src-tauri/              # 只放 Rust 工程
+    ├── build.rs            # 读 page/manifest.json 生成脚本常量；按构建模式选授权；注册命令
     ├── permissions/
     │   └── wrapper-commands.toml   # app 命令的 ACL 声明
     ├── src/lib.rs          # 窗口、观察调度线程、命令注册
-    ├── toolbar/            # 本地工具栏 HTML/CSS/JS：工具栏、设置页面（`feature-settings.js`）、共享快捷键表（`shortcuts.js`）
+    ├── src/page_bundle.rs  # 页面脚本包：按清单拼注入粉笔页面的脚本、填占位符
+    ├── src/shortcuts.rs    # 快捷键表：读 shared/shortcuts.json，键位写法校验
     ├── src/toolbar.rs      # 双 WebView 布局、工具栏命令与状态
     ├── src/login_state.rs  # 纯逻辑：凭证三态、Started/Finished 观察调度、路由分类
     ├── src/settings.rs     # 功能设置：存取、校验、推给粉笔页面
@@ -766,6 +788,7 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
     ├── src/store.rs        # 设置和标记两份数据文件的位置与原子写
     ├── src/update.rs       # 查新版：问 GitHub 最新版本号，记已看过的版本号
     ├── src/window_fit.rs   # 把恢复的窗口收进显示器工作区
+    ├── src/<模块>/tests.rs # 每个模块的测试（lib.rs 的在 src/lib/tests.rs）
     ├── src/main.rs         # 入口
     ├── capabilities/default.json   # 含 remote.urls 授权（release 也带）
     ├── capabilities/toolbar.json          # 工具栏 WebView 的命令授权
@@ -1053,17 +1076,18 @@ pnpm check    # 提交前必跑
 ### 检查与测试
 
 `pnpm check` 依次跑：`pnpm build`（把本地工具栏资源复制到 `dist`，`generate_context!` 编译期读取）
-→ JS 语法检查（`node --check`）→ JS 测试（`node --test`）→ `cargo fmt --check`
+→ JS 语法检查（`scripts/check-js.mjs` 对 `page/`、`shared/`、`toolbar/`、`scripts/` 下每个脚本跑 `node --check`）→ JS 测试（`node --test`）→ `cargo fmt --check`
 → `cargo clippy -D warnings` → Rust 测试。
 退出码如实反映失败，CI（`.github/workflows/check.yml`）调用的就是同一个入口。
 
 | 测试 | 位置 | 覆盖什么 |
 | --- | --- | --- |
-| Rust 单元测试 | `src-tauri/src/login_state.rs`、`lib.rs`、`toolbar.rs` | 凭证三态、`Started`/`Finished` 观察窗口、过期读取丢弃、入口 URL、新窗口策略、工具栏来源检查与分区尺寸（纯函数，不需要窗口） |
-| JS 行为测试 | `tests/js/` | 弹窗次数、序号去重与轮次、重试取消与预算、目录防循环、工具栏 IPC 动作、收起状态与异步乱序、五组快捷键、网站不注入工具栏 DOM、划词标记的登记表与拦键 |
+| Rust 单元测试 | `src-tauri/src/<模块>/tests.rs` | 凭证三态、`Started`/`Finished` 观察窗口、过期读取丢弃、入口 URL、新窗口策略、工具栏来源检查与分区尺寸、页面脚本包的顺序与占位符、快捷键表的解析（纯函数，不需要窗口） |
+| JS 行为测试 | `tests/js/` | 按生产清单拼的整串注入脚本跑得起来、弹窗次数、序号去重与轮次、重试取消与预算、目录防循环、工具栏 IPC 动作、收起状态与异步乱序、五组快捷键、网站不注入工具栏 DOM、划词标记的登记表与拦键 |
 
 JS 用例按登录提示、工具栏、导航快捷键、页面裁剪与划词标记拆在 `tests/js/`，测试地图与单独运行方式见 [tests/README.md](tests/README.md)。
-共用的 `tests/support/browser-env.mjs` 用最小 DOM + 可控时钟替身执行真实的 `init.js`、`toolbar.js` 和快捷键脚本；
+共用的 `tests/support/browser-env.mjs` 用最小 DOM + 可控时钟替身执行真实的脚本：粉笔页面的按 `page/manifest.json`、
+工具栏页面的按 `toolbar/index.html` 的顺序拼（拼法在 `scripts/page-bundle.mjs`，和 Rust 读同一份清单），每组只挑要测的几个；
 启动辅助在 `tests/support/boot.mjs`，模拟页面放在 `tests/fixtures/`。
 替身按需控制时钟和导航历史；它不执行浏览器布局，也不访问粉笔站点。
 模拟页面通过只证明包装层行为，**不能替代真实 WebView 里的登录验证**。
@@ -1072,13 +1096,13 @@ JS 用例按登录提示、工具栏、导航快捷键、页面裁剪与划词�
 `tests/fixtures/routes.txt` 一并移除，登录链路用 `current_login_decision` 快照与 `__fenbiRefreshLoginDecision` 唤醒；工具栏另有独立命令与状态接口。
 
 想确认某个用例真的拦得住缺陷（而不是恒真），可以拿**修改前的工作区快照**跑一遍。
-不要无条件用 `git show HEAD:src-tauri/init.js`：那会丢掉工作区里未提交的修改。
+不要无条件用 `git show HEAD:page/init.js`：那会丢掉工作区里未提交的修改。
 改代码前先复制一份：
 
 ```bash
 snapshot="$(mktemp -t fenbi-init.XXXXXX.js)"
-cp src-tauri/init.js "$snapshot"
-# 然后修改 src-tauri/init.js，用快照跑测试
+cp page/init.js "$snapshot"
+# 然后修改 page/init.js，用快照跑测试
 FENBI_INIT_JS="$snapshot" node --test
 ```
 
@@ -1095,22 +1119,23 @@ FENBI_INIT_JS="$snapshot" node --test
 | `cargo build --release` | ~90 秒 | LTO 优化，只有交付才需要 |
 | `pnpm bundle`（release + 打 DMG） | ~2 分钟 | 只有交付才需要 |
 
-`pnpm dev` 会先 `cargo build`（顺带把注入脚本同步到 `target/debug/`），
+`pnpm dev` 会先把工具栏资源复制到 `dist`、再 `cargo build`，
 再在前台启动 app：启动前先关掉上一次的 debug 实例，所以不会有残留实例；
 app 退出（或在终端按 Ctrl+C）后命令随之结束，编译失败则不启动、返回非零退出码。
 
-### 改 `init.js` 不用重编译
+### 改注入脚本不用重编译
 
-debug 构建启动时**从磁盘读** `page-settings.js` / `shortcuts.js` / `init.js` / `highlight.js` / `question-actions.js` / `init-debug.js`（和 `build.rs` 的列表一致，由它拷到
-`target/debug/`），所以调脚本只要重开 app：
+debug 构建启动时直接读 `page/manifest.json` 列的源文件（`page/` 下的脚本和 `shared/shortcuts.js`），
+所以调这些脚本只要重开 app：
 
 ```bash
-cargo build --manifest-path src-tauri/Cargo.toml   # 秒级，只为同步脚本
 ./src-tauri/target/debug/fenbi-desktop
 ```
 
-改 Rust 代码才需要真正重编译（增量也就几秒）。
-release 构建仍然用 `include_str!` 内嵌脚本，产物自包含。
+源文件读不到时（例如二进制拷到了别的机器上）用编译进去的那份。两样东西不在这个范围：
+快捷键表 `shared/shortcuts.json` 改了要重新编译，因为粉笔页面拿到的永远是 Rust 编译进去、拿来校验的那份；
+工具栏页面（`toolbar/`）经 `pnpm build` 复制到 `dist`、编译时收进二进制，改了要重跑 `pnpm dev`。
+改 Rust 代码才需要真正重编译（增量也就几秒）。release 构建只用编译进去的脚本，产物自包含。
 
 ### 打包交付
 
@@ -1178,8 +1203,8 @@ wmctrl -i -c <id>               # 正常关闭，窗口状态插件只在退出�
 ```
 
 隔离的 `XDG_*` 目录保证不碰真实数据。`pkill` 时用 `-x fenbi-desktop`，别用路径匹配。
-想知道内容区 WebView 的真实尺寸，往 `target/debug/init.js`（debug 构建从磁盘读）临时追加一段
-把 `innerWidth/innerHeight` 发到 8799 beacon 的代码即可，不用改源码。
+想知道内容区 WebView 的真实尺寸，往 `page/init-debug.js`（只在 debug 构建里拼，debug 构建运行时直接读源文件）
+临时追加一段把 `innerWidth/innerHeight` 发到 8799 beacon 的代码，重开应用即可，测完还原。
 
 2026-09-23 **旧版独立工具栏迁移验收**：`pnpm check` 通过（45 项 JS、30 项 Rust，含 fmt/clippy）。当时的 macOS 原生开发版确认已登录冷启动、刷新后保持会话、页面裁剪、独立工具栏收起展开、网站焦点下 Cmd+Shift+B、全屏退出及重启后收起偏好恢复；没有 URL/加载状态调试行。这条记录不代表本次 36px / 24px 工具栏重做已在真实 WebView 中验证。当时未执行登出、扫码、答题或报告操作，Windows/Linux 也尚未实机验证。
 
