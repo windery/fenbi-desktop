@@ -32,6 +32,7 @@
 mod login_state;
 mod marks;
 mod page_bundle;
+mod proxy;
 mod settings;
 mod shortcuts;
 mod store;
