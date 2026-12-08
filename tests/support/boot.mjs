@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CATALOG_PATH, createEnv, DEFAULT_SETTINGS, pageSource } from "./browser-env.mjs";
 
-export { CATALOG_PATH, DEFAULT_SETTINGS, pageSource, PRACTICE_URL, TARGET_URL } from "./browser-env.mjs";
+export { CATALOG_PATH, DEFAULT_SETTINGS, pageSource, PRACTICE_URL, SETTINGS_RULES, TARGET_URL } from "./browser-env.mjs";
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../fixtures");
 export const CATALOG_URL = `https://www.fenbi.com${CATALOG_PATH}`;

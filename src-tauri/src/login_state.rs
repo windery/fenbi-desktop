@@ -1,8 +1,8 @@
 //! 登录决策与路由分类的**纯逻辑**。
 //!
 //! 这里不碰 WebView、不读文件、不睡觉，所以全部可以单元测试。
-//! `lib.rs` 只负责把外部世界（cookie、文件、窗口 URL、页面加载事件）翻译成
-//! 这里的输入，再照返回的动作执行。
+//! 外部世界由调用方翻译成这里的输入，再照返回的结果执行：cookie 和页面加载事件归
+//! `login_watch.rs`，入口地址归 `launch.rs`，新窗口请求归 `lib.rs`。
 //!
 //! ## 术语：登录态的两个层次
 //!
@@ -38,17 +38,25 @@ pub enum Credentials {
     Unknown,
 }
 
-/// 把一次 cookie 读取的结果映射成凭证信号。
+/// 把一次读 cookie 存储的结果映射成凭证信号。
+///
+/// `cookies` 是存储里**全部** cookie 的 `(名字, 域)`，`host` 是跳转目标的主机。
+/// 只有会发给 `host` 的登录 cookie 才算（规则见 [`cookie_sent_to_host`]）：
+/// 站内第三方 iframe 若恰好也种了同名 cookie，不能把它当成粉笔凭证。
 ///
 /// `Err` 表示读取本身失败（窗口还没建好、WebView 调用出错）。把它映射成
-/// `Absent` 会把一次读取故障写进登录记录并弹登录框，所以单独成一态。
-pub fn credentials_from(cookie_names: Result<Vec<String>, ()>) -> Credentials {
-    match cookie_names {
-        Ok(names) => {
-            if names
-                .iter()
-                .any(|n| LOGIN_COOKIE_NAMES.contains(&n.as_str()))
-            {
+/// `Absent` 会把一次读取故障当成登出并弹登录框，所以单独成一态。
+pub fn credentials_from(
+    cookies: Result<Vec<(String, Option<String>)>, ()>,
+    host: &str,
+) -> Credentials {
+    match cookies {
+        Ok(cookies) => {
+            let present = cookies.iter().any(|(name, domain)| {
+                LOGIN_COOKIE_NAMES.contains(&name.as_str())
+                    && cookie_sent_to_host(domain.as_deref(), host)
+            });
+            if present {
                 Credentials::Present
             } else {
                 Credentials::Absent
@@ -56,6 +64,29 @@ pub fn credentials_from(cookie_names: Result<Vec<String>, ()>) -> Credentials {
         }
         Err(()) => Credentials::Unknown,
     }
+}
+
+/// 域是 `domain` 的 cookie 会不会发给 `host`：RFC 6265 §5.1.3 的 domain-match。
+///
+/// 去掉 cookie 域开头的点后，等于主机，或主机以「.」加这个域结尾，才算；不分大小写。
+/// 所以 `.fenbi.com` 的 cookie 发给 `www.fenbi.com`；`login.fenbi.com` 的主机 cookie
+/// 不发；`notfenbi.com` 也不发（后缀要在「.」处分界）。
+///
+/// 没有域的 cookie 不算：三个平台的 wry 都会填域，没有域说明来路不明。
+/// 路径和 `Secure` 不看：登录 cookie 都是 `Path=/`，真实的跳转目标是 https。
+fn cookie_sent_to_host(domain: Option<&str>, host: &str) -> bool {
+    let Some(domain) = domain
+        .map(|d| d.strip_prefix('.').unwrap_or(d))
+        .filter(|d| !d.is_empty())
+    else {
+        return false;
+    };
+    let domain = domain.to_ascii_lowercase();
+    let host = host.to_ascii_lowercase();
+    host == domain
+        || host
+            .strip_suffix(domain.as_str())
+            .is_some_and(|rest| rest.ends_with('.'))
 }
 
 /// 回环地址：本地模拟站用的 host。两种 IPv6 写法都收，因为 JS 侧

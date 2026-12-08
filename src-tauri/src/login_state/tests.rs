@@ -1,22 +1,40 @@
 use super::*;
 
-fn names(list: &[&str]) -> Result<Vec<String>, ()> {
-    Ok(list.iter().map(|s| s.to_string()).collect())
+/// 跳转目标（`PRACTICE_URL`）的主机。
+const HOST: &str = "www.fenbi.com";
+
+/// 粉笔登录 cookie 实际所在的域（站点事实）。
+const FENBI: Option<&str> = Some(".fenbi.com");
+
+/// 一次读 cookie 存储的结果：每条是 `(名字, 域)`。
+fn store(list: &[(&str, Option<&str>)]) -> Result<Vec<(String, Option<String>)>, ()> {
+    Ok(list
+        .iter()
+        .map(|(name, domain)| (name.to_string(), domain.map(str::to_string)))
+        .collect())
+}
+
+/// 存储里只有一条叫 `name`、域是 `domain` 的 cookie 时的凭证信号。
+fn only(name: &str, domain: Option<&str>) -> Credentials {
+    credentials_from(store(&[(name, domain)]), HOST)
 }
 
 // ── 凭证三态 ────────────────────────────────────────────────
 
 #[test]
 fn cookie_read_failure_is_unknown_not_absent() {
-    assert_eq!(credentials_from(Err(())), Credentials::Unknown);
+    assert_eq!(credentials_from(Err(()), HOST), Credentials::Unknown);
 }
 
 #[test]
 fn any_login_cookie_counts_as_present() {
     for name in LOGIN_COOKIE_NAMES {
-        assert_eq!(credentials_from(names(&[name])), Credentials::Present);
+        assert_eq!(only(name, FENBI), Credentials::Present);
         assert_eq!(
-            credentials_from(names(&["other", name, "another"])),
+            credentials_from(
+                store(&[("other", FENBI), (name, FENBI), ("another", FENBI)]),
+                HOST
+            ),
             Credentials::Present
         );
     }
@@ -24,9 +42,76 @@ fn any_login_cookie_counts_as_present() {
 
 #[test]
 fn unrelated_cookies_are_absent() {
-    assert_eq!(credentials_from(names(&[])), Credentials::Absent);
+    assert_eq!(credentials_from(store(&[]), HOST), Credentials::Absent);
     assert_eq!(
-        credentials_from(names(&["theme", "lang"])),
+        credentials_from(store(&[("theme", FENBI), ("lang", FENBI)]), HOST),
+        Credentials::Absent
+    );
+}
+
+// ── 哪些 cookie 算跳转目标主机的 ──────────────────────────
+//
+// 存储里是全部 cookie（`Webview::cookies()`），只有会发给跳转目标主机的才算。
+
+#[test]
+fn login_cookie_on_the_parent_domain_counts() {
+    // macOS 上读不到登录 cookie 的那个 bug：粉笔的登录 cookie 都在 `.fenbi.com`。
+    // 读回来的域可能带开头的点，也可能已经被 cookie crate 去掉。
+    for domain in [".fenbi.com", "fenbi.com", ".FenBi.COM"] {
+        assert_eq!(
+            only("persistent", Some(domain)),
+            Credentials::Present,
+            "{domain} 的 persistent 应算 {HOST} 的"
+        );
+    }
+}
+
+#[test]
+fn host_only_cookie_on_the_target_host_counts() {
+    assert_eq!(only("sess", Some("www.fenbi.com")), Credentials::Present);
+}
+
+#[test]
+fn host_only_cookie_on_another_fenbi_subdomain_does_not_count() {
+    for domain in ["login.fenbi.com", "spa.fenbi.com", "tiku.fenbi.com"] {
+        assert_eq!(
+            only("persistent", Some(domain)),
+            Credentials::Absent,
+            "{domain} 的主机 cookie 不发给 {HOST}"
+        );
+    }
+}
+
+#[test]
+fn login_cookie_on_a_third_party_domain_does_not_count() {
+    // 站内第三方 iframe 种的同名 cookie 不是粉笔凭证，包括后缀碰巧相同的域
+    for domain in [
+        "notfenbi.com",
+        ".notfenbi.com",
+        "enbi.com",
+        "example.com",
+        "www.fenbi.com.evil.example",
+    ] {
+        assert_eq!(
+            only("persistent", Some(domain)),
+            Credentials::Absent,
+            "{domain} 不是 {HOST} 的"
+        );
+    }
+}
+
+#[test]
+fn cookie_without_a_domain_does_not_count() {
+    assert_eq!(only("persistent", None), Credentials::Absent);
+}
+
+#[test]
+fn third_party_login_cookie_next_to_fenbi_cookies_is_still_absent() {
+    assert_eq!(
+        credentials_from(
+            store(&[("theme", FENBI), ("persistent", Some("example.com"))]),
+            HOST
+        ),
         Credentials::Absent
     );
 }
