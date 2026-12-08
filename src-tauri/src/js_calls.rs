@@ -42,7 +42,7 @@ pub fn show_error(text: &str) -> String {
 
 // ── 粉笔页面（page/）─────────────────────────────────
 
-/// 提醒页面重读登录判定快照（init.js）。只喊一声，不带序号或判定（理由见 lib.rs 的 `refresh_page_decision`）。
+/// 提醒页面重读登录判定快照（init.js）。只喊一声，不带序号或判定（理由见 login_watch.rs 的 `refresh_page_decision`）。
 pub fn refresh_login_decision() -> String {
     call("__fenbiRefreshLoginDecision", "")
 }
