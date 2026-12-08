@@ -79,7 +79,9 @@ fn every_value_the_rules_offer_can_be_saved_and_nothing_outside_them() {
         );
     };
 
-    let choices: [(&str, fn(&mut Settings, &str), [&str; 3]); 3] = [
+    // (规则里的路径, 把设置里同名字段改成某个值, 规则外的几个值)
+    type SetChoice = fn(&mut Settings, &str);
+    let choices: [(&str, SetChoice, [&str; 3]); 3] = [
         (
             "/highlight/mode",
             |s, v| s.highlight.mode = v.into(),
