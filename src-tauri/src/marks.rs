@@ -287,7 +287,6 @@ impl MarksState {
         Ok(())
     }
 
-    /// 删掉文件、清空内存，代次加一；返回新代次（推给页面，页面之后的写入带它）。
     /// 本机存了多少：(练习份数, 标记总处数)。
     /// 只数条数，不碰内容。读过文件就数内存里的；没读过（「记住标记」关着启动）就只读不存：
     /// 这是给设置页面看的，不能顺手改文件。
@@ -315,6 +314,7 @@ impl MarksState {
         )
     }
 
+    /// 删掉文件、清空内存，代次加一；返回新代次（推给页面，页面之后的写入带它）。
     fn clear(&self) -> Result<u64, String> {
         let mut inner = self.inner.lock().map_err(|e| e.to_string())?;
         if let Some(path) = self.path.as_deref() {
