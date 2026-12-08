@@ -26,7 +26,7 @@
 | 关注点 | 处理方式 |
 | --- | --- |
 | 快捷键 | mac 用 `metaKey`、Windows/Linux 用 `altKey`/`ctrlKey`，见「工具栏与快捷键」 |
-| 凭证读取 | `Webview::cookies()` 读全部 cookie，再由 `login_state.rs` 按跳转目标的主机过滤，三平台走同一条路（为什么不用 `cookies_for_url()` 见「凭证认哪一个 cookie」） |
+| 凭证读取 | `login_watch.rs` 用 `Webview::cookies()` 读全部 cookie，再由 `login_state.rs` 按跳转目标的主机过滤，三平台走同一条路（为什么不用 `cookies_for_url()` 见「凭证认哪一个 cookie」） |
 | 窗口尺寸 | 首次启动最大化，之后按 `tauri-plugin-window-state` 存的记录恢复上次的尺寸与位置，先收进当前显示器的工作区（`window_fit.rs`） |
 | 双 WebView 布局 | macOS / Windows 用 `set_bounds` 绝对定位；**Linux 另有一套**：tauri-runtime-wry 把子 WebView pack 进 GtkBox，`set_bounds` 是空操作，`toolbar.rs` 的 linux 版 `layout` 直接改 GTK packing（工具栏固定高、内容区 expand） |
 
@@ -219,7 +219,7 @@ wrapper **不碰站点的业务逻辑**：
 反过来只看 `persistent` 也不行：若某次登录没下发它而 `sess` 有效，会误判成未登录。
 
 只认会发给跳转目标主机（默认 `www.fenbi.com`）的 cookie：站内第三方 iframe 若恰好也种了同名 cookie，
-不能把它当成粉笔凭证。做法是 `Webview::cookies()` 读出 cookie 存储里的全部 cookie，
+不能把它当成粉笔凭证。做法是 `login_watch.rs` 的 `read_credentials` 用 `Webview::cookies()` 读出 cookie 存储里的全部 cookie，
 再由 `login_state::credentials_from` 按 RFC 6265 的 domain-match 过滤：
 
 - 去掉 cookie 域开头的点后，等于主机，或主机以「.」加这个域结尾，才算。粉笔的登录 cookie 都在 `.fenbi.com`，算。
@@ -303,8 +303,8 @@ release 只读顶层目录。
 - 站点把用户带到哪个粉笔页面都是正常的，wrapper 没有资格替他决定
 - 旧逻辑会把刚打开的**搜索结果页**立刻顶掉，表现成"搜索点了没反应"
 
-目录页现在只由窗口入口决定：`lib.rs` 用 `FENBI_ENTRY_URL`（默认 `FENBI_PRACTICE_URL`）
-作为 `WebviewUrl::External`，冷启动必然落在目录页；之后站点去哪都不再干预。
+目录页现在只由窗口入口决定：`launch.rs` 读出并校验窗口入口（`FENBI_ENTRY_URL`，不设则等于跳转目标 `FENBI_PRACTICE_URL`，
+默认是目录页），`lib.rs` 拿它作为 `WebviewUrl::External`，冷启动必然落在目录页；之后站点去哪都不再干预。
 
 ### 新窗口请求：站内改当前窗口打开，站外丢弃
 
@@ -332,8 +332,13 @@ iframe 的导航也交给同一个回调，按 host 一刀切会误伤站内的�
 | `current_login_decision` | 始终 | 返回当前观察快照 `[seq, kind]`（`kind`：`pending` / `logged-in` / `logged-out`）；脚本据此决定弹不弹登录框 |
 | `debug_request_logout` | 仅 debug 构建 | 驱动站点自己的「退出登录」，验证登出检测链路 |
 
-登录相关的就这两个；其余命令（工具栏、设置、划词标记、查新版）的清单在 `build.rs` 的 `AppManifest::commands`。观察**全部在 Rust 侧**（页面加载后的观察、心跳观察），
+登录相关的就这两个，都在 `login_watch.rs`；其余命令（工具栏、设置、划词标记、查新版）的清单在 `build.rs` 的 `AppManifest::commands`。观察**全部在 Rust 侧**（页面加载后的观察、心跳观察），
 页面不上报登录态，只在被唤醒时重读 Rust 的当前结果。
+
+登录观察的代码分两层：`login_state.rs` 是纯逻辑（凭证三态、观察调度、判定快照），不碰 WebView，全部有单元测试；
+`login_watch.rs` 把外部世界接上去：观察线程、读 cookie、页面加载事件、窗口销毁、往粉笔页面 `eval` 唤醒。
+`lib.rs` 只在三处调它：setup 里建窗之前 `LoginWatch::manage`（建共享状态，`current_login_decision` 读的就是它）、
+`on_page_load` 里 `page_loaded`、窗口建好后 `start`（起观察线程，窗口销毁时自己停）。
 
 凭证读取用 `Webview::cookies()` 读 cookie 存储（能读 HttpOnly，JS 读不到），只留会发给跳转目标主机的 cookie（规则见「凭证认哪一个 cookie」），在锁外进行；
 拿回结果后在锁内核对页面代号，过期结果不改结论。
@@ -493,7 +498,12 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
 - **存法**：`src-tauri/src/settings.rs`。数据目录（`store.rs`：正式版是 `app_data_dir`，debug 构建是它下面的 `dev/`，
   两版可以同时开着，各写各的、互不覆盖）里的 `feature-settings.json`；先在同目录独占创建一个唯一名字的临时文件，写完再改名。
   读不出、不是 JSON、任何一个字段非法（范围外、格式不对、快捷键重复或占了系统的键）就**整份**回落默认值；缺的字段按默认补，
-  以后加设置项老文件照样能读；快捷键缺的动作按快捷键表补默认，表里没有的动作丢掉。去掉的设置项（`highlight.retentionDays`、`shortcuts.escape` 等）读时不认，下次写盘时消失；读设置从不改文件。设置页面保存时由 Rust 写当前版本。默认值同时写在 `tests/fixtures/default-settings.json`，Rust 测试锁住两边一致，JS 测试拿它当「Rust 注入的设置」。
+  以后加设置项老文件照样能读；快捷键缺的动作按快捷键表补默认，表里没有的动作丢掉。去掉的设置项（`highlight.retentionDays`、`shortcuts.escape` 等）读时不认，下次写盘时消失；读设置从不改文件。设置页面保存时由 Rust 写当前版本。
+- **取值规则**：每项能取哪些值、范围多大，只写在 `settings.rs` 顶上的常量里：标记方式、解析展开方式、题目定位的取值，左栏宽度的上下限，标记配色几种、每种怎么写（小写 `#rrggbb`）。
+  保存时 `validate` 按它们查；`feature_settings` 返回 `[当前设置, 默认设置, 取值规则]`，取值规则由 `rules()` 从同一组常量生成，字段路径和设置里的同名字段一样（`highlight.mode`、`highlight.colors`、`split.leftPercent`、`solution.expand`、`shortcuts.locate`）。
+  设置页面按它摆选项、定滑块的上下限、查颜色的写法，各页只写每个取值在界面上的字。保存被拒时 Rust 的原文直接显示在改动那一处旁边，所以原文里设置项和选项的叫法照设置页面上写的字（例如「「左栏宽度」要在 30%–70% 之间」）。
+  分栏门槛 1280 不是设置，不在规则里：`page/init.js` 的 `SPLIT_MIN_WIDTH` 按它分栏，`settings-review.js` 显示「窗口宽 1280 以上才分栏」时另有一份，两处一起改。
+  默认设置和取值规则各有一份测试夹具：`tests/fixtures/default-settings.json`、`tests/fixtures/settings-rules.json`。Rust 测试锁住它们和 `Settings::default()`、`rules()` 一模一样；JS 测试拿它们当「Rust 注入的设置」和 `feature_settings` 发来的规则。
 - **谁能读写**：`feature_settings` / `save_feature_settings` 只授权给工具栏 WebView（`capabilities/toolbar.json`）。粉笔页面没有读设置的命令。
 - **怎么到粉笔页面**：页面运行时（`page/runtime.js`）拼在页面脚本包最前面，占位符换成启动时的设置；之后设置页面保存时、
   每个文档提交时（`PageLoadEvent::Started`：macOS 是 `didCommitNavigation`、Windows 是 `ContentLoading`、Linux 是 `Committed`，
@@ -506,7 +516,7 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
   这段 eval 若早于 `initialization_script` 执行，值先放在 `window.__fenbiLatestSettings`，页面运行时一开始接过去。分栏样式先按启动时那份画，收到推送再改。
 - **设置页面**：`toolbar/feature-settings.js` 是主文件，管侧栏和切页、设置的存取（`__fenbiFeatureStore`）和什么时候重画；每一页一个文件（`settings-mark.js`、`settings-review.js`、`settings-keys.js`、`settings-about.js`），
   对外只有 `build`（搭起来）和 `paint`（按设置重画）两件事，改一页只读那一页和它用的零件：`settings-rows.js`（卡片、行、控件）、`settings-notes.js`（提示）、`settings-palette.js`（颜色弹层）、`settings-recorder.js`（录键、查键、搜索）。
-  主文件把这些零件和存取的入口放在 `ctx` 里交给各页（见 `feature-settings.js` 文件头）；各页的取值（标记方式、解析展开方式、题目定位、左栏宽度范围、颜色格式）写在各自文件顶上。
+  主文件把这些零件、存取的入口和取值规则放在 `ctx` 里交给各页（见 `feature-settings.js` 文件头）。
   「关于」那一页卡片里的内容（版本号、GitHub 地址、检查更新、下载）由 `toolbar.js` 画好交给它。样式在 `toolbar/settings.css`。
   设置页面是全屏页面，用原生 `<dialog>` 的 `showModal()` 打开：工具栏 WebView 照旧撑满窗口（ADR 0002），工具栏下面整块浅灰底，侧栏和内容区合成一块、最宽 1100、整块居中；
   侧栏最上面是「‹ 返回刷题」，下面是「设置」和四页：划词标记 → 解析页 → 快捷键 → 关于（ADR 0006）。每页的设置按组放在白卡片里。开着时顶上的工具栏看得见、点不了；关它靠「‹ 返回刷题」、Esc 或设置快捷键。
@@ -542,14 +552,23 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
 | --- | --- | --- |
 | 划词标记（「划词标记」页标题行右边的总开关） | 开 | |
 | 标记方式 | 松手就标 | 松手就标 / 按 H 标（选项上写的是当前的标记键，标记键未设置时写「按键标」） |
-| 标记配色（3 种） | `#ffd8a8` `#c3f0c8` `#ffc9de` | `#rrggbb`（界面上点色块，从 8 种预设色里挑，或点「自定义…」用系统取色器） |
+| 标记配色（3 种） | `#ffd8a8` `#c3f0c8` `#ffc9de` | 小写 `#rrggbb`（界面上点色块，从 8 种预设色里挑，或点「自定义…」用系统取色器） |
 | 在解析页显示 | 开 | |
 | 保存 | 开 | 开关，存盘是 `remember`。开着就是永久保存，标记不自动过期；关掉不读不写文件，已存的不删。要删用「清除全部标记…」 |
 | 解析展开方式 | 跟随粉笔 | 跟随粉笔 / 全部展开 / 全部折叠 |
-| 左右分栏 | 关 | 窗口内容区宽到 1280 像素才分栏，门槛固定（`init.js` 的 `SPLIT_MIN_WIDTH`），不给设置 |
+| 左右分栏 | 关 | 窗口内容区宽到 1280 像素才分栏，门槛固定（`page/init.js` 的 `SPLIT_MIN_WIDTH`），不给设置 |
 | 左栏宽度 | 64% | 30%–70%，步长 1 |
 | 做题快捷键（「做题」一节节头的开关） | 开 | |
 | 快捷键（每个动作） | 快捷键表的默认（见下） | 快捷键或未设置，mac / Windows·Linux 各一份 |
+
+**加一个设置项要改的文件**（以有几种取值的设置为例，开关用不到其中和取值规则有关的部分）：
+
+1. `src-tauri/src/settings.rs`：对应的结构体加字段和默认值。有取值范围的，在顶上加常量，`validate` 按它查（拒绝的原文照设置页面上的字写），`rules()` 把它发给设置页面。旧文件没有这个字段时按默认补，不用另写迁移。
+2. `tests/fixtures/default-settings.json` 加默认值；有取值范围的同时改 `tests/fixtures/settings-rules.json`。Rust 测试逐字比对，漏改就红。
+3. 设置页面那一页的文件（`toolbar/settings-mark.js`、`settings-review.js` 或 `settings-keys.js`）：`build` 里搭控件，选项从 `ctx.rules()` 来、只配界面上的字；`paint` 里按设置画；改动用 `ctx.change(组, 改法)` 交给主文件。主文件、页面运行时（`page/runtime.js`）和两条设置命令都整份传设置，不用改。
+4. 用这个设置的粉笔页面脚本（`page/init.js`、`page/highlight.js` 或 `page/question-actions.js`）：从页面运行时的 `window.__fenbiSettings` 拿设置、订阅变化。
+5. 测试：`src-tauri/src/settings/tests.rs` 补「旧文件没有这个字段照样读、别的设置不丢」，有取值范围的加进 `every_value_the_rules_offer_can_be_saved_and_nothing_outside_them` 和 `a_rejected_save_names_things_the_way_the_settings_page_does`；JS 在 `tests/js/feature-settings.test.mjs`（整个设置页面）或 `settings-pages.test.mjs`（单独一页），以及用它的粉笔页面脚本的测试。
+6. 文档：上面的表加一行；样子写进 `DESIGN.md`「设置页面」；新词进 `GLOSSARY.md`。
 
 **浏览器自带按键**（WP-126，`shortcuts.js` 的 `nativeBlocked` / `guardNative`）：WebView 自己会响应、会打断刷题的键，粉笔页面（`init.js`，装在域名判断之前）和工具栏 / 设置页面（`toolbar.js`）都只调这一份规则，不各写一套。
 屏蔽一直开着，设置里没有开关（理由见 ADR 0007）；存过旧开关 `shortcuts.blockBrowserKeys` 的设置文件照样读，这个字段不认，下次写盘时消失（`settings.rs`）。
@@ -853,8 +872,10 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
     ├── build.rs            # 读 page/manifest.json 生成脚本常量；按构建模式选授权；注册命令
     ├── permissions/
     │   └── wrapper-commands.toml   # app 命令的 ACL 声明
-    ├── src/lib.rs          # 装配：入口地址校验、建窗和两个 WebView、登录观察线程、命令注册
+    ├── src/lib.rs          # 装配：建窗和两个 WebView、注册命令和插件
+    ├── src/launch.rs       # 启动参数：跳转目标、窗口入口（默认值、环境变量覆盖、启动前校验）和诊断开关
     ├── src/login_state.rs  # 纯逻辑：凭证三态、Started/Finished 观察调度、路由分类
+    ├── src/login_watch.rs  # 登录观察：观察线程、读 cookie、唤醒页面，登录相关的两个命令
     ├── src/window_fit.rs   # 窗口摆放：插件存记录，建窗时收进显示器工作区再摆上
     ├── src/toolbar.rs      # 双 WebView 布局、工具栏命令与状态（收起状态存盘）、调用方核对
     ├── src/js_calls.rs     # Rust 调两个页面里 window.__fenbi* 函数的脚本，每个函数名只写一次
@@ -865,7 +886,7 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
     ├── src/store.rs        # 四份数据文件（设置、标记、已看过的版本号、工具栏收起状态）的位置与原子写
     ├── src/update.rs       # 查新版：问 GitHub 最新版本号，记已看过的版本号
     ├── src/proxy.rs        # 系统代理发现：给一个地址，回该走的代理（检查更新用）
-    ├── src/<模块>/tests.rs # 每个模块的测试（lib.rs 的在 src/lib/tests.rs）
+    ├── src/<模块>/tests.rs # 每个模块的测试（lib.rs 只做装配，没有测试）
     ├── src/main.rs         # 入口
     ├── capabilities/default.json   # 含 remote.urls 授权（release 也带）
     ├── capabilities/toolbar.json          # 工具栏 WebView 的命令授权
@@ -956,11 +977,11 @@ BEACON: open login modal :: logged-out
 
 | 变量 | 作用 |
 | --- | --- |
-| `FENBI_DEBUG=1` | 打开诊断日志（debug 构建默认已开） |
-| `FENBI_PRACTICE_URL` | 覆盖跳转目标 |
-| `FENBI_ENTRY_URL` | 覆盖窗口初始加载 URL，不设则等于目标 |
-| `FENBI_DEBUG_DROP_AFTER=8000` | 仅 debug 构建：8 秒后驱动站点退出登录，用来验证登出检测 |
-| `FENBI_DEBUG_HEARTBEAT_MS=10000` | 把 5 分钟心跳缩短，便于测试 |
+| `FENBI_DEBUG=1` | 打开诊断日志（debug 构建默认已开；见 `launch.rs`） |
+| `FENBI_PRACTICE_URL` | 覆盖跳转目标（见 `launch.rs`） |
+| `FENBI_ENTRY_URL` | 覆盖窗口初始加载 URL，不设则等于目标（见 `launch.rs`） |
+| `FENBI_DEBUG_DROP_AFTER=8000` | 仅 debug 构建：8 秒后驱动站点退出登录，用来验证登出检测（见 `login_watch.rs`） |
+| `FENBI_DEBUG_HEARTBEAT_MS=10000` | 把 5 分钟心跳缩短，便于测试（见 `login_watch.rs`） |
 | `FENBI_INIT_JS` | **仅测试用**：让 JS 测试跑另一份 `init.js`（见「检查与测试」） |
 | `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY`（大小写都认） | 检查更新走的代理。设了就不再读系统设置里的代理；都没设时 Windows、macOS 用系统设置里的 HTTPS 代理（见 `proxy.rs`） |
 | `NO_PROXY`（大小写都认） | 检查更新不走代理的主机，逗号分隔。代理来自环境变量还是系统设置都生效；系统设置里的排除项只配系统设置里的代理 |
@@ -1248,7 +1269,7 @@ rm -rf ~/Library/Application\ Support/com.fenbi.wrapper
 
 ### 想换入口页
 
-改 `src-tauri/src/lib.rs` 顶部：
+改 `src-tauri/src/launch.rs` 顶部：
 
 ```rust
 const PRACTICE_URL: &str = "https://www.fenbi.com/spa/tiku/guide/catalog";

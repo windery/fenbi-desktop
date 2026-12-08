@@ -2,6 +2,7 @@
  * 样子照 DESIGN.md，存的字段是 solution.expand 和 split.*。
  *
  * window.__fenbiSettingsPage.pages.review(ctx)：返回 { build(section), paint(settings) }，由主文件（feature-settings.js）调；
+ * 解析展开方式有哪些选项、左栏宽度的上下限，按 Rust 的取值规则（ctx.rules()）搭；
  * 窗口变大小时主文件也重画一次（「窗口宽 1280 以上才分栏」跟着窗口宽度显隐）。保存被拒的原因写在这一页的提示位（"review"）。 */
 (function () {
   "use strict";
@@ -10,11 +11,10 @@
   var el = window.__fenbiUi.el;
   var show = window.__fenbiUi.show;
   var disable = window.__fenbiUi.disable;
-  /* 解析展开方式（solution.expand）的取值：[值, 字]。 */
-  var EXPAND = [["site", "跟随粉笔"], ["expand", "全部展开"], ["collapse", "全部折叠"]];
-  /* 左栏宽度（split.leftPercent）的取值范围，单位 %。 */
-  var RATIO = { min: 30, max: 70, step: 1 };
-  /* 分栏门槛：窗口内容区至少这么宽才分栏，和 init.js 的 SPLIT_MIN_WIDTH 是同一个数，负责人定的固定值，不给设置。 */
+  /* 解析展开方式（solution.expand）每个取值在界面上的字。 */
+  var EXPAND_TEXT = { site: "跟随粉笔", expand: "全部展开", collapse: "全部折叠" };
+  /* 分栏门槛：窗口内容区至少这么宽才分栏。真正按它分栏的是粉笔页面 page/init.js 的 SPLIT_MIN_WIDTH，这里只拿来显示提示，两处要一起改。
+   * 负责人定的固定值，不给设置，所以 Rust 不存也不校验它，不在取值规则里。 */
   var SPLIT_MIN_WIDTH = 1280;
 
   function windowWidth() {
@@ -27,10 +27,11 @@
     var ui = {};
 
     function build(page) {
+      var rules = ctx.rules();
       rows.pageHead(page, "解析页");
       /* 两张卡片：解析展开方式 / 分栏（开关和它管的左栏宽度）。 */
       var expand = rows.row(rows.card(page), "解析展开方式", "fenbi-row-first");
-      ui.expand = rows.segmented(expand.ctl, expand.label, "expand", EXPAND, function (value) {
+      ui.expand = rows.segmented(expand.ctl, expand.label, "expand", rows.choices(rules.solution.expand, EXPAND_TEXT), function (value) {
         ctx.change("review", function (next) {
           next.solution.expand = value;
         });
@@ -52,9 +53,10 @@
       var ratio = rows.row(ui.splitChildren, "左栏宽度", "", "label");
       ui.ratio = rows.forControl(ratio.label, ratio.ctl.appendChild(el("input", "fenbi-range")));
       ui.ratio.setAttribute("type", "range");
-      ui.ratio.setAttribute("min", String(RATIO.min));
-      ui.ratio.setAttribute("max", String(RATIO.max));
-      ui.ratio.setAttribute("step", String(RATIO.step));
+      ui.ratio.setAttribute("min", String(rules.split.leftPercent.min));
+      ui.ratio.setAttribute("max", String(rules.split.leftPercent.max));
+      /* 存的是整数百分比，一格 1%。 */
+      ui.ratio.setAttribute("step", "1");
       ui.ratioValue = ratio.ctl.appendChild(el("span", "fenbi-value fenbi-ratio-value"));
       ui.ratio.addEventListener("input", function () {
         paintRatio(Number(ui.ratio.value));

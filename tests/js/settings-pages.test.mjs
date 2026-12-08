@@ -4,7 +4,7 @@
    整个设置页面（主文件、保存队列、切页、Esc）在 feature-settings.test.mjs。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boot, DEFAULT_SETTINGS } from "../support/boot.mjs";
+import { boot, DEFAULT_SETTINGS, SETTINGS_RULES } from "../support/boot.mjs";
 import { toolbarSource } from "../../scripts/page-bundle.mjs";
 
 const PARTS = ["ui.js", "shortcuts.js", "settings-rows.js", "settings-notes.js"];
@@ -22,8 +22,8 @@ const greyedOut = (control) => {
   return false;
 };
 
-/** 在空白页面里只加载 files，用替身 ctx 搭起 page 这一页。 */
-async function bootPage(page, files, { settings = DEFAULT_SETTINGS, innerWidth } = {}) {
+/** 在空白页面里只加载 files，用替身 ctx 搭起 page 这一页。rules 是主文件交给各页的取值规则（默认是 settings.rs 生成的那份夹具）。 */
+async function bootPage(page, files, { settings = DEFAULT_SETTINGS, rules = SETTINGS_RULES, innerWidth } = {}) {
   const env = await boot({ html: "", pageScripts: [], invoke: () => Promise.resolve(null) });
   if (innerWidth) env.window.innerWidth = innerWidth;
   env.evalScript([...PARTS, ...files].map(toolbarSource).join("\n"));
@@ -41,6 +41,7 @@ async function bootPage(page, files, { settings = DEFAULT_SETTINGS, innerWidth }
     notes: ns.notes(env.element("div"), () => true),
     settings: () => current,
     defaults: () => DEFAULT_SETTINGS,
+    rules: () => rules,
     bound: (from) => keys.bindings(from, true),
     change(group, mutate) {
       changes.push(group);
@@ -103,4 +104,16 @@ test("解析页单独跑：保存被拒的原因写在分栏那张卡片里（�
   narrow.env.window.innerWidth = 1400;
   narrow.repaint();
   assert.ok(hidden(hint), "窗口拉宽后主文件再画一次，提示收起");
+});
+
+test("解析页单独跑：按主文件给的取值规则搭，替身换一组左栏上下限和解析展开方式的取值，滑块和选项跟着变；没配字的取值直接显示值本身", async () => {
+  const rules = structuredClone(SETTINGS_RULES);
+  rules.split.leftPercent = { min: 20, max: 80 };
+  rules.solution.expand = ["collapse", "site", "later"];
+  const page = await bootPage("review", ["settings-review.js"], { rules });
+  const ratio = page.within(".fenbi-range")[0];
+  assert.deepEqual(["min", "max", "step"].map((name) => ratio.getAttribute(name)), ["20", "80", "1"]);
+  const radios = page.rowOf("解析展开方式").querySelector(".fenbi-seg");
+  assert.deepEqual(radios.children.map((label) => [label.children[0].value, label.textContent]), [["collapse", "全部折叠"], ["site", "跟随粉笔"], ["later", "later"]]);
+  assert.deepEqual(radios.children.map((label) => label.children[0].checked), [false, true, false], "选中的照设置（site）");
 });

@@ -20,7 +20,7 @@
  * 站点把用户带到哪个**粉笔页面**（搜索结果、试卷列表、报告…）都随它去：
  * wrapper 不把窗口拉回目录页。踩过的坑：搜索结果是 `window.open` 打开的，
  * 旧逻辑虽然能在当前窗口接住它，却又立刻 `location.replace` 回目录页，
- * 表现成"搜索点了没反应"。目录页只作为冷启动入口出现（`lib.rs` 的 entry URL）。
+ * 表现成"搜索点了没反应"。目录页只作为冷启动入口出现（`launch.rs` 的窗口入口）。
  *
  * ## 记录不是真相
  *
@@ -185,7 +185,7 @@
 
   /* 开关、左栏占比来自设置页面（settings.rs 的 split，runtime.js 推过来），改了立即重写这条样式。
    * 关掉时样式为空，页面退回站点原来的上下排。窗口内容区至少 SPLIT_MIN_WIDTH 宽才分栏：负责人定的固定值，
-   * 不给设置（1080p 150% 缩放的笔记本正好 1280）；设置页面「左右分栏」下面的提示写的是同一个数（feature-settings.js）。 */
+   * 不给设置（1080p 150% 缩放的笔记本正好 1280）；设置页面「左右分栏」下面的提示写的是同一个数（toolbar/settings-review.js 的 SPLIT_MIN_WIDTH）。 */
   var SPLIT_MIN_WIDTH = 1280;
   function splitCss(split) {
     if (!split || !split.enabled) return "";

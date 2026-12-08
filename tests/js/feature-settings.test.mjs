@@ -3,7 +3,7 @@
    「关于」页和开关设置页面在 toolbar.test.mjs。样子（间距、颜色、开关的拨钮）按 DESIGN.md 在真实应用里核对。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bootToolbar, DEFAULT_SETTINGS, fixture, press } from "../support/boot.mjs";
+import { bootToolbar, DEFAULT_SETTINGS, fixture, press, SETTINGS_RULES } from "../support/boot.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,11 +33,13 @@ const swatch = (node) => node.style.getPropertyValue("--c");
 
 /**
  * 设置页面开着的工具栏。`save` 决定 Rust 怎么答保存（默认原样存下）；
- * `summary(args)` 是 marks_summary 的回答 [练习份数, 标记处数, 会过期的份数]（默认本机没存标记）。
+ * `summary(args)` 是 marks_summary 的回答 [练习份数, 标记处数, 会过期的份数]（默认本机没存标记）；
+ * `rules` 是 feature_settings 连设置一起发来的取值规则（默认是 settings.rs 生成的那份夹具）。
  * Rust 那边的开关设置页面照真实的来：收到 toggle_settings 就切换、再叫工具栏重读（toolbar.rs）。
  */
 async function bootFeatures({
   current = DEFAULT_SETTINGS,
+  rules = SETTINGS_RULES,
   save,
   clear,
   summary = () => [0, 0, 0],
@@ -55,7 +57,7 @@ async function bootFeatures({
     invoke(command, args) {
       if (command === "toolbar_state") return Promise.resolve([view.revision, false, false, view.open]);
       if (command === "settings_info") return Promise.resolve(["0.1.4", null]);
-      if (command === "feature_settings") return Promise.resolve([clone(typeof current === "function" ? current() : current), clone(DEFAULT_SETTINGS)]);
+      if (command === "feature_settings") return Promise.resolve([clone(typeof current === "function" ? current() : current), clone(DEFAULT_SETTINGS), clone(rules)]);
       if (command === "save_feature_settings") {
         saved.push(clone(args.settings));
         return save ? save(args.settings) : Promise.resolve(clone(args.settings));
@@ -310,6 +312,28 @@ test("默认值：每一页的控件都画对", async () => {
   assert.equal(env.query.value, "");
   assert.ok(hidden(env.resetAll), "没改过键时「全部恢复默认」不出现");
   assert.deepEqual(env.saved, []);
+});
+
+test("选项和色块按 Rust 给的取值规则画：替身换了标记方式、快捷键作用于的取值和顺序、标记配色的种数，控件跟着变，选中的照设置", async () => {
+  const rules = clone(SETTINGS_RULES);
+  rules.highlight.mode = ["key", "release"];
+  rules.highlight.colors.count = 4;
+  rules.shortcuts.locate = ["current", "mouse"];
+  const current = clone(DEFAULT_SETTINGS);
+  current.highlight.colors.push("#e3e5ea");
+  const env = await bootFeatures({ current, rules });
+  assert.deepEqual(env.optionsOf("标记方式"), [["key", "按 H 标"], ["release", "松手就标"]]);
+  assert.equal(env.checkedOf("标记方式"), "release");
+  assert.deepEqual(env.wells.map((well) => well.textContent), ["1", "2", "3", "4"]);
+  assert.deepEqual(env.wells.map(swatch), current.highlight.colors);
+
+  env.go("keys");
+  assert.deepEqual(env.optionsOf("快捷键作用于"), [["current", "当前题"], ["mouse", "鼠标指着的题"]]);
+  assert.equal(env.checkedOf("快捷键作用于"), "mouse");
+  assert.match(env.one(env.rowOf("快捷键作用于"), ".fenbi-info-tip").textContent, /^当前题：.*鼠标指着的题：/, "ⓘ 的说明也按规则的顺序");
+  env.pick("快捷键作用于", "current");
+  await settle();
+  assert.equal(env.saved.at(-1).shortcuts.locate, "current");
 });
 
 test("每个控件都有名字（读屏）：指向它那一行的名称或页标题，开关、搜索框、色块、键位、恢复默认各有说明", async () => {
@@ -1237,6 +1261,22 @@ test("颜色弹层：点色块弹出 8 种预设色 + 「自定义…」，当�
   assert.ok(hidden(env.resetColors));
   same(env.document.activeElement, env.wells[0], "按钮藏起来了，焦点落到第一个色块");
   assert.equal(env.heard(), "已恢复默认颜色");
+});
+
+test("颜色弹层按取值规则里的颜色写法把关：替身的规则不收字母 f 时，黄（#fff1a6）不交给 Rust，灰（#e3e5ea）照常存", async () => {
+  const rules = clone(SETTINGS_RULES);
+  rules.highlight.colors.digits = "0123456789abcde";
+  const env = await bootFeatures({ rules });
+  env.wells[0].click();
+  env.chips[1].click();
+  await settle();
+  assert.deepEqual(env.saved, [], "黄不合规则，不发保存");
+  assert.equal(swatch(env.wells[0]), DEFAULT_SETTINGS.highlight.colors[0]);
+
+  env.wells[0].click();
+  env.chips[7].click();
+  await settle();
+  assert.deepEqual(env.saved.at(-1).highlight.colors, ["#e3e5ea", ...DEFAULT_SETTINGS.highlight.colors.slice(1)]);
 });
 
 test("颜色弹层「自定义…」：打开系统取色器；拖动时只换色块的样子，松手（change）才存小写 #rrggbb；之后再开弹层没有预设打勾、「自定义…」是按下状态", async () => {

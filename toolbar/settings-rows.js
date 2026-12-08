@@ -56,7 +56,15 @@
       return input;
     }
 
-    /* 分段选项：原生单选，全部选项直接摆出来。options 是 [[值, 字]…]，onPick(value) 在用户选了别的时调。 */
+    /* 分段选项的 options：取值规则（ctx.rules()）给的取值，按它的顺序配上界面上的字（text：值 → 字）。
+     * 没配字的取值直接显示值本身：Rust 加了取值、页面忘了配字时一眼看得出来，不会悄悄少一个选项。 */
+    function choices(values, text) {
+      return values.map(function (value) {
+        return [value, Object.prototype.hasOwnProperty.call(text, value) ? text[value] : value];
+      });
+    }
+
+    /* 分段选项：原生单选，全部选项直接摆出来。options 是 [[值, 字]…]（一般由 choices 配好），onPick(value) 在用户选了别的时调。 */
     function segmented(parent, label, name, options, onPick) {
       var group = parent.appendChild(el("div", "fenbi-seg"));
       group.setAttribute("role", "radiogroup");
@@ -169,6 +177,7 @@
       card: card,
       row: row,
       switchInput: switchInput,
+      choices: choices,
       segmented: segmented,
       slot: slot,
       pageHead: pageHead,

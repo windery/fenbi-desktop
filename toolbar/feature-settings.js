@@ -4,7 +4,9 @@
  * window.__fenbiFeatureStore(call)：设置的数据和保存队列。toolbar.js 在工具栏 WebView 启动时建一个，
  *   跟着这个 WebView 活着——设置页面关掉再打开，用的还是同一份队列和同一份「最新的本地意图」，
  *   关掉之前还没确认的保存照常一个接一个发完，重新打开时界面画的就是队列里最新的意图。
- *   call(command, args) 调 Rust（只用 feature_settings / save_feature_settings）。
+ *   call(command, args) 调 Rust（只用 feature_settings / save_feature_settings）。feature_settings 返回 [当前设置, 默认设置, 取值规则]：
+ *   取值规则是 settings.rs 校验用的同一份常量（标记方式、解析展开方式、题目定位有哪些取值，左栏宽度的上下限，标记配色几种、怎么写），
+ *   各页按它画选项、做限制，自己不写这些取值。
  *   工具栏启动时就读一次：工具栏按钮上的快捷键提示、工具栏里的快捷键匹配要按用户改过的键位（confirmed()，每次存下后 listen 的回调重画）。
  *
  * window.__fenbiFeatureSettings(deps)：设置页面开着时的整个对话框，每次打开新建、关掉丢弃。
@@ -23,7 +25,7 @@
  * 每一页是 window.__fenbiSettingsPage.pages 里的一个工厂：pages.<页名>(ctx) 返回 { build(section), paint(settings, defaults) }，
  * 搭一次，之后每次设置变了、页面上的状态变了就按状态重画（不重建节点，键盘焦点不丢）。ctx 是主文件给各页的共用件：
  *   rows（settings-rows.js：卡片、行、控件）、notes（settings-notes.js：提示）、palette（settings-palette.js：颜色弹层）、
- *   recorder（settings-recorder.js：录键、查键、搜索）、settings() / defaults() / bound(设置)、change(组, 改法)、paint()、
+ *   recorder（settings-recorder.js：录键、查键、搜索）、settings() / defaults() / rules()（取值规则）/ bound(设置)、change(组, 改法)、paint()、
  *   slot(组, 提示位)（保存被拒时原因写在哪）、attached()、lastRejected()，以及 keys、mac、supported、call、about。
  *
  * 每改一项就把整份设置交给 Rust 保存（Rust 校验、写盘、推给粉笔页面）。改动按操作顺序排队：
@@ -58,6 +60,7 @@
      * sending：在路上的那次保存带了 queue 的前几条；view：开着的设置页面（关着时为 null）。 */
     var confirmed = null;
     var defaults = null;
+    var rules = null;
     var queue = [];
     var sending = 0;
     var view = null;
@@ -91,13 +94,14 @@
         return;
       }
       waiting = [done];
-      call("feature_settings").then(function (pair) {
+      call("feature_settings").then(function (reply) {
         var callbacks = waiting;
         waiting = null;
-        if (!pair || !pair[0] || !pair[0].highlight) return;
+        if (!reply || !reply[0] || !reply[0].highlight || !reply[2]) return;
         if (!confirmed) {
-          confirmed = pair[0];
-          defaults = pair[1];
+          confirmed = reply[0];
+          defaults = reply[1];
+          rules = reply[2];
           told();
         }
         callbacks.forEach(function (fn) {
@@ -149,6 +153,10 @@
       defaults: function () {
         return defaults;
       },
+      /* Rust 给的取值规则（和 defaults 一起读到，之后不变）。 */
+      rules: function () {
+        return rules;
+      },
       change: function (group, mutate) {
         queue.push({ group: group, mutate: mutate });
         pump();
@@ -167,9 +175,11 @@
     var store = deps.store;
     var keys = deps.keys;
     var mac = keys.isMac();
-    /* settings：界面按它画（数据层的最新意图）；defaults 给「恢复默认」。读到之前都是 null，各页也还没搭。 */
+    /* settings：界面按它画（数据层的最新意图）；defaults 给「恢复默认」；rules 是取值规则，各页搭的时候按它画选项。
+     * 读到之前都是 null，各页也还没搭。 */
     var settings = null;
     var defaults = null;
+    var rules = null;
     var built = false;
     var current = deps.page || "mark";
     var attached = true;
@@ -230,6 +240,9 @@
       },
       defaults: function () {
         return defaults;
+      },
+      rules: function () {
+        return rules;
       },
       /* 当前平台每个动作的键位（设置里存的，没存的按快捷键表的默认）。 */
       bound: function (from) {
@@ -304,6 +317,7 @@
         if (!attached) return;
         settings = store.settings();
         defaults = store.defaults();
+        rules = store.rules();
         build();
         paint();
       });
