@@ -51,6 +51,71 @@ fn defaults_match_the_fixture_the_js_tests_use() {
     assert!(Settings::default().validate().is_ok());
 }
 
+/// 设置页面改了一项后 Rust 做的事（`save_feature_settings` 去掉 WebView 那层）：存进临时目录里的这一份设置。
+fn saving_in(name: &str) -> (SettingsState, PathBuf) {
+    let dir = store::temp_dir(name);
+    let state = SettingsState {
+        current: Mutex::new(Settings::default()),
+        path: Some(dir.join("feature-settings.json")),
+    };
+    (state, dir)
+}
+
+fn changed(change: impl Fn(&mut Settings)) -> Settings {
+    let mut settings = Settings::default();
+    change(&mut settings);
+    settings
+}
+
+#[test]
+fn a_rejected_save_names_things_the_way_the_settings_page_does() {
+    // 拒绝的原文原样显示在设置页面上（feature-settings.js 的 rejected），设置项和选项照界面上写的字叫。
+    let (state, dir) = saving_in("settings-wording");
+    let cases = [
+        (
+            changed(|s| s.highlight.mode = "hover".into()),
+            "「标记方式」只能选「松手就标」或「按键标」",
+        ),
+        (
+            changed(|s| s.highlight.colors[0] = "#FFD8A8".into()),
+            "「标记配色」要有 3 种颜色，每种写成小写的 #rrggbb",
+        ),
+        (
+            changed(|s| s.split.left_percent = 80),
+            "「左栏宽度」要在 30%–70% 之间",
+        ),
+        (
+            changed(|s| s.solution.expand = "half".into()),
+            "「解析展开方式」只能选「跟随粉笔」「全部展开」或「全部折叠」",
+        ),
+        (
+            changed(|s| s.shortcuts.locate = "hover".into()),
+            "「快捷键作用于」只能选「鼠标指着的题」或「当前题」",
+        ),
+        (
+            changed(|s| set_key(s, "collect", "Space", "KeyS")),
+            "「收藏」的快捷键不能用这个键，请换一个",
+        ),
+        (
+            changed(|s| set_key(s, "draft", "Meta+KeyV", "KeyD")),
+            "「草稿」不能用系统快捷键，请换一个",
+        ),
+        (
+            changed(|s| set_key(s, "collect", "Meta+KeyR", "KeyS")),
+            "「刷新」和「收藏」的快捷键重复了",
+        ),
+    ];
+    for (bad, said) in cases {
+        assert_eq!(state.save(bad), Err(said.to_string()));
+    }
+    assert!(
+        !dir.join("feature-settings.json").exists(),
+        "被拒的一份都没写盘"
+    );
+    assert_eq!(state.current(), Settings::default());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn the_wp84_defaults_are_split_off_at_64_percent_and_marks_kept_forever() {
     let d = Settings::default();

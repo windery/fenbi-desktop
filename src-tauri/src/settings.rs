@@ -171,27 +171,31 @@ fn valid_color(color: &str) -> bool {
 }
 
 impl Settings {
-    /// 返回第一条不合法的原因（给设置页面看的人话）。
+    /// 返回第一条不合法的原因。原文会显示在设置页面上，设置项和选项的叫法照设置页面上写的字
+    /// （例如「松手就标」「解析展开方式」「左栏宽度」），快捷键的叫法照录键时的提示。
     pub fn validate(&self) -> Result<(), String> {
         let h = &self.highlight;
         if !MODES.contains(&h.mode.as_str()) {
-            return Err("标记方式只能是「松手即标记」或「选中后按键标记」".into());
+            return Err("「标记方式」只能选「松手就标」或「按键标」".into());
         }
         if h.colors.len() != DEFAULT_COLORS.len() || !h.colors.iter().all(|c| valid_color(c)) {
-            return Err("颜色要写成 #rrggbb，共 3 种".into());
+            return Err(format!(
+                "「标记配色」要有 {} 种颜色，每种写成小写的 #rrggbb",
+                DEFAULT_COLORS.len()
+            ));
         }
         let s = &self.split;
         if !(LEFT_PERCENT.0..=LEFT_PERCENT.1).contains(&s.left_percent) {
             return Err(format!(
-                "左栏占比要在 {}%–{}% 之间",
+                "「左栏宽度」要在 {}%–{}% 之间",
                 LEFT_PERCENT.0, LEFT_PERCENT.1
             ));
         }
         if !EXPANDS.contains(&self.solution.expand.as_str()) {
-            return Err("答案展开方式只能是跟随粉笔、全部展开或全部折叠".into());
+            return Err("「解析展开方式」只能选「跟随粉笔」「全部展开」或「全部折叠」".into());
         }
         if !LOCATES.contains(&self.shortcuts.locate.as_str()) {
-            return Err("题目定位只能是鼠标或当前题".into());
+            return Err("「快捷键作用于」只能选「鼠标指着的题」或「当前题」".into());
         }
         self.validate_keys()
     }
@@ -213,17 +217,11 @@ impl Settings {
                     continue;
                 }
                 if !valid_shortcut(key) {
-                    return Err(format!(
-                        "「{}」的快捷键请用字母、数字、F1–F12 或常用符号键（可搭配修饰键）",
-                        entry.name
-                    ));
+                    return Err(format!("「{}」的快捷键不能用这个键，请换一个", entry.name));
                 }
                 // 动作自己的默认键是系统常用键时放行（「撤销上一步划词标记」默认 ⌘Z / Ctrl+Z），shortcuts.js 的 isSystem 同一条。
                 if TABLE.system(mac).contains(key) && key != entry.default_on(mac) {
-                    return Err(format!(
-                        "「{}」的 {key} 是系统常用快捷键，请换一个",
-                        entry.name
-                    ));
+                    return Err(format!("「{}」不能用系统快捷键，请换一个", entry.name));
                 }
                 if let Some((_, other)) = taken.iter().find(|(k, _)| k == key) {
                     return Err(format!(
