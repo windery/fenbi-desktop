@@ -26,7 +26,7 @@
 | 关注点 | 处理方式 |
 | --- | --- |
 | 快捷键 | mac 用 `metaKey`、Windows/Linux 用 `altKey`/`ctrlKey`，见「工具栏与快捷键」 |
-| 凭证读取 | `Webview::cookies_for_url()`，三平台行为一致 |
+| 凭证读取 | `Webview::cookies()` 读全部 cookie，再由 `login_state.rs` 按跳转目标的主机过滤，三平台走同一条路（为什么不用 `cookies_for_url()` 见「凭证认哪一个 cookie」） |
 | 窗口尺寸 | 首次启动最大化，之后由 `tauri-plugin-window-state` 恢复上次的尺寸与位置 |
 | 双 WebView 布局 | macOS / Windows 用 `set_bounds` 绝对定位；**Linux 另有一套**：tauri-runtime-wry 把子 WebView pack 进 GtkBox，`set_bounds` 是空操作，`toolbar.rs` 的 linux 版 `layout` 直接改 GTK packing（工具栏固定高、内容区 expand） |
 
@@ -158,7 +158,7 @@ wrapper **不碰站点的业务逻辑**：
 
 | 层次 | 在哪 | 谁说了算 | 已知局限 |
 | --- | --- | --- | --- |
-| **本地凭证信号** | Rust 调的 `Webview::cookies_for_url()` | 系统 WebView | 只说明 cookie 在，不说明服务端还认 |
+| **本地凭证信号** | Rust 读的 WebView cookie 存储（`Webview::cookies()`） | 系统 WebView | 只说明 cookie 在，不说明服务端还认 |
 | **网站真实会话** | 粉笔服务端 | 只有站点知道 | wrapper 无法观测 |
 
 所以：**本地凭证存在 ≠ 已登录**。观察的目标是"这一层能观测到的最好证据"，
@@ -206,9 +206,7 @@ wrapper **不碰站点的业务逻辑**：
 
 ### 凭证认哪一个 cookie
 
-**认 `persistent` / `sess` / `userid` 中任一存在**，这是实测校准过的。
-只看粉笔域下的 cookie（`cookies_for_url(PRACTICE_URL)`）：站内第三方 iframe 若恰好也有
-同名 cookie，不能把它当成粉笔凭证。
+**认会发给跳转目标主机的 `persistent` / `sess` / `userid` 中任一存在**。名字是实测校准过的：
 
 | cookie | 生命周期 | 落盘 |
 | --- | --- | --- |
@@ -219,6 +217,20 @@ wrapper **不碰站点的业务逻辑**：
 关键事实：`sess` **从不落盘**，只存在于内存、由 `persistent` 换取。
 所以**不能只看 `sess`**——页面没重载时它可能一直不存在，据此判定"已登出"会误报。
 反过来只看 `persistent` 也不行：若某次登录没下发它而 `sess` 有效，会误判成未登录。
+
+只认会发给跳转目标主机（默认 `www.fenbi.com`）的 cookie：站内第三方 iframe 若恰好也种了同名 cookie，
+不能把它当成粉笔凭证。做法是 `Webview::cookies()` 读出 cookie 存储里的全部 cookie，
+再由 `login_state::credentials_from` 按 RFC 6265 的 domain-match 过滤：
+
+- 去掉 cookie 域开头的点后，等于主机，或主机以「.」加这个域结尾，才算。粉笔的登录 cookie 都在 `.fenbi.com`，算。
+- 别的子域的主机 cookie（例如 `login.fenbi.com`）不算，浏览器也不会把它发给 `www.fenbi.com`。
+- 第三方域不算，包括 `notfenbi.com` 这种后缀碰巧相同的。
+- 没有域的 cookie 不算：三个平台的 wry 都会填域，没有域说明来路不明。
+- 路径和 `Secure` 不看：登录 cookie 都是 `Path=/`，真实的跳转目标是 https。
+
+不用 `Webview::cookies_for_url()`：wry 0.55.1 在 macOS 上的实现会把 `.fenbi.com` 的 cookie 全部滤掉
+（见「已验证的站点事实」），凭证信号永远是 `Absent`，冷启动时会给已登录用户弹登录框。
+Windows / Linux 的 `cookies_for_url()` 由系统做域名匹配，结果和上面的规则一致；自己匹配让三个平台走同一条路。
 
 ### 设计取舍：为什么不做退出检测
 
@@ -321,7 +333,7 @@ iframe 的导航也交给同一个回调，按 host 一刀切会误伤站内的�
 登录相关的就这两个；其余命令（工具栏、设置、划词标记、查新版）的清单在 `build.rs` 的 `AppManifest::commands`。观察**全部在 Rust 侧**（页面加载后的观察、心跳观察），
 页面不上报登录态，只在被唤醒时重读 Rust 的当前结果。
 
-凭证读取用 `Webview::cookies_for_url()`（能读 HttpOnly，JS 读不到；只取粉笔域），在锁外进行；
+凭证读取用 `Webview::cookies()` 读 cookie 存储（能读 HttpOnly，JS 读不到），只留会发给跳转目标主机的 cookie（规则见「凭证认哪一个 cookie」），在锁外进行；
 拿回结果后在锁内核对页面代号，过期结果不改结论。
 唤醒页面只通过 `eval` 调 `window.__fenbiRefreshLoginDecision()`，**不带结论、不刷新页面**；
 页面被唤醒后自己重读当前结果，所以落在旧页面上的唤醒不会把上一代的结论带进新页面。
@@ -911,6 +923,12 @@ Windows / Linux 上的等价行为**未验证**。
 - 登录凭证是 HttpOnly cookie，域 `.fenbi.com`：
   `persistent` = `Max-Age=31536000`（1 年，落盘）；`sess` / `userid` = 会话级（**不落盘**，内存里由 `persistent` 换取）
 - WKWebView 只把带 Expires/Max-Age 的 cookie 写进 `~/Library/HTTPStorages/*.binarycookies`
+- **macOS 上 `Webview::cookies_for_url()` 读不到 `.fenbi.com` 的 cookie**（wry 0.55.1、cookie crate 0.18；2026-12-07 读源码，
+  并在开发版里实测：存储里有 `.fenbi.com` 的 `persistent`，对 `www.fenbi.com` 读出来仍是 `Absent`）。
+  wry 的 `src/wkwebview/mod.rs` 先取存储里的全部 cookie，再要求 `cookie.domain() == url.domain()`；
+  `Cookie::domain()` 去掉开头的点，`.fenbi.com` 变成 `fenbi.com`，永远不等于 `www.fenbi.com`。
+  Windows（WebView2 `GetCookies(uri)`）和 Linux（WebKitGTK 按 URL 取 cookie）由系统做域名匹配，只读过源码、没有实测。
+  三个平台的 `Webview::cookies()` 都返回存储里的全部 cookie，所以凭证读取用它，再自己按主机过滤
 - **`sess` 是短命 session cookie，冷启动时由 `persistent` 恢复**，恢复需要一点时间。
   这段时间内 `sess` 不存在、页面头部也仍是未登录的渲染结果——**都不代表未登录**
 - **localStorage 里没有任何登录信息**（登录后 `userinfo`、`logints` 均为 null）
