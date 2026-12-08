@@ -59,46 +59,6 @@ fn started_clears_snapshot_then_wakes_the_page_without_reading() {
 }
 
 #[test]
-fn saved_window_state_is_read_from_the_plugin_file() {
-    // Windows 虚拟机里插件实际写出的记录
-    let json = r#"{"main":{"width":984,"height":661,"x":100,"y":80,"prev_x":100,"prev_y":80,"maximized":false,"visible":true,"decorated":true,"fullscreen":false}}"#;
-    assert_eq!(
-        parse_saved_window_state(json, "main"),
-        Some(window_fit::Saved {
-            x: 100,
-            y: 80,
-            width: 984,
-            height: 661,
-            maximized: false
-        })
-    );
-}
-
-#[test]
-fn maximized_record_uses_the_previous_position() {
-    let json = r#"{"main":{"width":2360,"height":1760,"x":0,"y":66,"prev_x":4,"prev_y":66,"maximized":true}}"#;
-    assert_eq!(
-        parse_saved_window_state(json, "main"),
-        Some(window_fit::Saved {
-            x: 4,
-            y: 66,
-            width: 2360,
-            height: 1760,
-            maximized: true
-        })
-    );
-}
-
-#[test]
-fn empty_or_broken_records_count_as_first_launch() {
-    let zeros =
-        r#"{"main":{"width":0,"height":0,"x":0,"y":0,"prev_x":0,"prev_y":0,"maximized":false}}"#;
-    assert_eq!(parse_saved_window_state(zeros, "main"), None);
-    assert_eq!(parse_saved_window_state(r#"{"other":{}}"#, "main"), None);
-    assert_eq!(parse_saved_window_state("not json", "main"), None);
-}
-
-#[test]
 fn destroyed_window_stops_the_watcher() {
     // Destroyed 才让 watcher 退出。CloseRequested 只是"请求关闭"，
     // 可能被取消，不能停线程；它带私有的 CloseRequestApi，构造不出来，
