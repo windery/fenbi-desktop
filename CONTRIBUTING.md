@@ -27,10 +27,10 @@
 | --- | --- |
 | 快捷键 | mac 用 `metaKey`、Windows/Linux 用 `altKey`/`ctrlKey`，见「工具栏与快捷键」 |
 | 凭证读取 | `Webview::cookies()` 读全部 cookie，再由 `login_state.rs` 按跳转目标的主机过滤，三平台走同一条路（为什么不用 `cookies_for_url()` 见「凭证认哪一个 cookie」） |
-| 窗口尺寸 | 首次启动最大化，之后由 `tauri-plugin-window-state` 恢复上次的尺寸与位置 |
+| 窗口尺寸 | 首次启动最大化，之后按 `tauri-plugin-window-state` 存的记录恢复上次的尺寸与位置，先收进当前显示器的工作区（`window_fit.rs`） |
 | 双 WebView 布局 | macOS / Windows 用 `set_bounds` 绝对定位；**Linux 另有一套**：tauri-runtime-wry 把子 WebView pack 进 GtkBox，`set_bounds` 是空操作，`toolbar.rs` 的 linux 版 `layout` 直接改 GTK packing（工具栏固定高、内容区 expand） |
 
-开发入口 `pnpm dev`（`scripts/dev-run.mjs`）三平台通用。别同时开两个 `pnpm dev`：两个开发版共用 `dev/` 下的设置和标记文件，会互相覆盖（正式版有单实例保护，且和开发版目录隔离）。清理旧实例时：macOS / Linux 用 `pkill -f target/debug/fenbi-desktop`；
+开发入口 `pnpm dev`（`scripts/dev-run.mjs`）三平台通用。别同时开两个 `pnpm dev`：两个开发版共用 `dev/` 下的数据文件（设置、标记、工具栏收起状态、已看过的版本号），会互相覆盖（正式版有单实例保护，且和开发版目录隔离）。清理旧实例时：macOS / Linux 用 `pkill -f target/debug/fenbi-desktop`；
 Windows 用 PowerShell，**只结束完整路径等于本仓库 `target\debug\fenbi-desktop.exe` 的进程**，因为已安装的正式版 exe 也叫 `fenbi-desktop.exe`，不能误杀。
 Windows 上的验证情况：清理旧实例、启动、不误杀同名 exe，这三项在 Windows 11 ARM64 虚拟机里实测过（编译步骤用替身短路）；
 在 Windows 真机上用 MSVC 原生 `cargo build` 这一步**未验证**。
@@ -268,7 +268,9 @@ flowchart TB
 
 ### 一个窗口、两个 WebView
 
-`tauri.conf.json` 的 `app.windows` 为空，Rust 用 `WindowBuilder` 创建窗口，再用 `Window::add_child` 添加本地 `toolbar` 与远程 `main` 两个 WebView。网站脚本通过 `WebviewBuilder::initialization_script` 注入，工具栏通过本地 HTML 加载。初始布局与缩放均由 Rust 控制，内容区域从工具栏底部开始。窗口首次启动最大化，之后由 `tauri-plugin-window-state` 在建窗后 `restore_state` 恢复上次的尺寸、位置与最大化状态（关窗时自动保存到 app 数据目录）。
+`tauri.conf.json` 的 `app.windows` 为空，Rust 用 `WindowBuilder` 创建窗口，再用 `Window::add_child` 添加本地 `toolbar` 与远程 `main` 两个 WebView。网站脚本通过 `WebviewBuilder::initialization_script` 注入，工具栏通过本地 HTML 加载。初始布局与缩放均由 Rust 控制，内容区域从工具栏底部开始。
+
+窗口摆放全在 `window_fit.rs`，`lib.rs` 只调 `state_plugin`（注册插件）和 `build_hidden`（建窗）两个入口。尺寸、位置与最大化状态由 `tauri-plugin-window-state` 保存（退出时写进 app 配置目录），恢复不用插件自己的：它不看屏幕大小，换到小屏、拔掉外接屏后窗口会跑出屏幕（#9）。`build_hidden` 先读插件的记录，隐藏着建窗，把记录收进记录所在显示器的工作区（哪块都不沾就回主屏）后设上，该最大化的再最大化；没有记录（首次启动）就把默认尺寸收进工作区再最大化。WebView 加好后才显示窗口，不会先闪一下默认大小。几何计算（`place`）和记录文件的解析是纯函数，有测试；读写真实窗口的那几行没有。
 
 ### 注入脚本能被外部站点调用，靠的是 capability 的 remote 配置
 
@@ -353,6 +355,14 @@ iframe 的导航也交给同一个回调，按 host 一刀切会误伤站内的�
 别的替换再扫一遍。改占位符写法必须同时改 `page_bundle.rs` 的 `values`；每个占位符在脚本里只能出现一次，注释里写占位符的名字
 也会被整段换掉（两条都有测试盯着）。
 
+### Rust 调页面里的函数
+
+Rust 往两个页面里 `eval`、调 `window.__fenbi*` 函数的脚本，都由 `src-tauri/src/js_calls.rs` 拼：每个函数名只在那里写一次，
+写法统一是 `window.f && window.f(…)`（页面还没挂上这个函数时什么都不做；推设置另有接住早到推送的写法，见「功能设置」），文字参数用 JSON 序列化。
+往哪个页面 `eval`、什么时候 `eval` 由调用方决定，例如推设置和「清除全部标记」的通知先过 `settings.rs` 的 `push_allowed`；叫工具栏页面重读状态用 `toolbar.rs` 的 `refresh`。
+函数本身由页面脚本挂在 `window` 上：工具栏页面的在 `toolbar/`，粉笔页面的在 `page/`。`js_calls/tests.rs` 按目录扫这两处，锁住 Rust 调的每个函数在那一侧都挂了，
+JS 那边改函数名时测试会变红。工具栏「返回 / 前进 / 刷新 / 回题库」的那段导航脚本（`toolbar.rs` 的 `action_script`）不调页面函数，不在这里。
+
 ### 页面侧的登录提示状态机
 
 `init.js` 不再按本地记录在固定延迟后弹框，提示完全由 Rust 的观察快照驱动：
@@ -424,9 +434,9 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
 
 行为测试验证按钮与快捷键的动作一致性、收起态整条可点、状态读取失败后的重试及命令失败提示。
 
-偏好存于应用数据目录的 `toolbar-state`，由 Rust 管理，整页跳转不会改变它；状态版本号防止异步读取乱序回退布局。首次迁移默认展开，不读取原先粉笔域名下的 localStorage。网站凭证及原 `main` WebView 标签保持不变，不启用无痕模式或更换数据目录。
+收起状态存在数据目录（`store.rs`：正式版就是应用数据目录，debug 构建是它下面的 `dev/`）的 `toolbar-state`，内容是 `collapsed` 或 `expanded`，由 Rust 读写（先写临时文件再改名），整页跳转不会改变它；状态版本号防止异步读取乱序回退布局。文件没有或读不懂就是展开，不读取原先粉笔域名下的 localStorage。网站凭证及原 `main` WebView 标签保持不变，不启用无痕模式或更换数据目录。
 
-同一目录下的 `seen-version` 存「已看过的版本号」（一行版本号）：用户在本地工具栏里关掉设置页面（「‹ 返回刷题」、Esc、工具栏获得焦点时的快捷键）时设置页面正停在「关于」、版本号后面写着「· 新版 v…」，或点了「下载 v…」时，本地工具栏调 `mark_update_seen`（只授权给工具栏）由 Rust 写下；在「关于」页手动「检查更新」查到新版时也写下。设置页面开着多久都不算，停在别的页上关掉不算，粉笔页面经快捷键入口开关设置页面也不算（页面脚本也能调那个入口，WP-96 深审）。启动时读回；新版高于它时齿轮才带红点，同时设置页面侧栏的「关于」带红点、打开设置直接停在「关于」。文件没有或读不懂，当作什么都没看过。
+同一数据目录下的 `seen-version` 存「已看过的版本号」（一行版本号，不带换行）：用户在本地工具栏里关掉设置页面（「‹ 返回刷题」、Esc、工具栏获得焦点时的快捷键）时设置页面正停在「关于」、版本号后面写着「· 新版 v…」，或点了「下载 v…」时，本地工具栏调 `mark_update_seen`（只授权给工具栏）由 Rust 写下；在「关于」页手动「检查更新」查到新版时也写下。设置页面开着多久都不算，停在别的页上关掉不算，粉笔页面经快捷键入口开关设置页面也不算（页面脚本也能调那个入口，WP-96 深审）。启动时读回；新版高于它时齿轮才带红点，同时设置页面侧栏的「关于」带红点、打开设置直接停在「关于」。文件没有或读不懂，当作什么都没看过。
 
 四个按钮**一律可点、不置灰**：Web 没有可靠的"能否前进"API，`history.length` 对 SPA 也不准，
 所以没得去时就是点了没反应。
@@ -790,16 +800,18 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
     ├── build.rs            # 读 page/manifest.json 生成脚本常量；按构建模式选授权；注册命令
     ├── permissions/
     │   └── wrapper-commands.toml   # app 命令的 ACL 声明
-    ├── src/lib.rs          # 窗口、观察调度线程、命令注册
+    ├── src/lib.rs          # 装配：入口地址校验、建窗和两个 WebView、登录观察线程、命令注册
+    ├── src/login_state.rs  # 纯逻辑：凭证三态、Started/Finished 观察调度、路由分类
+    ├── src/window_fit.rs   # 窗口摆放：插件存记录，建窗时收进显示器工作区再摆上
+    ├── src/toolbar.rs      # 双 WebView 布局、工具栏命令与状态（收起状态存盘）、调用方核对
+    ├── src/js_calls.rs     # Rust 调两个页面里 window.__fenbi* 函数的脚本，每个函数名只写一次
     ├── src/page_bundle.rs  # 页面脚本包：按清单拼注入粉笔页面的脚本、填占位符
     ├── src/shortcuts.rs    # 快捷键表：读 shared/shortcuts.json，键位写法校验
-    ├── src/toolbar.rs      # 双 WebView 布局、工具栏命令与状态
-    ├── src/login_state.rs  # 纯逻辑：凭证三态、Started/Finished 观察调度、路由分类
     ├── src/settings.rs     # 功能设置：存取、校验、推给粉笔页面
     ├── src/marks.rs        # 划词标记按练习落盘
-    ├── src/store.rs        # 设置和标记两份数据文件的位置与原子写
+    ├── src/store.rs        # 四份数据文件（设置、标记、已看过的版本号、工具栏收起状态）的位置与原子写
     ├── src/update.rs       # 查新版：问 GitHub 最新版本号，记已看过的版本号
-    ├── src/window_fit.rs   # 把恢复的窗口收进显示器工作区
+    ├── src/proxy.rs        # 系统代理发现：给一个地址，回该走的代理（检查更新用）
     ├── src/<模块>/tests.rs # 每个模块的测试（lib.rs 的在 src/lib/tests.rs）
     ├── src/main.rs         # 入口
     ├── capabilities/default.json   # 含 remote.urls 授权（release 也带）
@@ -885,7 +897,7 @@ BEACON: open login modal :: logged-out
 `lib.rs` 的 `on_page_load`、`init.js` 的启动日志、`init-debug.js` 的导航追踪都按这个规则写。
 加新日志时请沿用。
 
-窗口首次启动最大化，之后记住上次尺寸；想固定尺寸就删掉 `lib.rs` 的 `restore_state` 并改 `.inner_size()`。
+窗口首次启动最大化，之后记住上次尺寸；想固定尺寸就去掉 `window_fit.rs` 里 `build_hidden` 调的 `place_window`，再改 `lib.rs` 传给它的默认尺寸。
 
 ### 环境变量
 
@@ -897,7 +909,7 @@ BEACON: open login modal :: logged-out
 | `FENBI_DEBUG_DROP_AFTER=8000` | 仅 debug 构建：8 秒后驱动站点退出登录，用来验证登出检测 |
 | `FENBI_DEBUG_HEARTBEAT_MS=10000` | 把 5 分钟心跳缩短，便于测试 |
 | `FENBI_INIT_JS` | **仅测试用**：让 JS 测试跑另一份 `init.js`（见「检查与测试」） |
-| `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY`（大小写都认） | 检查更新走的代理。设了就不再读系统设置里的代理；都没设时 Windows、macOS 用系统设置里的 HTTPS 代理（见 `update.rs` 的 `update_proxy`） |
+| `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY`（大小写都认） | 检查更新走的代理。设了就不再读系统设置里的代理；都没设时 Windows、macOS 用系统设置里的 HTTPS 代理（见 `proxy.rs`） |
 | `NO_PROXY`（大小写都认） | 检查更新不走代理的主机，逗号分隔。代理来自环境变量还是系统设置都生效；系统设置里的排除项只配系统设置里的代理 |
 
 两个 URL 覆盖会被校验：只接受 `https`，回环地址额外允许 `http`。
@@ -1100,7 +1112,7 @@ pnpm check    # 提交前必跑
 
 | 测试 | 位置 | 覆盖什么 |
 | --- | --- | --- |
-| Rust 单元测试 | `src-tauri/src/<模块>/tests.rs` | 凭证三态、`Started`/`Finished` 观察窗口、过期读取丢弃、入口 URL、新窗口策略、工具栏来源检查与分区尺寸、页面脚本包的顺序与占位符、快捷键表的解析（纯函数，不需要窗口） |
+| Rust 单元测试 | `src-tauri/src/<模块>/tests.rs` | 凭证三态、`Started`/`Finished` 观察窗口、过期读取丢弃、入口 URL、新窗口策略、工具栏来源检查与分区尺寸、页面脚本包的顺序与占位符、快捷键表的解析、功能设置的校验与升级、划词标记的落盘与权限、检查更新与系统代理（本机假发布页、假代理）、数据文件的位置与原子写、窗口摆放的几何与记录解析、Rust 调的页面函数在页面里都有（不需要窗口） |
 | JS 行为测试 | `tests/js/` | 按生产清单拼的整串注入脚本跑得起来、弹窗次数、序号去重与轮次、重试取消与预算、目录防循环、工具栏 IPC 动作、收起状态与异步乱序、五组快捷键、网站不注入工具栏 DOM、划词标记的登记表与拦键 |
 
 JS 用例按登录提示、工具栏、导航快捷键、页面裁剪与划词标记拆在 `tests/js/`，测试地图与单独运行方式见 [tests/README.md](tests/README.md)。
