@@ -1,0 +1,52 @@
+use super::*;
+
+#[test]
+fn current_login_decision_serializes_as_a_two_element_array() {
+    // 跨语言协议：`current_login_decision` 的返回值序列化成 [seq, decision]，
+    // decision 取 "pending" / "logged-in" / "logged-out"。注入脚本按数组解。
+    let payload = (7u64, "pending".to_string());
+    assert_eq!(serde_json::to_string(&payload).unwrap(), r#"[7,"pending"]"#);
+}
+
+#[test]
+fn started_clears_snapshot_then_wakes_the_page_without_reading() {
+    // Started 必须先把快照清成 pending，再在锁外通知页面重读；通知回调里
+    // 看到的快照就是旧文档即将读到的值。
+    let shared = WatchShared::new(60_000);
+    shared.on_started();
+    shared.on_finished(0);
+    let token = match shared.next_step(1_000_000) {
+        WatchPoll::Read { token } => token,
+        other => panic!("预期读取凭证，得到 {other:?}"),
+    };
+    assert!(shared.finish_read(token, Credentials::Present, 1_000_000));
+    assert_eq!(
+        shared.snapshot().1,
+        login_state::PageDecision::LoggedIn,
+        "先制造一个非 pending 的旧判定"
+    );
+
+    let mut snapshot_at_notify = None;
+    handle_page_event(&shared, PageLoadEvent::Started, 1_000_000, || {
+        snapshot_at_notify = Some(shared.snapshot());
+    });
+
+    assert_eq!(
+        snapshot_at_notify.map(|(_, decision)| decision),
+        Some(login_state::PageDecision::Pending),
+        "通知页面重读时快照必须已经是 pending"
+    );
+    // 不读 cookie：Started 之后没有安排任何读取
+    assert!(matches!(
+        shared.next_step(1_000_000),
+        WatchPoll::Wait { .. }
+    ));
+}
+
+#[test]
+fn destroyed_window_stops_the_watcher() {
+    // Destroyed 才让 watcher 退出。CloseRequested 只是"请求关闭"，
+    // 可能被取消，不能停线程；它带私有的 CloseRequestApi，构造不出来，
+    // 所以这里只锁定 Destroyed 这一侧。
+    assert!(window_destroyed(&tauri::WindowEvent::Destroyed));
+}

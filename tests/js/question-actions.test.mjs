@@ -1055,16 +1055,16 @@ test("设置里换了展开方式：按新的重来一遍；换回「跟随粉�
   assert.equal(q.buttons.toggle.clicks, 3);
 });
 
-test("question-actions.js 的注入、热加载拷贝、语法检查都在；IPC 只许 page_hint，不碰存储", () => {
+test("question-actions.js：IPC 只许 page_hint，不碰存储", () => {
   const read = (file) => readFileSync(path.join(REPO_ROOT, file), "utf8");
-  assert.match(read("src-tauri/src/lib.rs"), /load_script\(\s*"question-actions\.js",\s*include_str!\("\.\.\/question-actions\.js"\)\s*\)/);
-  assert.match(read("src-tauri/build.rs"), /"question-actions\.js"/);
-  assert.match(read("package.json"), /node --check src-tauri\/question-actions\.js/);
-  const source = read("src-tauri/question-actions.js");
-  assert.deepEqual(Array.from(source.matchAll(/\.invoke\(([^,)]*)/g), (m) => m[1]), ['"page_hint"']);
+  const source = read("page/question-actions.js");
+  // 唯一的 IPC 是经页面运行时往工具栏报一句话（runtime.hint 只发 page_hint，page-runtime.test.mjs 锁住），自己不直接调 invoke
+  assert.deepEqual(Array.from(source.matchAll(/\.invoke\(([^,)]*)/g), (m) => m[1]), []);
+  assert.match(source, /runtime\.hint\b/);
   for (const forbidden of ["localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "innerHTML", "textContent ="]) {
     if (forbidden === "textContent =") {
-      assert.equal((source.match(/textContent =/g) || []).length, 1, "唯一写进页面的是那条 scroll-margin 样式");
+      assert.equal((source.match(/textContent =/g) || []).length, 0, "样式经页面运行时写");
+      assert.equal((source.match(/runtime\.style\(/g) || []).length, 1, "唯一写进页面的是那条 scroll-margin 样式");
       continue;
     }
     assert.ok(!source.includes(forbidden), `question-actions.js 不该用 ${forbidden}`);

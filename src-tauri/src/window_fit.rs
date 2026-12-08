@@ -1,8 +1,133 @@
-// 把窗口收进显示器工作区（#9）。
-//
-// window-state 插件按记录原样恢复尺寸，不看当前屏幕多大；默认尺寸 1180×880
-// 在 1024×768 这种小屏上取消最大化后也会跑出屏幕。这里只做几何计算，
-// 全部用物理像素，调用方负责读写真实窗口。
+//! 窗口摆放：记住主窗口的尺寸、位置和是否最大化，下次启动时先收进显示器工作区再摆上（#9）。
+//!
+//! - 保存交给 tauri-plugin-window-state（[`state_plugin`]），只记尺寸、位置和是否最大化。
+//! - 恢复不用插件自己的：它按记录原样恢复，不看屏幕大小，换到小屏、拔掉外接屏之后窗口会跑出屏幕；
+//!   而且它的恢复和建窗不同步，事后读回来再收会读到旧尺寸。所以让插件跳过恢复，
+//!   [`build_hidden`] 自己读插件的记录文件，算好一次设上。没有记录（首次启动）就最大化；
+//!   默认尺寸 1180×880 在 1024×768 这种小屏上取消最大化后也会跑出屏幕，所以同样先收进工作区。
+//! - 后半段（[`place`] 起）只做几何计算，全部用物理像素，不碰真实窗口；测试测它和记录文件的解析。
+use tauri::{Manager, PhysicalPosition, PhysicalSize, Runtime};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+
+/// 内容区最小尺寸（逻辑像素）。
+const MIN_INNER_SIZE: (f64, f64) = (900.0, 640.0);
+
+/// 窗口状态里只记尺寸、位置和是否最大化。不记全屏 / 可见 / 边框：
+/// 这些由代码决定，不该被上一次运行的状态覆盖。
+const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
+    .union(StateFlags::POSITION)
+    .union(StateFlags::MAXIMIZED);
+
+/// 窗口状态插件：只管保存。`label` 这扇窗口的恢复由 [`build_hidden`] 自己做（要先收进工作区）。
+pub fn state_plugin<R: Runtime>(label: &str) -> tauri::plugin::TauriPlugin<R> {
+    tauri_plugin_window_state::Builder::new()
+        .with_state_flags(WINDOW_STATE_FLAGS)
+        .skip_initial_state(label)
+        .build()
+}
+
+/// 建主窗口并摆好，先不显示：读上次的记录，隐藏着建窗，再按记录收进工作区设上、该最大化的最大化。
+/// 调用方加好 WebView 后再显示，不会先闪一下默认大小。
+///
+/// 不用 `.fullscreen(true)`：Windows / Linux 上那是无边框盖住任务栏，
+/// 没有最小化和关闭按钮，和 macOS 的"全屏 Space"完全不是一回事。
+pub fn build_hidden(
+    app: &tauri::AppHandle,
+    label: &str,
+    title: &str,
+    inner_size: (f64, f64),
+) -> tauri::Result<tauri::Window> {
+    let saved = read_saved_window_state(app, label);
+    let window = tauri::WindowBuilder::new(app, label)
+        .title(title)
+        .inner_size(inner_size.0, inner_size.1)
+        .min_inner_size(MIN_INNER_SIZE.0, MIN_INNER_SIZE.1)
+        .visible(false)
+        .build()?;
+    place_window(&window, saved)?;
+    Ok(window)
+}
+
+/// 按上次的记录摆放窗口，并收进显示器工作区，该最大化的再最大化。
+/// 记录为最大化时也收"普通尺寸"：用户一取消最大化，回到的就是收好的那个。
+fn place_window(window: &tauri::Window, saved: Option<Saved>) -> tauri::Result<()> {
+    let to_rect = |r: &tauri::PhysicalRect<i32, u32>| Rect {
+        x: r.position.x,
+        y: r.position.y,
+        width: r.size.width,
+        height: r.size.height,
+    };
+    let work_areas: Vec<_> = window
+        .available_monitors()?
+        .iter()
+        .map(|m| to_rect(m.work_area()))
+        .collect();
+    let primary = window.primary_monitor()?.map(|m| to_rect(m.work_area()));
+    let pos = window.outer_position()?;
+    let outer = window.outer_size()?;
+    let inner = window.inner_size()?;
+    let scale = window.scale_factor()?;
+    let placement = place(
+        saved,
+        Rect {
+            x: pos.x,
+            y: pos.y,
+            width: outer.width,
+            height: outer.height,
+        },
+        (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        ),
+        (
+            (MIN_INNER_SIZE.0 * scale).round() as u32,
+            (MIN_INNER_SIZE.1 * scale).round() as u32,
+        ),
+        &work_areas,
+        primary,
+    );
+    if let Some(f) = placement.fitted {
+        window.set_size(PhysicalSize::new(f.inner_width, f.inner_height))?;
+        window.set_position(PhysicalPosition::new(f.x, f.y))?;
+    }
+    if placement.maximize {
+        window.maximize()?;
+    }
+    Ok(())
+}
+
+/// 读窗口状态插件上次存的记录。没有记录就是首次启动。
+fn read_saved_window_state(app: &tauri::AppHandle, label: &str) -> Option<Saved> {
+    let dir = app.path().app_config_dir().ok()?;
+    let json = std::fs::read_to_string(dir.join(app.filename())).ok()?;
+    parse_saved_window_state(&json, label)
+}
+
+/// 解析插件的记录文件（格式属于钉死的 tauri-plugin-window-state 2.4.0）。
+/// 插件给从没存过的窗口写全 0 的默认记录，宽高为 0 的当作没有记录。
+fn parse_saved_window_state(json: &str, label: &str) -> Option<Saved> {
+    let state: serde_json::Value = serde_json::from_str(json).ok()?;
+    let w = state.get(label)?;
+    let int = |key: &str| w.get(key).and_then(serde_json::Value::as_i64);
+    let maximized = w.get("maximized")?.as_bool()?;
+    // 最大化时插件把普通状态的位置记在 prev_x / prev_y
+    let (x, y) = if maximized {
+        (int("prev_x")?, int("prev_y")?)
+    } else {
+        (int("x")?, int("y")?)
+    };
+    let width = u32::try_from(int("width")?).ok().filter(|v| *v > 0)?;
+    let height = u32::try_from(int("height")?).ok().filter(|v| *v > 0)?;
+    Some(Saved {
+        x: i32::try_from(x).ok()?,
+        y: i32::try_from(y).ok()?,
+        width,
+        height,
+        maximized,
+    })
+}
+
+// ── 几何计算 ────────────────────────────────────────
 
 /// 物理像素矩形：左上角 + 尺寸。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,185 +229,4 @@ fn clamp_axis(pos: i32, len: u32, start: i32, span: u32) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Windows 11 虚拟机实测：屏幕 1024×768，任务栏占掉底部 48，边框+标题栏 16×39
-    const WORK: Rect = Rect {
-        x: 0,
-        y: 0,
-        width: 1024,
-        height: 720,
-    };
-    const DECOR: (u32, u32) = (16, 39);
-    const MIN: (u32, u32) = (900, 640);
-
-    fn outer(x: i32, y: i32, width: u32, height: u32) -> Rect {
-        Rect {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-
-    #[test]
-    fn oversized_default_window_shrinks_into_the_work_area() {
-        // 默认内容区 1180×880 → 整窗 1196×919，比整块屏幕都大
-        let fitted = fit_to_work_area(WORK, outer(0, 0, 1196, 919), DECOR, MIN);
-        assert_eq!(
-            fitted,
-            Fitted {
-                x: 0,
-                y: 0,
-                inner_width: 1008,
-                inner_height: 681
-            }
-        );
-    }
-
-    #[test]
-    fn window_hanging_off_the_bottom_right_is_pushed_back() {
-        // 实测复现：(100,80) 起 1000×700，右边超出屏幕、底边压在任务栏下
-        let fitted = fit_to_work_area(WORK, outer(100, 80, 1000, 700), DECOR, MIN);
-        assert_eq!(
-            fitted,
-            Fitted {
-                x: 24,
-                y: 20,
-                inner_width: 984,
-                inner_height: 661
-            }
-        );
-    }
-
-    #[test]
-    fn window_left_on_a_disconnected_monitor_comes_back() {
-        // 记录的位置在拔掉的外接屏上（主屏右边）
-        let fitted = fit_to_work_area(WORK, outer(2500, 300, 950, 700), DECOR, MIN);
-        assert_eq!(
-            fitted,
-            Fitted {
-                x: 74,
-                y: 20,
-                inner_width: 934,
-                inner_height: 661
-            }
-        );
-    }
-
-    #[test]
-    fn window_already_inside_is_untouched() {
-        let fitted = fit_to_work_area(WORK, outer(10, 10, 950, 690), DECOR, MIN);
-        assert_eq!(
-            fitted,
-            Fitted {
-                x: 10,
-                y: 10,
-                inner_width: 934,
-                inner_height: 651
-            }
-        );
-    }
-
-    fn saved(x: i32, y: i32, width: u32, height: u32, maximized: bool) -> Saved {
-        Saved {
-            x,
-            y,
-            width,
-            height,
-            maximized,
-        }
-    }
-
-    #[test]
-    fn first_launch_fits_the_default_window_then_maximizes() {
-        // 首次启动：取消最大化后回到的普通尺寸也必须在屏幕里
-        let p = place(
-            None,
-            outer(0, 0, 1196, 919),
-            DECOR,
-            MIN,
-            &[WORK],
-            Some(WORK),
-        );
-        assert!(p.maximize);
-        assert_eq!(
-            p.fitted.map(|f| (f.inner_width, f.inner_height)),
-            Some((1008, 681))
-        );
-    }
-
-    #[test]
-    fn record_on_an_unplugged_monitor_lands_on_the_primary_one() {
-        // 外接屏在主屏右边，记录在外接屏上；现在只剩主屏
-        let p = place(
-            Some(saved(3000, 200, 1600, 1000, false)),
-            outer(0, 0, 1196, 919),
-            DECOR,
-            MIN,
-            &[WORK],
-            Some(WORK),
-        );
-        assert!(!p.maximize);
-        let f = p.fitted.unwrap();
-        assert_eq!((f.x, f.y, f.inner_width, f.inner_height), (0, 0, 1008, 681));
-    }
-
-    #[test]
-    fn record_on_the_second_monitor_stays_there() {
-        let second = Rect {
-            x: 1024,
-            y: 0,
-            width: 1920,
-            height: 1040,
-        };
-        let p = place(
-            Some(saved(1200, 100, 1000, 700, false)),
-            outer(0, 0, 1196, 919),
-            DECOR,
-            MIN,
-            &[WORK, second],
-            Some(WORK),
-        );
-        let f = p.fitted.unwrap();
-        assert_eq!(
-            (f.x, f.y, f.inner_width, f.inner_height),
-            (1200, 100, 1000, 700)
-        );
-    }
-
-    #[test]
-    fn maximized_record_is_maximized_again() {
-        let p = place(
-            Some(saved(4, 66, 1000, 700, true)),
-            outer(0, 0, 1196, 919),
-            DECOR,
-            MIN,
-            &[WORK],
-            Some(WORK),
-        );
-        assert!(p.maximize);
-    }
-
-    #[test]
-    fn min_size_wins_over_a_tiny_work_area_and_title_bar_stays_reachable() {
-        // 工作区比最小窗口还小：保持最小尺寸，贴住左上角，标题栏不跑出屏幕
-        let tiny = Rect {
-            x: 0,
-            y: 0,
-            width: 800,
-            height: 600,
-        };
-        let fitted = fit_to_work_area(tiny, outer(50, 50, 1196, 919), DECOR, MIN);
-        assert_eq!(
-            fitted,
-            Fitted {
-                x: 0,
-                y: 0,
-                inner_width: 900,
-                inner_height: 640
-            }
-        );
-    }
-}
+mod tests;

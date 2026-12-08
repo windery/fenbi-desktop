@@ -3,8 +3,8 @@
 // 为什么需要它：`pnpm bundle` 会跑 release 编译（LTO，约 90 秒）再打安装包，
 // 开发时都不必要 —— 只要 debug 增量编译（约 2-3 秒）加启动。
 //
-// `cargo build` 会顺带跑 build.rs，把 init.js / init-debug.js 拷到
-// target/debug/ 下；debug 构建启动时从磁盘读脚本，所以改脚本不需要重编译。
+// debug 构建启动时直接从 page/ 读注入粉笔页面的脚本（见 src-tauri/src/page_bundle.rs），
+// 所以改这些脚本不需要重编译，重开应用就生效。
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -35,7 +35,7 @@ if (isWindows) {
 }
 await sleep(500);
 
-console.log("==> 增量编译（会顺带同步 init.js）");
+console.log("==> 增量编译");
 await import("./build-ui.mjs");
 // 走 shell 才能在 Windows 上找到 .cmd 形式的 cargo；整条命令写成一个字符串，
 // 避免 shell 模式下传参数数组（Node 24 起报 DEP0190 弃用警告）

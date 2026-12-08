@@ -1,0 +1,217 @@
+/* 工具栏页面的底子和窗口顶上那一条工具栏（展开 36px、收起 24px 的细条、读取中、出错）。设置页面的样式在 settings.css。
+ * 颜色：和设置页面颜色变量（settings.css 的 :root，DESIGN.md「颜色和字」）完全同值的用变量，其余是工具栏自己的色值。 */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.fenbi-toolbar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  background: var(--bg);
+  border-bottom: 1px solid #e3e8ef;
+  font: 12px/1.2 -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: #344054;
+}
+
+[data-fenbi-toolbar='collapsed'] .fenbi-toolbar {
+  height: 24px;
+  background: #f8fafc;
+}
+
+/* 设置页面开着时顶栏只有齿轮，收起时打开的也按展开的高度画（设置页面从 36px 往下排）。 */
+[data-fenbi-settings] .fenbi-toolbar {
+  height: 36px;
+  background: var(--bg);
+}
+
+[data-fenbi-toolbar='loading'] .fenbi-toolbar,
+[data-fenbi-toolbar='error'] .fenbi-toolbar {
+  height: 100vh;
+  background: #f8fafc;
+}
+
+.fenbi-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.fenbi-toolbar-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: #d8e0ea;
+}
+
+.fenbi-toolbar-btn,
+.fenbi-toolbar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #344054;
+  cursor: pointer;
+  font: inherit;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.fenbi-toolbar-btn[data-fenbi-action='catalog'] {
+  color: var(--accent);
+}
+
+.fenbi-toolbar-btn:hover,
+.fenbi-toolbar-toggle:hover,
+.fenbi-toolbar-retry:hover {
+  background: #edf3ff;
+  color: #2457a3;
+}
+
+.fenbi-toolbar-btn:active,
+.fenbi-toolbar-toggle:active,
+.fenbi-toolbar-retry:active {
+  background: #dbe8ff;
+}
+
+.fenbi-toolbar-btn:focus-visible,
+.fenbi-toolbar-toggle:focus-visible,
+.fenbi-toolbar-retry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.fenbi-toolbar-settings[aria-pressed='true'] {
+  background: #dbe8ff;
+  color: #2457a3;
+}
+
+.fenbi-toolbar-btn svg,
+.fenbi-toolbar-toggle svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.fenbi-toolbar-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 14px;
+  overflow: hidden;
+  color: #475467;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fenbi-toolbar-status[data-kind='error'] {
+  color: #a4262c;
+}
+
+/* 页面操作的回应（page_hint）：安静的深灰，和悬停提示的浅灰区分开，不用颜色喊。 */
+.fenbi-toolbar-status[data-kind='notice'] {
+  color: #1d2939;
+}
+
+/* 换笔颜色的回应前面那颗颜色圆点。 */
+.fenbi-toolbar-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(24, 24, 27, .18);
+  vertical-align: 0;
+}
+
+.fenbi-toolbar-settings {
+  position: relative;
+  margin-left: 8px;
+}
+
+.fenbi-toolbar-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dot);
+}
+
+.fenbi-toolbar-settings .fenbi-toolbar-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
+
+.fenbi-toolbar-toggle {
+  margin-left: auto;
+}
+
+.fenbi-toolbar-settings + .fenbi-toolbar-toggle {
+  margin-left: 2px;
+}
+
+[data-fenbi-toolbar='collapsed'] .fenbi-toolbar-toggle {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  gap: 5px;
+  width: 100%;
+  height: 23px;
+  border-radius: 0;
+  color: #344054;
+}
+
+[data-fenbi-toolbar='collapsed'] .fenbi-toolbar-toggle svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.fenbi-toolbar-toggle-label {
+  font-size: 11px;
+}
+
+.fenbi-toolbar-toggle-label[data-kind='error'] {
+  color: #a4262c;
+}
+
+.fenbi-toolbar-loading,
+.fenbi-toolbar-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  width: 100%;
+  height: 23px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #475467;
+  font: inherit;
+}
+
+.fenbi-toolbar-retry {
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fenbi-toolbar-btn,
+  .fenbi-toolbar-toggle {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+  }
+}

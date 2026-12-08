@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { boot, bootToolbar, DEFAULT_SETTINGS, press } from "../support/boot.mjs";
+import { boot, bootToolbar, DEFAULT_SETTINGS, pageSource, press, SETTINGS_RULES } from "../support/boot.mjs";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const clone = (value) => structuredClone(value);
@@ -157,7 +157,7 @@ test("用户把被屏蔽的键绑成快捷键：先执行用户的动作（F5 �
 
 test("做题页：本题没有标记或鼠标不在题上时，清本题键 ⇧⌫ 也拦下，不穿透给 WebKit 前进；在笔记框里打字时 ⇧⌫ 照常删字", async () => {
   const env = await boot({ url: PRACTICE_URL, html: "", platform: "MacIntel" });
-  env.evalScript(readFileSync(new URL("../../src-tauri/highlight.js", import.meta.url), "utf8"));
+  env.evalScript(pageSource(["highlight.js"]));
   env.applySettings(DEFAULT_SETTINGS);
   await env.tick();
   const question = env.element("app-ti", "question-multiple");
@@ -175,8 +175,8 @@ test("做题页：本题没有标记或鼠标不在题上时，清本题键 ⇧�
 });
 
 test("兜底之后的按键处理器都经 handled(e) 判断「别人处理过没有」，不直接看 defaultPrevented（否则兜底会让用户绑定失效）", () => {
-  const root = new URL("../../src-tauri/", import.meta.url);
-  const files = ["init.js", "highlight.js", "question-actions.js", "page-settings.js", "toolbar/toolbar.js", "toolbar/feature-settings.js"];
+  const root = new URL("../../", import.meta.url);
+  const files = ["page/init.js", "page/highlight.js", "page/question-actions.js", "page/runtime.js", "toolbar/toolbar.js", "toolbar/feature-settings.js"];
   for (const file of files) {
     const source = readFileSync(new URL(file, root), "utf8");
     assert.doesNotMatch(source, /\.defaultPrevented\b/, `${file}：按键处理器里改用 window.__fenbiKeys.handled(e)，它不把浏览器自带按键兜底（guardNative）的 preventDefault 算作「已处理」`);
@@ -208,7 +208,7 @@ async function bootSettings({ platform = "MacIntel", current = DEFAULT_SETTINGS 
     invoke(command, args) {
       if (command === "toolbar_state") return Promise.resolve([1, false, false, true]);
       if (command === "settings_info") return Promise.resolve(["0.2.0", null]);
-      if (command === "feature_settings") return Promise.resolve([clone(current), clone(DEFAULT_SETTINGS)]);
+      if (command === "feature_settings") return Promise.resolve([clone(current), clone(DEFAULT_SETTINGS), clone(SETTINGS_RULES)]);
       if (command === "save_feature_settings") {
         saved.push(clone(args.settings));
         return Promise.resolve(clone(args.settings));
