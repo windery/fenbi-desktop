@@ -13,6 +13,7 @@
  *     pointer()              鼠标最后停在哪（只认用户真的移动的鼠标）：{ x, y }，不知道就是 null
  *     pointerTarget()        鼠标指着的元素，不知道就是 null
  *     onPointer(fn)          鼠标位置变了（真的移动、或忘掉）之后调 fn(pointer())
+ *     onRouteChange(fn)      换页通知：地址变了以后在下一个任务里调 fn()（只在做题站上有）
  *
  * 边界照旧（AGENTS.md「包装层的边界」）：除了 style() 插的样式，不往页面插元素；不读题目数据、不调站点接口、不联网、不存东西。
  */
@@ -150,6 +151,71 @@
     });
   }
 
+  /* ── 换页通知 ─────────────────────────────────────────────
+   * 粉笔是 SPA：换页只改地址（History API），不重载文档，pushState / replaceState 也不发事件。
+   * 这里一处察觉地址变化，两件事用它：
+   *   - 进出做题页时让工具栏重读（practice_page_changed，无参数，Rust 自己读页面地址）；整页导航由 on_page_load 通知，不归这里。
+   *     在察觉的当下就发：站点调 pushState 的同一刻工具栏就开始重读。
+   *   - onRouteChange(fn)：划词、题目快捷键订阅。地址变了以后在下一个任务里调 fn()，站点同一轮里接着做的渲染先跑完；
+   *     同一个任务里连着改几次只调一次，调的时候地址可能已经又改回去了，订阅方按此刻的地址自己判断。
+   *     订阅方处理用户的按键、点击时照样自己看一眼地址，通知只是不用等它们下一次定时检查。
+   * 察觉的办法：站点调 pushState / replaceState 时当场看；浏览器前进后退（popstate）时等这次遍历提交后再看
+   * （WebKit 分发 popstate 时原生 WKWebView.URL 还可能指向前一页，Rust 读到的会是旧地址）；
+   * 不走 History API 的改动（例如 Navigation API）靠每 ROUTE_POLL_MS 比一次地址兜底。
+   * 只在做题站上察觉（订阅它的两个脚本只在那里生效，做题页也只在那里）。 */
+  var ROUTE_POLL_MS = 400;
+  var routeListeners = [];
+  var seenHref = location.href;
+  var routeQueued = false;
+
+  function doingQuestions() {
+    var page = practicePage(location.pathname);
+    return !!page && !page.review;
+  }
+  var wasPractice = doingQuestions();
+  function practiceChanged() {
+    var practice = doingQuestions();
+    if (wasPractice === practice) return;
+    wasPractice = practice;
+    var ipc = window.__TAURI_INTERNALS__;
+    if (ipc) ipc.invoke("practice_page_changed").catch(function (error) {
+      console.error("工具栏页面状态更新失败", error);
+    });
+  }
+
+  function notifyRoute() {
+    routeQueued = false;
+    for (var i = 0; i < routeListeners.length; i++) {
+      try {
+        routeListeners[i]();
+      } catch (e) {}
+    }
+  }
+
+  function lookRoute() {
+    if (location.href === seenHref) return;
+    seenHref = location.href;
+    practiceChanged();
+    if (routeQueued) return;
+    routeQueued = true;
+    setTimeout(notifyRoute, 0);
+  }
+
+  if (spa) {
+    ["pushState", "replaceState"].forEach(function (method) {
+      var original = history[method];
+      history[method] = function () {
+        var result = original.apply(this, arguments);
+        lookRoute();
+        return result;
+      };
+    });
+    window.addEventListener("popstate", function () {
+      setTimeout(lookRoute, 0);
+    });
+    setInterval(lookRoute, ROUTE_POLL_MS);
+  }
+
   window.__fenbiRuntime = Object.freeze({
     spa: spa,
     practicePage: practicePage,
@@ -162,33 +228,8 @@
     onPointer: function (fn) {
       pointerListeners.push(fn);
     },
+    onRouteChange: function (fn) {
+      routeListeners.push(fn);
+    },
   });
-
-  // 整页导航由 on_page_load 通知。SPA 只在进出做题页时让工具栏重读，IPC 不带地址或练习 ID。
-  if (!spa) return;
-  function doingQuestions() {
-    var page = practicePage(location.pathname);
-    return !!page && !page.review;
-  }
-  var wasPractice = doingQuestions();
-  function routeChanged() {
-    var practice = doingQuestions();
-    if (wasPractice === practice) return;
-    wasPractice = practice;
-    var ipc = window.__TAURI_INTERNALS__;
-    if (ipc) ipc.invoke("practice_page_changed").catch(function (error) {
-      console.error("工具栏页面状态更新失败", error);
-    });
-  }
-  // 粉笔通过 History API 切页。pushState / replaceState 不触发 popstate。
-  ["pushState", "replaceState"].forEach(function (method) {
-    var original = history[method];
-    history[method] = function () {
-      var result = original.apply(this, arguments);
-      routeChanged();
-      return result;
-    };
-  });
-  // WebKit 分发 popstate 时原生 WKWebView.URL 还可能指向前一页；等这次遍历提交后再通知 Rust。
-  window.addEventListener("popstate", function () { setTimeout(routeChanged, 0); });
 })();

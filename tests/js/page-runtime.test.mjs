@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { manifest, REPO_ROOT, scriptName } from "../../scripts/page-bundle.mjs";
-import { boot, CATALOG_URL, PRACTICE_URL } from "../support/boot.mjs";
+import { boot, CATALOG_URL, DEFAULT_SETTINGS, PRACTICE_URL } from "../support/boot.mjs";
 
 /** 整串页面脚本包（release 构建的那些）跑在 url 上。 */
 async function bootBundle(url = PRACTICE_URL, options = {}) {
@@ -155,4 +155,94 @@ test("运行时的接口是冻结的：页面脚本换不掉里面的函数（�
   env.evalScript("window.__fenbiRuntime.pointer = function () { return { x: 1, y: 1 }; }; window.__fenbiRuntime.spa = false;");
   assert.deepEqual(env.window.__fenbiRuntime.pointer(), { x: 30, y: 40 });
   assert.equal(env.window.__fenbiRuntime.spa, true);
+});
+
+/* ── 换页通知 ── */
+
+/** 订阅换页通知，返回每次通知时的路径。 */
+function routeLog(env) {
+  const seen = [];
+  env.runtime.onRouteChange(() => seen.push(env.location.pathname));
+  return seen;
+}
+
+test("换页通知：站点调 pushState / replaceState 后，在下一个任务里通知（不等定时检查）；同一个任务里连着改几次只通知一次", async () => {
+  const env = await bootBundle();
+  const seen = routeLog(env);
+  env.history.pushState(null, "", "/ti/exam/exercise/2");
+  assert.deepEqual(seen, [], "不在站点调 pushState 的当中通知");
+  env.advance(0);
+  assert.deepEqual(seen, ["/ti/exam/exercise/2"]);
+
+  env.history.replaceState(null, "", "/ti/exam/exercise/3");
+  env.history.pushState(null, "", "/ti/exam/exercise/4");
+  env.advance(0);
+  assert.deepEqual(seen, ["/ti/exam/exercise/2", "/ti/exam/exercise/4"], "连着改两次只通知一次，订阅方看此刻的地址");
+
+  env.history.pushState(null, "", "/ti/exam/exercise/4");
+  env.advance(1000);
+  assert.equal(seen.length, 2, "地址没变不通知");
+});
+
+test("换页通知：同一个任务里改走又改回来也通知一次（订阅方按此刻的地址自己判断，这时就是没换）", async () => {
+  const env = await bootBundle();
+  const seen = routeLog(env);
+  env.history.pushState(null, "", "/ti/exam/exercise/2");
+  env.history.pushState(null, "", "/ti/exam/exercise/1234567");
+  env.advance(0);
+  assert.deepEqual(seen, ["/ti/exam/exercise/1234567"]);
+});
+
+test("换页通知：浏览器前进后退在遍历提交后通知；不走 History API 的改动最晚 400 毫秒内察觉，工具栏也跟着重读", async () => {
+  const env = await bootBundle("https://spa.fenbi.com/ti/exam/solution/1234567");
+  const seen = routeLog(env);
+  env.history.pushState(null, "", "/ti/exam/solution/2");
+  env.advance(0);
+  env.history.back();
+  assert.deepEqual(seen, ["/ti/exam/solution/2"], "popstate 当中不通知");
+  env.advance(0);
+  assert.deepEqual(seen, ["/ti/exam/solution/2", "/ti/exam/solution/1234567"]);
+
+  // 例如站点改用 Navigation API：地址变了，没有 pushState、也没有 popstate
+  const ipcBefore = env.invocations.filter((c) => c === "practice_page_changed").length;
+  Object.assign(env.location, { pathname: "/ti/exam/exercise/1234567", href: "https://spa.fenbi.com/ti/exam/exercise/1234567" });
+  env.advance(400);
+  assert.deepEqual(seen.at(-1), "/ti/exam/exercise/1234567", "兜底的定时比较察觉到了");
+  assert.equal(env.invocations.filter((c) => c === "practice_page_changed").length, ipcBefore + 1, "从解析页进了做题页：工具栏重读");
+});
+
+test("换页通知：一个订阅方抛错不影响别的；只在做题站上有", async () => {
+  const env = await bootBundle();
+  env.runtime.onRouteChange(() => {
+    throw new Error("订阅方自己的错");
+  });
+  const seen = routeLog(env);
+  env.history.pushState(null, "", "/ti/exam/exercise/2");
+  env.advance(0);
+  assert.deepEqual(seen, ["/ti/exam/exercise/2"]);
+
+  const catalog = await bootBundle(CATALOG_URL);
+  const elsewhere = routeLog(catalog);
+  catalog.history.pushState(null, "", "/spa/tiku/guide/other");
+  catalog.advance(1000);
+  assert.deepEqual(elsewhere, []);
+});
+
+test("订阅方静置时换页不用等自己的定时检查：划词下一个任务里就按新地址读存档，题目快捷键的焦点环下一个任务里就离开上一页的题", async () => {
+  const env = await bootBundle(PRACTICE_URL, { settings: { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, locate: "current" } } });
+  env.window.innerHeight = 800;
+  env.applySettings({ ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, locate: "current" } });
+  const question = env.element("app-ti");
+  question.rect = { top: 80, bottom: 580 };
+  env.advance(400);
+  assert.equal(question.getAttribute("data-fenbi-current"), "", "前提：焦点环在这道题上");
+
+  env.history.pushState(null, "", "/ti/exam/exercise/other");
+  env.advance(0);
+  assert.deepEqual(
+    env.calls.filter((c) => c.command === "read_practice_marks").at(-1),
+    { command: "read_practice_marks", args: { practice: "exercise:other" } },
+    "划词切到新练习"
+  );
+  assert.equal(question.getAttribute("data-fenbi-current"), null, "上一页的题不再标着");
 });

@@ -93,7 +93,11 @@
   var boxed = null;
   var boxedHref = null;
   /* 换页过渡：pageHref 是上次看到的地址，known 是那时页面上的题；地址变了，known 就是上一页的，
-   * 在它们全部卸下（或 STALE_MAX_MS 过去）之前不认它们，免得收藏、标记写到上一页的题上（WP-173 #2）。 */
+   * 在它们全部卸下（或 STALE_MAX_MS 过去）之前不认它们，免得收藏、标记写到上一页的题上（WP-173 #2）。
+   * 地址变没变每次用到题目时自己看（questions()），页面运行时的换页通知只是让这一看不用等下一次定时扫描。
+   * highlight.js 也有一套「换页后上一页的题不算」，两套故意不一样、不合成一套：这里认错题只是多点一下收藏 / 标记
+   * （再按一下能撤回），一直停住却会让快捷键不动，所以最多认 3 秒、按整个地址认换页、看到的题目在每次用到时记；
+   * 划词认错题会把存档画到、写到上一页的题上（写进磁盘，撤不回），所以那边没有超时、由 MutationObserver 跟着 DOM 记、只看路径。 */
   var pageHref = location.href;
   var known = [];
   var stale = null;
@@ -569,7 +573,7 @@
   }
 
   /* highlight.js 的「清除本题标记」也认单题动作的那道（同一件事处处一样）：「当前题」下是标着的那道，「鼠标」下是鼠标指着的那道。
-   * 做题快捷键关着时返回 undefined，划词照旧看它自己记的鼠标位置。
+   * 做题快捷键关着时返回 undefined，划词照旧看鼠标指着的那道（页面运行时记的鼠标位置）。
    * 只读、不可改写：页面脚本换不掉它。 */
   try {
     Object.defineProperty(window, "__fenbiCurrentQuestion", {
@@ -580,10 +584,13 @@
     });
   } catch (e) {}
 
-  source.subscribe(function () {
+  /* 看一遍页面：答案展开方式点该点的折叠箭头，焦点环挪到当前题上。设置变了、换页、定时扫描都走它。 */
+  function rescan() {
     if (!again) expandPass();
     paintBox();
-  });
+  }
+  source.subscribe(rescan);
+  runtime.onRouteChange(rescan);
 
   var PASSIVE = { capture: true, passive: true };
   window.addEventListener("wheel", onUserScroll, PASSIVE);
@@ -595,8 +602,5 @@
   window.addEventListener("scroll", queuePaint, PASSIVE);
   window.addEventListener("resize", queuePaint, PASSIVE);
   /* 站点换题、展开收起解析、出现新题都不发滚动事件：跟着展开方式的扫描一起，定时把标识挪到位。 */
-  setInterval(function () {
-    if (!again) expandPass();
-    paintBox();
-  }, EXPAND_MS);
+  setInterval(rescan, EXPAND_MS);
 })();

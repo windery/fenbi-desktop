@@ -86,7 +86,7 @@
   var HOVER_NAME = "fenbi-mark-hover";
   /* TreeWalker 只看文字节点（NodeFilter.SHOW_TEXT）。 */
   var SHOW_TEXT = 4;
-  /* 隔多久看一次：地址变了没有（站点用 pushState 换页不发事件），还有没恢复上的标记要不要再找。 */
+  /* 隔多久看一次：还有没恢复上的标记要不要再找、没读成的存档要不要重读、没发出的改动要不要补发。换页不靠它，由页面运行时通知。 */
   var WATCH_MS = 500;
   var settings = source.get().highlight;
   /* 当前这一页：{ practice, review }（review = 解析页），不在做题页为 null。练习相同、换了页（练习页交卷到解析页）也算换页。 */
@@ -127,7 +127,11 @@
    * 算「过渡中」（waiting）：不恢复、不标、不删改、不写。新题目出现后旧的还没卸下时，旧的不算题目。
    * 站点在改地址的同一刻就换好了题目（换练习前没来得及看一眼）时，换上的不在 known 里，不会被当成旧的。
    * 过渡中也要记：A 换视图的过渡里 A 新视图的题目挂上了、页面还没检查，地址又先切到 B 时，
-   * 这些题目是上一页的；不记下来就会被当成 B 的，B 的存档画到它们上面，在上面清本题会删掉 B 的存档（WP-91）。 */
+   * 这些题目是上一页的；不记下来就会被当成 B 的，B 的存档画到它们上面，在上面清本题会删掉 B 的存档（WP-91）。
+   * question-actions.js 也有一套「换页后上一页的题不算」，两套故意不一样、不合成一套：这里认错题的后果是把这一页的存档
+   * 画到、写到上一页的题上（写进磁盘，撤不回），所以没有超时，宁可一直停在过渡期；看到的题目由 MutationObserver 跟着 DOM 记，
+   * 地址只看路径（查询串变了不算换练习）。题目快捷键认错题只是多点一下收藏 / 标记（再按一下能撤回），停住却会让快捷键一直不动，
+   * 所以那边最多认 3 秒，按整个地址认换页。 */
   var known = [];
   var stale = null;
   var waiting = false;
@@ -658,7 +662,7 @@
     observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   }
 
-  /* 每次操作、鼠标移动、滚动、前进后退时先跑一遍；站点用 pushState 换页不发事件，watch 定时补上。
+  /* 每次操作、鼠标移动、滚动、前进后退和页面运行时通知换页（runtime.onRouteChange）时先跑一遍。
    * 收到最新设置之前什么都不做。重新找待恢复的、看过渡有没有结束，都只在题目里的节点变过之后做
    * （没有 MutationObserver 时每次都做）。 */
   function sync() {
@@ -1023,12 +1027,10 @@
     if (typeof next === "number") generation = next;
   };
 
-  /* 站点 pushState 换练习不发事件：定时看一眼地址，变了就 sync（换练习、读存档、恢复），不等鼠标动。
-   * 还有没恢复上的标记、或还在过渡中时，题目里的节点变过才再看一次；没读成的存档在这里重读，没发出的改动在这里补发。
-   * 地址没变、什么都不用等时只比一次地址。 */
+  /* 静置不动时的定时检查：还有没恢复上的标记、或还在过渡中时，题目里的节点变过才再看一次；没读成的存档在这里重读，
+   * 没发出的改动在这里补发。什么都不用等时什么都不做。 */
   function watch() {
     if (
-      location.pathname !== lastPath ||
       ((pending.length || waiting) && domChanged) ||
       (loadFailed && practice) ||
       (dirty && !writing && loaded && !waiting)
@@ -1051,6 +1053,8 @@
     if (pointer) refresh();
     else setHovered(null);
   });
+  /* 站点换页（静置不动、不按键时也算）：换练习、读存档、恢复，不等鼠标动。 */
+  runtime.onRouteChange(sync);
   setInterval(watch, WATCH_MS);
   sync();
 })();
