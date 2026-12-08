@@ -9,8 +9,8 @@
 //! - 快捷键只有一处定义：`shared/shortcuts.json` 的快捷键表（见 shortcuts.rs），默认值、认得的动作、校验都从它来。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
 //! - 粉笔页面拿设置只有两条路，都是 Rust 主动推：启动时拼进 initialization_script
-//!   （`page-settings.js` 的 `__FENBI_SETTINGS__`），之后保存时、每个文档提交时（Started）和加载完成时 `eval` 推一次新值。
-//!   页面在收到这个文档的第一次推送之前不处理划词输入（见 page-settings.js），免得整页重载后用旧设置。
+//!   （`runtime.js` 的 `__FENBI_SETTINGS__`），之后保存时、每个文档提交时（Started）和加载完成时 `eval` 推一次新值。
+//!   页面在收到这个文档的第一次推送之前不处理划词输入（见 runtime.js），免得整页重载后用旧设置。
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -397,7 +397,7 @@ pub struct SettingsState {
 
 impl SettingsState {
     pub fn load(app: &tauri::AppHandle) -> Self {
-        let path = store::data_dir(app).map(|dir| dir.join("feature-settings.json"));
+        let path = store::path(app, "feature-settings.json");
         Self {
             current: Mutex::new(path.as_deref().map(Settings::load).unwrap_or_default()),
             path,
@@ -432,15 +432,10 @@ pub fn push_allowed(url: &tauri::Url) -> bool {
     }
 }
 
-/// 把当前设置推给粉笔页面（`page-settings.js` 的入口）。调用方先过 `push_allowed`。
-/// 文档刚提交时这段 eval 可能先于 initialization_script 执行：那时入口还没有，就把值放在
-/// `window.__fenbiLatestSettings`，page-settings.js 一开始接过去。
+/// 把当前设置推给粉笔页面的脚本（`runtime.js` 的入口，见 `js_calls::apply_settings`）。调用方先过 `push_allowed`。
 pub fn apply_script(settings: &Settings) -> String {
-    APPLY_TEMPLATE.replace("__SETTINGS__", &settings.to_js())
+    super::js_calls::apply_settings(&settings.to_js())
 }
-
-/// `tests/js/highlight.test.mjs` 读这一行，在替身里执行同一段脚本。
-const APPLY_TEMPLATE: &str = "if (window.__fenbiApplySettings) window.__fenbiApplySettings(__SETTINGS__); else window.__fenbiLatestSettings = __SETTINGS__;";
 
 /// 设置页面打开时读：(当前设置, 默认设置)。默认设置给「恢复默认」用。
 #[tauri::command]

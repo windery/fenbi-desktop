@@ -619,6 +619,7 @@ export function createEnv(options = {}) {
     const next = new URL(href);
     location.protocol = next.protocol;
     location.hostname = next.hostname;
+    location.port = next.port;
     location.pathname = next.pathname;
     location.search = next.search;
     location.href = next.href;
@@ -627,6 +628,7 @@ export function createEnv(options = {}) {
   const location = {
     protocol: parsed.protocol,
     hostname: parsed.hostname,
+    port: parsed.port,
     pathname: parsed.pathname,
     search: parsed.search,
     href: parsed.href,
@@ -896,7 +898,7 @@ export function createEnv(options = {}) {
   // 用 new Function 把真实脚本直接跑起来：测的是真实实现，不是副本。
   // 粉笔页面的脚本经 pageSource 按生产清单（page/manifest.json）的顺序拼，只挑这次要测的几个；
   // 工具栏页面的脚本按 toolbar/index.html 的顺序拼。
-  const pageHead = ["page-settings.js", "shortcuts.js"];
+  const pageHead = ["runtime.js", "shortcuts.js"];
   const source = options.toolbar
     ? toolbarScript()
     : pageSource(

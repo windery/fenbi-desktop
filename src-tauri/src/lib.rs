@@ -9,10 +9,11 @@
 // 并在做题页提供只叠底色的划词标记（`highlight.js`，见 docs/adr/0004）。
 // 它不驱动答题、不提交试卷、不选分类、不调用站点私有接口。
 //
-// ## 它确实会读 cookie —— 但只读名字
+// ## 它确实会读 cookie —— 但只看名字和域
 //
-// 为了判断"还要不要弹登录框"，这里用 `Webview::cookies_for_url()` 读本地凭证信号，
-// 只看粉笔域下的 cookie 名字。
+// 为了判断"还要不要弹登录框"，这里读 WebView 的 cookie 存储（`Webview::cookies()`）
+// 得到本地凭证信号：只看会发给跳转目标主机的 cookie 叫什么，不用它的值。
+// 为什么不用 `cookies_for_url()` 见 `read_credentials`。
 // 读到凭证**不等于**登录有效：那只是一个本地观测，服务端可能早就拒绝了它。
 // 所以代码和文案里都不写"已验证登录"，只写"观测到凭证"。
 // 判定的分层见 `login_state.rs` 的模块文档。
@@ -28,9 +29,11 @@
 //   * 登录是页内模态框，凭证是 HttpOnly cookie，JS 读不到
 //   * login.fenbi.com/api/users/{info,current} 在未登录时也返回 200 + userId，不可作判据
 
+mod js_calls;
 mod login_state;
 mod marks;
 mod page_bundle;
+mod proxy;
 mod settings;
 mod shortcuts;
 mod store;
@@ -41,11 +44,7 @@ mod window_fit;
 use login_state::{Credentials, WatchPoll, WatchShared};
 use std::sync::Arc;
 use tauri::webview::PageLoadEvent;
-use tauri::{
-    LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Webview, WebviewBuilder,
-    WebviewUrl, WindowBuilder,
-};
-use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+use tauri::{LogicalPosition, LogicalSize, Manager, Webview, WebviewBuilder, WebviewUrl};
 
 /// 刷题入口页 = 题库目录页。
 ///
@@ -92,22 +91,33 @@ fn parse_checked_url(raw: &str, what: &str) -> Result<tauri::Url, Box<dyn std::e
 
 /// 读一次本地凭证信号。
 ///
-/// 只取粉笔域（`site` 是跳转目标 URL）下的 cookie：站内第三方 iframe 若恰好也
-/// 种了同名 cookie，不能把它当成粉笔凭证。
+/// 读 cookie 存储里的**全部** cookie（`Webview::cookies()`），交给
+/// [`login_state::credentials_from`] 按跳转目标 `site` 的主机挑出会发给它的那些。
+///
+/// 不用 `Webview::cookies_for_url()`：wry 0.55.1 在 macOS 上的实现先取全部 cookie，
+/// 再要求 cookie 的域与 URL 的主机**全等**，而 `Cookie::domain()` 会去掉开头的点。
+/// 粉笔的登录 cookie 都种在 `.fenbi.com`，读出来是 `fenbi.com`，永远不等于
+/// `www.fenbi.com`，于是全被滤掉，macOS 上的凭证信号永远是 `Absent`。
+/// Windows / Linux 的 `cookies_for_url()` 由系统做域名匹配，没有这个问题；
+/// 自己匹配让三个平台走同一条路。
 ///
 /// 读取失败映射成 [`Credentials::Unknown`]，**不是** `Absent`：一次读取故障
 /// 不等于用户登出，把它当登出会弹出本不该弹的登录框。
 fn read_credentials(win: &Webview, site: &tauri::Url) -> Credentials {
-    let names = win
-        .cookies_for_url(site.clone())
+    // 跳转目标过了 entry_url_policy，一定带主机。万一没有也只能算「读不出」，不能当登出。
+    let Some(host) = site.host_str() else {
+        return Credentials::Unknown;
+    };
+    let cookies = win
+        .cookies()
         .map(|cookies| {
             cookies
                 .iter()
-                .map(|c| c.name().to_string())
+                .map(|c| (c.name().to_string(), c.domain().map(str::to_string)))
                 .collect::<Vec<_>>()
         })
         .map_err(|_| ());
-    login_state::credentials_from(names)
+    login_state::credentials_from(cookies, host)
 }
 
 /// 注入脚本重读当前判定。返回 `[seq, "pending" | "logged-in" | "logged-out"]`。
@@ -125,11 +135,8 @@ fn current_login_decision(state: tauri::State<'_, Arc<WatchShared>>) -> (u64, St
 /// eval 只喊一声，**绝不携带序号或判定**：读到什么永远取决于页面重读的那一刻。
 /// 旧文档里发出的 eval 晚到新文档时，只会让新页面重读它自己的 pending，不会把
 /// 旧页面的过期判定写进去——所以这里不需要 document token。
-const REFRESH_DECISION_SCRIPT: &str =
-    "window.__fenbiRefreshLoginDecision && window.__fenbiRefreshLoginDecision();";
-
 fn refresh_page_decision(win: &Webview) {
-    let _ = win.eval(REFRESH_DECISION_SCRIPT);
+    let _ = win.eval(js_calls::refresh_login_decision());
 }
 
 /// 一次页面加载事件对共享状态的更新。生产回调与测试共用这一份。
@@ -275,19 +282,8 @@ fn build_window(
 
     // 页面加载事件（Started/Finished）直接写进共享状态，watcher 用 Condvar 等它。
     app.manage(toolbar::ToolbarState::new(app, parsed_target.as_str()));
-    // 窗口尺寸：读 tauri-plugin-window-state 上次存的记录（尺寸 / 位置 / 是否最大化），
-    // 收进显示器工作区后自己设上；没有记录（首次启动）就最大化。插件只负责保存。
-    // 不用 `.fullscreen(true)`：Windows / Linux 上那是无边框盖住任务栏，
-    // 没有最小化和关闭按钮，和 macOS 的"全屏 Space"完全不是一回事。
-    // 先隐藏建窗：位置尺寸设好再显示，不会先闪一下默认大小。
-    let saved = read_saved_window_state(app);
-    let window = WindowBuilder::new(app, WINDOW_LABEL)
-        .title("粉笔刷题")
-        .inner_size(1180.0, 880.0)
-        .min_inner_size(MIN_INNER_SIZE.0, MIN_INNER_SIZE.1)
-        .visible(false)
-        .build()?;
-    place_window(&window, saved)?;
+    // 主窗口先隐藏着建好、按上次的记录摆好（window_fit.rs），加上两个 WebView 后才显示。
+    let window = window_fit::build_hidden(app, WINDOW_LABEL, "粉笔刷题", (1180.0, 880.0))?;
     // Visible uses FullSizeContentView on macOS and clips child views under the titlebar.
     #[cfg(target_os = "macos")]
     window.set_title_bar_style(tauri::TitleBarStyle::Transparent)?;
@@ -334,7 +330,7 @@ fn build_window(
                 // Started 在三个平台上都是新文档已经提交的时候（macOS didCommitNavigation、
                 // Windows ContentLoading、Linux Committed），这时就推，不等 Finished：页面上挂着一张
                 // 迟迟加载不完的图片时 Finished 一直不来，划词会一直不能用。Finished 再补推一次。
-                // 划词脚本收到推送之前不处理输入（page-settings.js 的 ready），整页重载后不会用旧设置。
+                // 划词脚本收到推送之前不处理输入（runtime.js 的 ready），整页重载后不会用旧设置。
                 // 站外文档（主 WebView 的同窗导航可以离开粉笔域）不推。
                 if settings::push_allowed(payload.url()) {
                     let current = w.state::<settings::SettingsState>().current();
@@ -400,68 +396,12 @@ fn build_window(
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(ms));
             println!("[fenbi-wrapper] DEBUG: dropping session after {ms}ms");
-            let _ =
-                w.eval("window.__fenbiDebugRequestLogout && window.__fenbiDebugRequestLogout();");
+            let _ = w.eval(js_calls::debug_request_logout());
         });
     }
 
     window.show()?;
     let _ = win.set_focus();
-    Ok(())
-}
-
-/// 内容区最小尺寸（逻辑像素）。
-const MIN_INNER_SIZE: (f64, f64) = (900.0, 640.0);
-
-/// 按上次的记录摆放窗口，并收进显示器工作区（#9），该最大化的再最大化。
-///
-/// 插件自己的恢复不看屏幕大小：换到小屏、拔掉外接屏之后窗口会跑出屏幕；
-/// 而且它的恢复和建窗不同步，事后读回来再收会读到旧尺寸。所以让插件跳过
-/// 恢复（`skip_initial_state`），这里直接用记录算好一次设上。
-/// 记录为最大化时也收"普通尺寸"：用户一取消最大化，回到的就是收好的那个。
-fn place_window(window: &tauri::Window, saved: Option<window_fit::Saved>) -> tauri::Result<()> {
-    let to_rect = |r: &tauri::PhysicalRect<i32, u32>| window_fit::Rect {
-        x: r.position.x,
-        y: r.position.y,
-        width: r.size.width,
-        height: r.size.height,
-    };
-    let work_areas: Vec<_> = window
-        .available_monitors()?
-        .iter()
-        .map(|m| to_rect(m.work_area()))
-        .collect();
-    let primary = window.primary_monitor()?.map(|m| to_rect(m.work_area()));
-    let pos = window.outer_position()?;
-    let outer = window.outer_size()?;
-    let inner = window.inner_size()?;
-    let scale = window.scale_factor()?;
-    let placement = window_fit::place(
-        saved,
-        window_fit::Rect {
-            x: pos.x,
-            y: pos.y,
-            width: outer.width,
-            height: outer.height,
-        },
-        (
-            outer.width.saturating_sub(inner.width),
-            outer.height.saturating_sub(inner.height),
-        ),
-        (
-            (MIN_INNER_SIZE.0 * scale).round() as u32,
-            (MIN_INNER_SIZE.1 * scale).round() as u32,
-        ),
-        &work_areas,
-        primary,
-    );
-    if let Some(f) = placement.fitted {
-        window.set_size(PhysicalSize::new(f.inner_width, f.inner_height))?;
-        window.set_position(PhysicalPosition::new(f.x, f.y))?;
-    }
-    if placement.maximize {
-        window.maximize()?;
-    }
     Ok(())
 }
 
@@ -474,43 +414,6 @@ fn focus_existing_window(app: &tauri::AppHandle) {
         let _ = window.set_focus();
     }
 }
-
-/// 读窗口状态插件上次存的记录。没有记录就是首次启动。
-fn read_saved_window_state(app: &tauri::AppHandle) -> Option<window_fit::Saved> {
-    let dir = app.path().app_config_dir().ok()?;
-    let json = std::fs::read_to_string(dir.join(app.filename())).ok()?;
-    parse_saved_window_state(&json, WINDOW_LABEL)
-}
-
-/// 解析插件的记录文件（格式属于钉死的 tauri-plugin-window-state 2.4.0）。
-/// 插件给从没存过的窗口写全 0 的默认记录，宽高为 0 的当作没有记录。
-fn parse_saved_window_state(json: &str, label: &str) -> Option<window_fit::Saved> {
-    let state: serde_json::Value = serde_json::from_str(json).ok()?;
-    let w = state.get(label)?;
-    let int = |key: &str| w.get(key).and_then(serde_json::Value::as_i64);
-    let maximized = w.get("maximized")?.as_bool()?;
-    // 最大化时插件把普通状态的位置记在 prev_x / prev_y
-    let (x, y) = if maximized {
-        (int("prev_x")?, int("prev_y")?)
-    } else {
-        (int("x")?, int("y")?)
-    };
-    let width = u32::try_from(int("width")?).ok().filter(|v| *v > 0)?;
-    let height = u32::try_from(int("height")?).ok().filter(|v| *v > 0)?;
-    Some(window_fit::Saved {
-        x: i32::try_from(x).ok()?,
-        y: i32::try_from(y).ok()?,
-        width,
-        height,
-        maximized,
-    })
-}
-
-/// 窗口状态里只记尺寸、位置和是否最大化。不记全屏 / 可见 / 边框：
-/// 这些由代码决定，不该被上一次运行的状态覆盖。
-const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
-    .union(StateFlags::POSITION)
-    .union(StateFlags::MAXIMIZED);
 
 /// 心跳间隔。`FENBI_DEBUG_HEARTBEAT_MS` 仅用于测试时收缩间隔。
 fn heartbeat_interval_ms() -> u64 {
@@ -540,13 +443,7 @@ pub fn run() {
         focus_existing_window(app)
     }));
     builder
-        .plugin(
-            tauri_plugin_window_state::Builder::new()
-                .with_state_flags(WINDOW_STATE_FLAGS)
-                // 恢复由 place_window 自己做（要先收进工作区），插件只管保存
-                .skip_initial_state(WINDOW_LABEL)
-                .build(),
-        )
+        .plugin(window_fit::state_plugin(WINDOW_LABEL))
         .invoke_handler(tauri::generate_handler![
             current_login_decision,
             toolbar::toolbar_action,

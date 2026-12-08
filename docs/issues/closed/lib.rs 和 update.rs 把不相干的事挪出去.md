@@ -1,6 +1,6 @@
 # lib.rs 和 update.rs 把不相干的事挪出去
 
-状态：needs-triage（2026-12-07 架构走查提出的候选；这两个文件近期改得少，优先级低）
+状态：已完成
 
 ## 要达成什么
 
@@ -24,3 +24,7 @@
 ## 要读的文件
 
 - `src-tauri/src/lib.rs`、`src-tauri/src/update.rs`、`src-tauri/src/window_fit.rs`、`src-tauri/src/store.rs`、`src-tauri/src/toolbar.rs`
+
+## 记录
+
+- 2026-12-07 分支 `refactor/rust-modules` 做完：系统代理发现拆成 `proxy.rs`（只露 `for_url`）；Rust 调页面函数的脚本收进 `js_calls.rs`，每个名字只写一次，叫工具栏重读状态改调 `toolbar::refresh`；`seen-version`、`toolbar-state` 改走 `store.rs`（正式版路径和格式不变，开发版移到 `dev/`，有测试锁住）；窗口摆放并进 `window_fit.rs`（`state_plugin` + `build_hidden`）；`marks.rs` 的 `clear` 注释挪回；`require_content` 收进 `toolbar.rs`。没做：登录观察线程（约 150 行）和入口地址校验还在 `lib.rs`，登录观察刚为 macOS cookie 改过，等那边合并后再挪；`toolbar.rs` 的 Linux 布局和 `action_script` 里内嵌的导航 JS 没拆，改动大，要另开议题。

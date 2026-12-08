@@ -33,7 +33,7 @@ for (const debugBuild of [false, true]) {
       .map(scriptName);
     const env = await boot({ url: PRACTICE_URL, html: "", pageScripts: names });
     const w = env.window;
-    assert.equal(typeof w.__fenbiSettings, "object", "page-settings.js");
+    assert.equal(typeof w.__fenbiSettings, "object", "runtime.js");
     assert.equal(typeof w.__fenbiKeys, "object", "shortcuts.js");
     assert.equal(typeof w.__fenbiRefreshLoginDecision, "function", "init.js");
     assert.equal(typeof w.__fenbiClearMarks, "function", "highlight.js");
