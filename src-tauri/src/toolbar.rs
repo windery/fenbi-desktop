@@ -108,6 +108,14 @@ pub(crate) fn require_toolbar(label: &str) -> Result<(), String> {
     }
 }
 
+pub(crate) fn require_content(label: &str) -> Result<(), String> {
+    if label == CONTENT {
+        Ok(())
+    } else {
+        Err("仅粉笔页面可调用此命令".into())
+    }
+}
+
 #[tauri::command]
 pub fn toolbar_state(
     webview: Webview,
@@ -150,9 +158,7 @@ pub fn refresh(app: &tauri::AppHandle) {
 
 #[tauri::command]
 pub fn practice_page_changed(webview: Webview) -> Result<(), String> {
-    if webview.label() != CONTENT {
-        return Err("仅粉笔页面可调用此命令".into());
-    }
+    require_content(webview.label())?;
     refresh_practice_page(&webview)
 }
 
@@ -305,9 +311,7 @@ pub fn page_hint(
     kind: String,
     value: Option<u32>,
 ) -> Result<(), String> {
-    if webview.label() != CONTENT {
-        return Err("仅粉笔页面可调用此命令".into());
-    }
+    require_content(webview.label())?;
     show_hint(&app, &kind, value.unwrap_or(0))
 }
 

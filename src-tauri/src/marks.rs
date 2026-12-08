@@ -25,7 +25,7 @@ use tauri::{Manager, Webview};
 use super::js_calls;
 use super::settings::SettingsState;
 use super::store;
-use super::toolbar::{CONTENT, TOOLBAR, require_toolbar};
+use super::toolbar::{CONTENT, TOOLBAR, require_content, require_toolbar};
 
 /// [第几道题, 题内起点偏移, 题内终点偏移, 颜色下标]
 pub type Mark = [u32; 4];
@@ -327,14 +327,6 @@ impl MarksState {
         inner.book = Some(Book::new());
         inner.generation += 1;
         Ok(inner.generation)
-    }
-}
-
-fn require_content(label: &str) -> Result<(), String> {
-    if label == CONTENT {
-        Ok(())
-    } else {
-        Err("仅粉笔页面可调用此命令".into())
     }
 }
 
