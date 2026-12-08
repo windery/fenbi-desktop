@@ -30,6 +30,7 @@
 //   * login.fenbi.com/api/users/{info,current} 在未登录时也返回 200 + userId，不可作判据
 
 mod js_calls;
+mod launch;
 mod login_state;
 mod marks;
 mod page_bundle;
@@ -46,48 +47,7 @@ use std::sync::Arc;
 use tauri::webview::PageLoadEvent;
 use tauri::{LogicalPosition, LogicalSize, Manager, Webview, WebviewBuilder, WebviewUrl};
 
-/// 刷题入口页 = 题库目录页。
-///
-/// 这个页面会由粉笔自己**恢复用户上次选择的题库分类**，所以 wrapper 不需要
-/// 知道用户刷的是行测还是事业单位，跳过去就行。
-const PRACTICE_URL: &str = "https://www.fenbi.com/spa/tiku/guide/catalog";
-
 const WINDOW_LABEL: &str = "main";
-
-/// 诊断日志开关。debug 构建默认开；release 下用环境变量打开：
-///   FENBI_DEBUG=1 open -a 粉笔刷题
-/// 打开后注入脚本会把行为日志送到 127.0.0.1:8799（见 CONTRIBUTING.md 排查一节）。
-fn debug_enabled() -> bool {
-    if cfg!(debug_assertions) {
-        return true;
-    }
-    matches!(
-        std::env::var("FENBI_DEBUG").as_deref(),
-        Ok("1") | Ok("true") | Ok("yes")
-    )
-}
-
-/// 环境变量覆盖，仅用于对着本地假站点验证跳转逻辑：
-///   FENBI_PRACTICE_URL   跳转目标（注入脚本里的 TARGET_URL）
-///   FENBI_ENTRY_URL      窗口初始加载的 URL（不设则等于目标）
-fn practice_url() -> String {
-    std::env::var("FENBI_PRACTICE_URL").unwrap_or_else(|_| PRACTICE_URL.to_string())
-}
-
-fn entry_url(target: &str) -> String {
-    std::env::var("FENBI_ENTRY_URL").unwrap_or_else(|_| target.to_string())
-}
-
-/// 解析并放行一个会进入 WebView 的 URL。
-///
-/// 这两个地址都可以被环境变量覆盖，所以必须校验：入口决定窗口加载什么，
-/// 跳转目标会被序列化进注入脚本。放行策略在 `login_state::entry_url_policy`。
-fn parse_checked_url(raw: &str, what: &str) -> Result<tauri::Url, Box<dyn std::error::Error>> {
-    let url = tauri::Url::parse(raw).map_err(|e| format!("{what}不是合法 URL：{raw}（{e}）"))?;
-    login_state::entry_url_policy(url.scheme(), url.host_str())
-        .map_err(|e| format!("{what}被拒绝：{raw}（{e}）"))?;
-    Ok(url)
-}
 
 /// 读一次本地凭证信号。
 ///
@@ -182,14 +142,14 @@ fn window_destroyed(event: &tauri::WindowEvent) -> bool {
 /// 观察结果只活在内存里，不落盘（原因见 CONTRIBUTING.md「为什么没有登录记录文件」）。
 fn spawn_login_watch(win: Webview, site: tauri::Url, shared: Arc<WatchShared>) {
     std::thread::spawn(move || {
-        if debug_enabled() {
+        if launch::debug_enabled() {
             println!("[fenbi-wrapper] watch start");
         }
 
         loop {
             match shared.next_step(shared.now_ms()) {
                 WatchPoll::Stop => {
-                    if debug_enabled() {
+                    if launch::debug_enabled() {
                         println!("[fenbi-wrapper] watch stop");
                     }
                     break;
@@ -201,7 +161,7 @@ fn spawn_login_watch(win: Webview, site: tauri::Url, shared: Arc<WatchShared>) {
                 WatchPoll::Read { token } => {
                     // cookie 读取在锁外：可能很慢，期间页面还可能换一代。
                     let creds = read_credentials(&win, &site);
-                    if debug_enabled() {
+                    if launch::debug_enabled() {
                         println!("[fenbi-wrapper] read token={token} creds={creds:?}");
                     }
                     let notify = shared.finish_read(token, creds, shared.now_ms());
@@ -244,20 +204,6 @@ fn debug_request_logout(window: tauri::Webview) -> Result<(), String> {
     Ok(())
 }
 
-/// 启动前把两个会被环境变量覆盖的地址解析并校验好。
-///
-/// 必须在 `tauri::Builder::run()` **之前**调用：setup 里返回的错误会被 Tauri 的
-/// 事件循环当成"无法 unwind 的 panic"处理，打出一屏 backtrace，
-/// 真正的拒绝原因反而被埋掉。
-fn resolve_urls() -> Result<(String, tauri::Url, tauri::Url), Box<dyn std::error::Error>> {
-    let target = practice_url();
-    let entry = entry_url(&target);
-    // 入口决定窗口加载什么，跳转目标会被序列化进注入脚本，两个都要先放行
-    let parsed_target = parse_checked_url(&target, "跳转目标")?;
-    let parsed_entry = parse_checked_url(&entry, "窗口入口")?;
-    Ok((target, parsed_target, parsed_entry))
-}
-
 fn build_window(
     app: &tauri::AppHandle,
     target: &str,
@@ -266,7 +212,7 @@ fn build_window(
     shared: Arc<WatchShared>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let entry = parsed_entry.as_str().to_string();
-    if debug_enabled() {
+    if launch::debug_enabled() {
         println!("[fenbi-wrapper] entry={entry} target={target}");
     }
 
@@ -277,7 +223,7 @@ fn build_window(
     let script = page_bundle::assemble(&page_bundle::Fill {
         settings: &app.state::<settings::SettingsState>().current().to_js(),
         target: &target_literal,
-        debug: debug_enabled(),
+        debug: launch::debug_enabled(),
     });
 
     // 页面加载事件（Started/Finished）直接写进共享状态，watcher 用 Condvar 等它。
@@ -303,7 +249,7 @@ fn build_window(
                 // 变成"点了没反应"的。站内的改成在当前窗口打开，站外的丢弃、
                 // 页面停在原地（没有地址栏，被带走就回不来了）。
                 if login_state::new_window_allowed(url.scheme(), url.host_str()) {
-                    if debug_enabled() {
+                    if launch::debug_enabled() {
                         println!(
                             "[fenbi-wrapper] new window -> open in place: {}",
                             url.path()
@@ -312,7 +258,7 @@ fn build_window(
                     if let Some(win) = handle.get_webview(toolbar::CONTENT) {
                         let _ = win.navigate(url);
                     }
-                } else if debug_enabled() {
+                } else if launch::debug_enabled() {
                     // 只记 scheme/host：路径与 query 可能带用户信息
                     println!(
                         "[fenbi-wrapper] new window denied: scheme={} host={:?}",
@@ -343,7 +289,7 @@ fn build_window(
                 handle_page_event(&shared, payload.event(), shared.now_ms(), || {
                     refresh_page_decision(&w)
                 });
-                if debug_enabled() {
+                if launch::debug_enabled() {
                     // 只记路径：完整 URL 的 query 可能带用户信息，不进日志
                     println!(
                         "[fenbi-wrapper] on_page_load: {:?} {}",
@@ -360,7 +306,7 @@ fn build_window(
     )?;
     toolbar::layout(&window)?;
 
-    if debug_enabled() {
+    if launch::debug_enabled() {
         println!("[fenbi-wrapper] window built ok");
     }
 
@@ -427,7 +373,7 @@ fn heartbeat_interval_ms() -> u64 {
 pub fn run() {
     // 地址来自环境变量：先校验，不合法就干净退出。
     // 拖到 setup 里才发现的话，用户看到的是一屏 backtrace 而不是原因。
-    let (target, parsed_target, parsed_entry) = match resolve_urls() {
+    let (target, parsed_target, parsed_entry) = match launch::resolve_urls() {
         Ok(urls) => urls,
         Err(e) => {
             eprintln!("[fenbi-wrapper] 启动失败：{e}");
