@@ -28,7 +28,6 @@
   "use strict";
 
   var MODIFIER_CODES = /^(Shift|Control|Alt|Meta|OS|CapsLock|Fn)/;
-  var SVG_NS = "http://www.w3.org/2000/svg";
   var EXPAND = [["site", "跟随粉笔"], ["expand", "全部展开"], ["collapse", "全部折叠"]];
   /* 分栏门槛：窗口内容区至少这么宽才分栏，和 init.js 的 SPLIT_MIN_WIDTH 是同一个数，负责人定的固定值，不给设置。 */
   var SPLIT_MIN_WIDTH = 1280;
@@ -56,55 +55,15 @@
     info: [14, 14, 1.3, ["M7 1.6a5.4 5.4 0 1 0 0 10.8A5.4 5.4 0 0 0 7 1.6z", "M7 6.4v3.4", "M7 4.4h.1"]],
   };
 
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = text;
-    return node;
-  }
+  var el = window.__fenbiUi.el;
+  var button = window.__fenbiUi.button;
+  var show = window.__fenbiUi.show;
+  var disable = window.__fenbiUi.disable;
+  var flag = window.__fenbiUi.flag;
+  var copy = window.__fenbiUi.copy;
 
   function icon(name) {
-    var spec = ICONS[name];
-    var svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("viewBox", "0 0 " + spec[0] + " " + spec[0]);
-    svg.setAttribute("width", String(spec[1]));
-    svg.setAttribute("height", String(spec[1]));
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", String(spec[2]));
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    svg.setAttribute("aria-hidden", "true");
-    spec[3].forEach(function (d) {
-      var path = document.createElementNS(SVG_NS, "path");
-      path.setAttribute("d", d);
-      svg.appendChild(path);
-    });
-    return svg;
-  }
-
-  function copy(value) {
-    return JSON.parse(JSON.stringify(value));
-  }
-
-  /* 只改 className 里的一个词（工具栏页面不靠 classList，测试替身也没有它）。 */
-  function flag(node, name, on) {
-    var words = String(node.className || "").split(/\s+/).filter(function (word) {
-      return word && word !== name;
-    });
-    if (on) words.push(name);
-    node.className = words.join(" ");
-  }
-
-  /* 「此刻用不上的按钮不出现」和「整组变灰」都靠属性：hidden 藏起来，disabled 变灰（fieldset 连同里面的控件一起）。 */
-  function show(node, visible) {
-    if (visible) node.removeAttribute("hidden");
-    else node.setAttribute("hidden", "");
-  }
-
-  function disable(node, off) {
-    if (off) node.setAttribute("disabled", "");
-    else node.removeAttribute("disabled");
+    return window.__fenbiUi.icon(ICONS[name]);
   }
 
   window.__fenbiFeatureStore = function (call) {
@@ -440,13 +399,6 @@
       input.setAttribute("type", "checkbox");
       input.setAttribute("role", "switch");
       return input;
-    }
-
-    function button(text, className, onClick) {
-      var node = el("button", className, text);
-      node.setAttribute("type", "button");
-      if (onClick) node.addEventListener("click", onClick);
-      return node;
     }
 
     /* 分段选项：原生单选，全部选项直接摆出来。onPick(value) 在用户选了别的时调。 */
