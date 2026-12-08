@@ -2,8 +2,8 @@
   "use strict";
 
   var keys = window.__fenbiKeys;
+  var el = window.__fenbiUi.el;
   var invoke = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
-  var svgNS = "http://www.w3.org/2000/svg";
   var host = document.createElement("div");
   var bar = document.createElement("div");
   bar.className = "fenbi-toolbar";
@@ -43,6 +43,7 @@
     { action: "reload", text: "刷新" },
     { action: "catalog", text: "回题库" },
   ];
+  /* 工具栏按钮的图标：都是 20 的画布、线宽 1.8，显示尺寸由 toolbar.css 定（ui.js 的 icon 规格）。 */
   var ICON_PATHS = {
     back: ["M11.8 4.5 6.4 10l5.4 5.5", "M6.5 10h10.8"],
     forward: ["m8.2 4.5 5.4 5.5-5.4 5.5", "M13.5 10H2.7"],
@@ -59,20 +60,7 @@
   };
 
   function icon(name) {
-    var svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("viewBox", "0 0 20 20");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "1.8");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    svg.setAttribute("aria-hidden", "true");
-    for (var i = 0; i < ICON_PATHS[name].length; i++) {
-      var path = document.createElementNS(svgNS, "path");
-      path.setAttribute("d", ICON_PATHS[name][i]);
-      svg.appendChild(path);
-    }
-    return svg;
+    return window.__fenbiUi.icon([20, 0, 1.8, ICON_PATHS[name]]);
   }
 
   function call(command, args) {
@@ -315,13 +303,6 @@
     });
     features.load();
     return dialog;
-  }
-
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    node.className = className;
-    if (text) node.textContent = text;
-    return node;
   }
 
   /* 「关于」：图标、名称、版本号，检查更新的结果跟在版本号后面，下面一行 GitHub 地址；有新版时按钮换成「下载 v…」。会变的部分留在 card 里，由 paintCard 填。 */

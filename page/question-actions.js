@@ -28,11 +28,13 @@
 (function () {
   "use strict";
 
-  if (location.hostname !== "spa.fenbi.com") return;
+  /* 页面运行时（runtime.js）：是不是 spa.fenbi.com、往工具栏报一句话、插样式、鼠标位置。 */
+  var runtime = window.__fenbiRuntime;
   var source = window.__fenbiSettings;
   var KEYS = window.__fenbiKeys;
-  if (!source || !KEYS) return;
+  if (!runtime || !runtime.spa || !source || !KEYS) return;
   var MAC = KEYS.isMac();
+  var hint = runtime.hint;
 
   var QUESTION = "app-ti";
   /* 当前题里点哪个按钮（2026-11-29 读站点当日脚本的 app-ti 模板：题号右边一排 li.tool，
@@ -80,9 +82,6 @@
   var SETTLE_MAX_MS = 1500;
   var SETTLE_POLL_MS = 60;
 
-  /* 鼠标最后停在哪：{ x, y }（只认用户真的移动的 mousemove）。题目定位选「鼠标」时单题动作作用在它底下那道。
-   * 鼠标离开粉笔页面（移到工具栏、窗口外）或窗口失焦时忘掉，按键不落到早已不指着的那道。 */
-  var pointer = null;
   /* 读长题到一半按 E 收起后要保持在顶上的那道（keepTop），用户自己滚动、换页就不管了。 */
   var keeping = null;
   /* 用户选定的当前题：{ question, until, href }。用户点过、用快捷键操作过或翻到的那道（「鼠标」下只有翻到的那道，只在翻题途中用）。
@@ -94,13 +93,17 @@
   var boxed = null;
   var boxedHref = null;
   /* 换页过渡：pageHref 是上次看到的地址，known 是那时页面上的题；地址变了，known 就是上一页的，
-   * 在它们全部卸下（或 STALE_MAX_MS 过去）之前不认它们，免得收藏、标记写到上一页的题上（WP-173 #2）。 */
+   * 在它们全部卸下（或 STALE_MAX_MS 过去）之前不认它们，免得收藏、标记写到上一页的题上（WP-173 #2）。
+   * 地址变没变每次用到题目时自己看（questions()），页面运行时的换页通知只是让这一看不用等下一次定时扫描。
+   * highlight.js 也有一套「换页后上一页的题不算」，两套故意不一样、不合成一套：这里认错题只是多点一下收藏 / 标记
+   * （再按一下能撤回），一直停住却会让快捷键不动，所以最多认 3 秒、按整个地址认换页、看到的题目在每次用到时记；
+   * 划词认错题会把存档画到、写到上一页的题上（写进磁盘，撤不回），所以那边没有超时、由 MutationObserver 跟着 DOM 记、只看路径。 */
   var pageHref = location.href;
   var known = [];
   var stale = null;
   var paintQueued = false;
-  var style = null;
-  var styleText = "";
+  /* 注入过样式没有：关着做题快捷键启动时一条样式都不插。 */
+  var styled = false;
 
   function settings() {
     return source.get();
@@ -112,10 +115,10 @@
     return !(current && current.shortcuts && current.shortcuts.locate === "current");
   }
 
-  /* 鼠标指着的那道题（指着吸顶的题号那一行也算）；换页过渡期间上一页留下的题不算。 */
+  /* 鼠标指着的那道题（指着吸顶的题号那一行也算；鼠标位置只认用户真的移动的，离开粉笔页面、窗口失焦就忘掉，见 runtime.js）；
+   * 换页过渡期间上一页留下的题不算。 */
   function questionAtPointer() {
-    if (!pointer || !document.elementFromPoint) return null;
-    var hit = document.elementFromPoint(pointer.x, pointer.y);
+    var hit = runtime.pointerTarget();
     var question = hit && hit.closest ? hit.closest(QUESTION) : null;
     return question && questions().indexOf(question) >= 0 ? question : null;
   }
@@ -252,13 +255,6 @@
     return rect.bottom > TOP_GAP && rect.top < viewHeight() && rect.bottom > rect.top;
   }
 
-  function hint(kind, value) {
-    var ipc = window.__TAURI_INTERNALS__;
-    if (ipc) ipc.invoke("page_hint", { kind: kind, value: value || 0 }).catch(function () {
-      console.error("题目快捷键提示发送失败", kind);
-    });
-  }
-
   function reducedMotion() {
     try {
       return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -299,14 +295,8 @@
         "; bottom: " + edges[2] + "; left: " + edges[3] + "; z-index: " + RING_LAYER +
         "; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(" + RING_RGB + ", 0.25); pointer-events: none; }";
     }
-    try {
-      if (!style) {
-        style = document.createElement("style");
-        style.setAttribute("data-fenbi-wrapper", "question-actions");
-        (document.head || document.documentElement).appendChild(style);
-      }
-      if (text !== styleText) style.textContent = styleText = text;
-    } catch (e) {}
+    styled = true;
+    runtime.style("question-actions", text);
   }
 
   /* 把焦点环挪到当前题上（设置里关了做题快捷键、或题目定位选「鼠标」，就撤掉属性并清掉焦点环样式）。 */
@@ -319,7 +309,7 @@
     boxed = question;
     boxedHref = location.href;
     if (!on) {
-      if (style) ensureStyle(null);
+      if (styled) ensureStyle(null);
       return;
     }
     if (!question) return;
@@ -582,17 +572,8 @@
     if (e.isTrusted && !(e.target && e.target.closest && e.target.closest(QUESTION))) dropChosen();
   }
 
-  /* 鼠标移动只认用户真的移动的（isTrusted），页面脚本造的 mousemove 改不了单题动作作用在哪道。 */
-  function onPointer(e) {
-    if (e.isTrusted) pointer = { x: e.clientX, y: e.clientY };
-  }
-
-  function forgetPointer() {
-    pointer = null;
-  }
-
   /* highlight.js 的「清除本题标记」也认单题动作的那道（同一件事处处一样）：「当前题」下是标着的那道，「鼠标」下是鼠标指着的那道。
-   * 做题快捷键关着时返回 undefined，划词照旧看它自己记的鼠标位置。
+   * 做题快捷键关着时返回 undefined，划词照旧看鼠标指着的那道（页面运行时记的鼠标位置）。
    * 只读、不可改写：页面脚本换不掉它。 */
   try {
     Object.defineProperty(window, "__fenbiCurrentQuestion", {
@@ -603,10 +584,13 @@
     });
   } catch (e) {}
 
-  source.subscribe(function () {
+  /* 看一遍页面：答案展开方式点该点的折叠箭头，焦点环挪到当前题上。设置变了、换页、定时扫描都走它。 */
+  function rescan() {
     if (!again) expandPass();
     paintBox();
-  });
+  }
+  source.subscribe(rescan);
+  runtime.onRouteChange(rescan);
 
   var PASSIVE = { capture: true, passive: true };
   window.addEventListener("wheel", onUserScroll, PASSIVE);
@@ -615,21 +599,8 @@
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keydown", onKeyDownLate, false);
   window.addEventListener("click", onClick, PASSIVE);
-  window.addEventListener("mousemove", onPointer, PASSIVE);
-  /* 鼠标离开这个 WebView（移到工具栏、窗口外）：浏览器发 relatedTarget 为空的 mouseout。 */
-  window.addEventListener(
-    "mouseout",
-    function (e) {
-      if (!e.relatedTarget) forgetPointer();
-    },
-    PASSIVE
-  );
-  window.addEventListener("blur", forgetPointer);
   window.addEventListener("scroll", queuePaint, PASSIVE);
   window.addEventListener("resize", queuePaint, PASSIVE);
   /* 站点换题、展开收起解析、出现新题都不发滚动事件：跟着展开方式的扫描一起，定时把标识挪到位。 */
-  setInterval(function () {
-    if (!again) expandPass();
-    paintBox();
-  }, EXPAND_MS);
+  setInterval(rescan, EXPAND_MS);
 })();

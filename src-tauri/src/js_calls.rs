@@ -42,7 +42,7 @@ pub fn show_error(text: &str) -> String {
 
 // ── 粉笔页面（page/）─────────────────────────────────
 
-/// 提醒页面重读登录判定快照（init.js）。只喊一声，不带序号或判定（理由见 lib.rs 的 `refresh_page_decision`）。
+/// 提醒页面重读登录判定快照（init.js）。只喊一声，不带序号或判定（理由见 login_watch.rs 的 `refresh_page_decision`）。
 pub fn refresh_login_decision() -> String {
     call("__fenbiRefreshLoginDecision", "")
 }
@@ -58,9 +58,9 @@ pub fn debug_request_logout() -> String {
     call("__fenbiDebugRequestLogout", "")
 }
 
-/// 把一份设置（JSON 对象）推给粉笔页面（page-settings.js）。
+/// 把一份设置（JSON 对象）推给粉笔页面（runtime.js）。
 /// 文档刚提交时这段 eval 可能先于 initialization_script 执行：那时入口还没有，就把值放在
-/// `window.__fenbiLatestSettings`，page-settings.js 一开始接过去。
+/// `window.__fenbiLatestSettings`，runtime.js 一开始接过去。
 pub fn apply_settings(settings: &str) -> String {
     APPLY_TEMPLATE.replace("__SETTINGS__", settings)
 }
