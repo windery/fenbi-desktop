@@ -26,7 +26,7 @@
 | 关注点 | 处理方式 |
 | --- | --- |
 | 快捷键 | mac 用 `metaKey`、Windows/Linux 用 `altKey`/`ctrlKey`，见「工具栏与快捷键」 |
-| 凭证读取 | `Webview::cookies()` 读全部 cookie，再由 `login_state.rs` 按跳转目标的主机过滤，三平台走同一条路（为什么不用 `cookies_for_url()` 见「凭证认哪一个 cookie」） |
+| 凭证读取 | `login_watch.rs` 用 `Webview::cookies()` 读全部 cookie，再由 `login_state.rs` 按跳转目标的主机过滤，三平台走同一条路（为什么不用 `cookies_for_url()` 见「凭证认哪一个 cookie」） |
 | 窗口尺寸 | 首次启动最大化，之后按 `tauri-plugin-window-state` 存的记录恢复上次的尺寸与位置，先收进当前显示器的工作区（`window_fit.rs`） |
 | 双 WebView 布局 | macOS / Windows 用 `set_bounds` 绝对定位；**Linux 另有一套**：tauri-runtime-wry 把子 WebView pack 进 GtkBox，`set_bounds` 是空操作，`toolbar.rs` 的 linux 版 `layout` 直接改 GTK packing（工具栏固定高、内容区 expand） |
 
@@ -219,7 +219,7 @@ wrapper **不碰站点的业务逻辑**：
 反过来只看 `persistent` 也不行：若某次登录没下发它而 `sess` 有效，会误判成未登录。
 
 只认会发给跳转目标主机（默认 `www.fenbi.com`）的 cookie：站内第三方 iframe 若恰好也种了同名 cookie，
-不能把它当成粉笔凭证。做法是 `Webview::cookies()` 读出 cookie 存储里的全部 cookie，
+不能把它当成粉笔凭证。做法是 `login_watch.rs` 的 `read_credentials` 用 `Webview::cookies()` 读出 cookie 存储里的全部 cookie，
 再由 `login_state::credentials_from` 按 RFC 6265 的 domain-match 过滤：
 
 - 去掉 cookie 域开头的点后，等于主机，或主机以「.」加这个域结尾，才算。粉笔的登录 cookie 都在 `.fenbi.com`，算。
@@ -303,8 +303,8 @@ release 只读顶层目录。
 - 站点把用户带到哪个粉笔页面都是正常的，wrapper 没有资格替他决定
 - 旧逻辑会把刚打开的**搜索结果页**立刻顶掉，表现成"搜索点了没反应"
 
-目录页现在只由窗口入口决定：`lib.rs` 用 `FENBI_ENTRY_URL`（默认 `FENBI_PRACTICE_URL`）
-作为 `WebviewUrl::External`，冷启动必然落在目录页；之后站点去哪都不再干预。
+目录页现在只由窗口入口决定：`launch.rs` 读出并校验窗口入口（`FENBI_ENTRY_URL`，不设则等于跳转目标 `FENBI_PRACTICE_URL`，
+默认是目录页），`lib.rs` 拿它作为 `WebviewUrl::External`，冷启动必然落在目录页；之后站点去哪都不再干预。
 
 ### 新窗口请求：站内改当前窗口打开，站外丢弃
 
@@ -332,8 +332,13 @@ iframe 的导航也交给同一个回调，按 host 一刀切会误伤站内的�
 | `current_login_decision` | 始终 | 返回当前观察快照 `[seq, kind]`（`kind`：`pending` / `logged-in` / `logged-out`）；脚本据此决定弹不弹登录框 |
 | `debug_request_logout` | 仅 debug 构建 | 驱动站点自己的「退出登录」，验证登出检测链路 |
 
-登录相关的就这两个；其余命令（工具栏、设置、划词标记、查新版）的清单在 `build.rs` 的 `AppManifest::commands`。观察**全部在 Rust 侧**（页面加载后的观察、心跳观察），
+登录相关的就这两个，都在 `login_watch.rs`；其余命令（工具栏、设置、划词标记、查新版）的清单在 `build.rs` 的 `AppManifest::commands`。观察**全部在 Rust 侧**（页面加载后的观察、心跳观察），
 页面不上报登录态，只在被唤醒时重读 Rust 的当前结果。
+
+登录观察的代码分两层：`login_state.rs` 是纯逻辑（凭证三态、观察调度、判定快照），不碰 WebView，全部有单元测试；
+`login_watch.rs` 把外部世界接上去：观察线程、读 cookie、页面加载事件、窗口销毁、往粉笔页面 `eval` 唤醒。
+`lib.rs` 只在三处调它：setup 里建窗之前 `LoginWatch::manage`（建共享状态，`current_login_decision` 读的就是它）、
+`on_page_load` 里 `page_loaded`、窗口建好后 `start`（起观察线程，窗口销毁时自己停）。
 
 凭证读取用 `Webview::cookies()` 读 cookie 存储（能读 HttpOnly，JS 读不到），只留会发给跳转目标主机的 cookie（规则见「凭证认哪一个 cookie」），在锁外进行；
 拿回结果后在锁内核对页面代号，过期结果不改结论。
@@ -867,8 +872,10 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
     ├── build.rs            # 读 page/manifest.json 生成脚本常量；按构建模式选授权；注册命令
     ├── permissions/
     │   └── wrapper-commands.toml   # app 命令的 ACL 声明
-    ├── src/lib.rs          # 装配：入口地址校验、建窗和两个 WebView、登录观察线程、命令注册
+    ├── src/lib.rs          # 装配：建窗和两个 WebView、注册命令和插件
+    ├── src/launch.rs       # 启动参数：跳转目标、窗口入口（默认值、环境变量覆盖、启动前校验）和诊断开关
     ├── src/login_state.rs  # 纯逻辑：凭证三态、Started/Finished 观察调度、路由分类
+    ├── src/login_watch.rs  # 登录观察：观察线程、读 cookie、唤醒页面，登录相关的两个命令
     ├── src/window_fit.rs   # 窗口摆放：插件存记录，建窗时收进显示器工作区再摆上
     ├── src/toolbar.rs      # 双 WebView 布局、工具栏命令与状态（收起状态存盘）、调用方核对
     ├── src/js_calls.rs     # Rust 调两个页面里 window.__fenbi* 函数的脚本，每个函数名只写一次
@@ -879,7 +886,7 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
     ├── src/store.rs        # 四份数据文件（设置、标记、已看过的版本号、工具栏收起状态）的位置与原子写
     ├── src/update.rs       # 查新版：问 GitHub 最新版本号，记已看过的版本号
     ├── src/proxy.rs        # 系统代理发现：给一个地址，回该走的代理（检查更新用）
-    ├── src/<模块>/tests.rs # 每个模块的测试（lib.rs 的在 src/lib/tests.rs）
+    ├── src/<模块>/tests.rs # 每个模块的测试（lib.rs 只做装配，没有测试）
     ├── src/main.rs         # 入口
     ├── capabilities/default.json   # 含 remote.urls 授权（release 也带）
     ├── capabilities/toolbar.json          # 工具栏 WebView 的命令授权
@@ -970,11 +977,11 @@ BEACON: open login modal :: logged-out
 
 | 变量 | 作用 |
 | --- | --- |
-| `FENBI_DEBUG=1` | 打开诊断日志（debug 构建默认已开） |
-| `FENBI_PRACTICE_URL` | 覆盖跳转目标 |
-| `FENBI_ENTRY_URL` | 覆盖窗口初始加载 URL，不设则等于目标 |
-| `FENBI_DEBUG_DROP_AFTER=8000` | 仅 debug 构建：8 秒后驱动站点退出登录，用来验证登出检测 |
-| `FENBI_DEBUG_HEARTBEAT_MS=10000` | 把 5 分钟心跳缩短，便于测试 |
+| `FENBI_DEBUG=1` | 打开诊断日志（debug 构建默认已开；见 `launch.rs`） |
+| `FENBI_PRACTICE_URL` | 覆盖跳转目标（见 `launch.rs`） |
+| `FENBI_ENTRY_URL` | 覆盖窗口初始加载 URL，不设则等于目标（见 `launch.rs`） |
+| `FENBI_DEBUG_DROP_AFTER=8000` | 仅 debug 构建：8 秒后驱动站点退出登录，用来验证登出检测（见 `login_watch.rs`） |
+| `FENBI_DEBUG_HEARTBEAT_MS=10000` | 把 5 分钟心跳缩短，便于测试（见 `login_watch.rs`） |
 | `FENBI_INIT_JS` | **仅测试用**：让 JS 测试跑另一份 `init.js`（见「检查与测试」） |
 | `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY`（大小写都认） | 检查更新走的代理。设了就不再读系统设置里的代理；都没设时 Windows、macOS 用系统设置里的 HTTPS 代理（见 `proxy.rs`） |
 | `NO_PROXY`（大小写都认） | 检查更新不走代理的主机，逗号分隔。代理来自环境变量还是系统设置都生效；系统设置里的排除项只配系统设置里的代理 |
@@ -1262,7 +1269,7 @@ rm -rf ~/Library/Application\ Support/com.fenbi.wrapper
 
 ### 想换入口页
 
-改 `src-tauri/src/lib.rs` 顶部：
+改 `src-tauri/src/launch.rs` 顶部：
 
 ```rust
 const PRACTICE_URL: &str = "https://www.fenbi.com/spa/tiku/guide/catalog";
