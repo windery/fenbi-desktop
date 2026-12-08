@@ -51,7 +51,7 @@
 (function () {
   "use strict";
 
-  /* 页面运行时（runtime.js）：做题站和做题页地址、往工具栏报一句话、插样式、鼠标位置。 */
+  /* 页面运行时（runtime.js）：是不是 spa.fenbi.com、做题页地址、往工具栏报一句话、插样式、鼠标位置。 */
   var runtime = window.__fenbiRuntime;
   if (!runtime || !runtime.spa) return;
   var CSSApi = typeof CSS !== "undefined" ? CSS : null;

@@ -28,7 +28,7 @@
 (function () {
   "use strict";
 
-  /* 页面运行时（runtime.js）：做题站、往工具栏报一句话、插样式、鼠标位置。 */
+  /* 页面运行时（runtime.js）：是不是 spa.fenbi.com、往工具栏报一句话、插样式、鼠标位置。 */
   var runtime = window.__fenbiRuntime;
   var source = window.__fenbiSettings;
   var KEYS = window.__fenbiKeys;

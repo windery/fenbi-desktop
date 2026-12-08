@@ -18,9 +18,9 @@ async function bootBundle(url = PRACTICE_URL, options = {}) {
 
 const wrapperStyles = (env, name) => env.document.head.children.filter((el) => el.getAttribute("data-fenbi-wrapper") === name);
 
-/* ── 做题站 ── */
+/* ── 是不是 spa.fenbi.com ── */
 
-test("spa：只有 https://spa.fenbi.com（不带端口）算做题站；划词和题目快捷键只在那里装上", async () => {
+test("spa：只有 https://spa.fenbi.com（不带端口）才算；划词和题目快捷键只在那里装上", async () => {
   for (const [url, spa] of [
     [PRACTICE_URL, true],
     ["https://spa.fenbi.com/ti/exam/solution/1234567", true],
@@ -35,7 +35,7 @@ test("spa：只有 https://spa.fenbi.com（不带端口）算做题站；划词�
   }
 });
 
-test("practicePage：做题页地址和 Rust（marks.rs 的 practice_of）同一条规则，practice-urls.json 里做题站上的每个地址都对得上", async () => {
+test("practicePage：做题页地址和 Rust（marks.rs 的 practice_of）同一条规则，practice-urls.json 里 spa.fenbi.com 上的每个地址都对得上", async () => {
   const { runtime } = await bootBundle();
   const cases = JSON.parse(readFileSync(path.join(REPO_ROOT, "tests/fixtures/practice-urls.json"), "utf8"));
   let checked = 0;
@@ -45,7 +45,7 @@ test("practicePage：做题页地址和 Rust（marks.rs 的 practice_of）同一
     assert.equal(runtime.practicePage(parsed.pathname)?.practice ?? null, expected, url);
     checked++;
   }
-  assert.ok(checked > 20, "地址表里做题站上的地址都过了一遍");
+  assert.ok(checked > 20, "地址表里 spa.fenbi.com 上的地址都过了一遍");
   assert.deepEqual(runtime.practicePage("/ti/exam/solution/abc"), { practice: "exercise:abc", review: true }, "解析页和练习页同一份练习");
   assert.deepEqual(runtime.practicePage("/ti/memorize/abc"), { practice: "memorize:abc", review: false });
 });
@@ -143,7 +143,7 @@ test("鼠标位置：离开这个 WebView（relatedTarget 为空的 mouseout）�
   }
 });
 
-test("鼠标位置只在做题站上记：别的粉笔页面上一直是 null", async () => {
+test("鼠标位置只在 spa.fenbi.com 上记：别的粉笔页面上一直是 null", async () => {
   const env = await bootBundle(CATALOG_URL);
   env.hover(30, 40, env.document.body);
   assert.equal(env.runtime.pointer(), null);
@@ -211,7 +211,7 @@ test("换页通知：浏览器前进后退在遍历提交后通知；不走 Hist
   assert.equal(env.invocations.filter((c) => c === "practice_page_changed").length, ipcBefore + 1, "从解析页进了做题页：工具栏重读");
 });
 
-test("换页通知：一个订阅方抛错不影响别的；只在做题站上有", async () => {
+test("换页通知：一个订阅方抛错不影响别的；只在 spa.fenbi.com 上有", async () => {
   const env = await bootBundle();
   env.runtime.onRouteChange(() => {
     throw new Error("订阅方自己的错");

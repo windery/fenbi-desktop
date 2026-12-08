@@ -13,7 +13,7 @@
  *     pointer()              鼠标最后停在哪（只认用户真的移动的鼠标）：{ x, y }，不知道就是 null
  *     pointerTarget()        鼠标指着的元素，不知道就是 null
  *     onPointer(fn)          鼠标位置变了（真的移动、或忘掉）之后调 fn(pointer())
- *     onRouteChange(fn)      换页通知：地址变了以后在下一个任务里调 fn()（只在做题站上有）
+ *     onRouteChange(fn)      换页通知：地址变了以后在下一个任务里调 fn()（只在 spa.fenbi.com 上有）
  *
  * 边界照旧（AGENTS.md「包装层的边界」）：除了 style() 插的样式，不往页面插元素；不读题目数据、不调站点接口、不联网、不存东西。
  */
@@ -63,8 +63,9 @@
     }
   };
 
-  /* ── 做题站和做题页地址 ───────────────────────────────────
-   * 做题页、解析页都在 https://spa.fenbi.com；协议和端口一起看，和 Rust 那边（marks.rs 的 practice_of、settings.rs 的 push_allowed）同一条线。
+  /* ── spa.fenbi.com 和做题页地址 ──────────────────────────────
+   * 做题页、解析页都在 https://spa.fenbi.com；协议和端口一起看，和 Rust 那边认练习的 marks.rs 的 practice_of 同一条线
+   * （划词标记两条命令的权限也只给 https://spa.fenbi.com）。
    * 主机名在同一个文档里不会变（站点换页只改路径），所以算一次就够。 */
   var spa = location.hostname === "spa.fenbi.com" && location.protocol === "https:" && !location.port;
 
@@ -116,7 +117,7 @@
    * 只认用户真的移动的鼠标（isTrusted 的 mousemove）：页面脚本造的鼠标事件改不了按键作用在哪道题、哪处标记。
    * 鼠标离开这个 WebView（移到工具栏 WebView、窗口外：浏览器发 relatedTarget 为空的 mouseout）或窗口失焦时忘掉，
    * 按键不落到早已不指着的那道。忘掉不看 isTrusted：忘掉只会让按键不动，是安全的那一边。
-   * 只在做题站上记（用它的两个脚本只在那里生效）。 */
+   * 只在 spa.fenbi.com 上记（用它的两个脚本只在那里生效）。 */
   var pointer = null;
   var pointerListeners = [];
   function setPointer(next) {
@@ -162,7 +163,7 @@
    * 察觉的办法：站点调 pushState / replaceState 时当场看；浏览器前进后退（popstate）时等这次遍历提交后再看
    * （WebKit 分发 popstate 时原生 WKWebView.URL 还可能指向前一页，Rust 读到的会是旧地址）；
    * 不走 History API 的改动（例如 Navigation API）靠每 ROUTE_POLL_MS 比一次地址兜底。
-   * 只在做题站上察觉（订阅它的两个脚本只在那里生效，做题页也只在那里）。 */
+   * 只在 spa.fenbi.com 上察觉（订阅它的两个脚本只在那里生效，做题页也只在那里）。 */
   var ROUTE_POLL_MS = 400;
   var routeListeners = [];
   var seenHref = location.href;

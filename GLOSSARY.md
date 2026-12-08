@@ -13,8 +13,12 @@ _Avoid_: wrapper、壳
 _Avoid_: 内容区、网站区域、主页面
 
 **页面脚本包**:
-注入粉笔页面的那一整串脚本。拼哪几个、按什么顺序、哪个只在 debug 构建里拼、有哪些占位符，只写在 `page/manifest.json` 这一份清单里；Rust（`page_bundle.rs`）和测试（`scripts/page-bundle.mjs`）都照它拼。
+注入粉笔页面的那一整串脚本，排在最前的是**页面运行时**。拼哪几个、按什么顺序、哪个只在 debug 构建里拼、有哪些占位符，只写在 `page/manifest.json` 这一份清单里；Rust（`page_bundle.rs`）和测试（`scripts/page-bundle.mjs`）都照它拼。
 _Avoid_: 注入脚本合集、bundle、initialization_script（那是 Tauri 接收它的入口）
+
+**页面运行时**:
+页面脚本包里排在最前的那个脚本（`page/runtime.js`）。它带着功能设置，还收着几个注入脚本共用的东西：是不是 `spa.fenbi.com`（做题页和解析页都在这里）、做题页地址、往工具栏报一句话、往页面插样式、只认用户真的移动的鼠标位置、换页通知。别的注入脚本只调它的接口，不各写一份。
+_Avoid_: page-settings（旧名）、公共库、工具函数
 
 **工具栏**:
 窗口顶部包装层自己画的一条细栏，有返回、前进、刷新、回题库、齿轮和收起按钮。它可以展开，也可以收起成一条细条。
