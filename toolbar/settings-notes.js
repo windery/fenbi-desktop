@@ -1,6 +1,6 @@
 /* 设置页面的提示：报错、提问、做完了带「撤销」的结果，都紧贴它说的那一行出现，并由读屏播报区念出来（样子照 DESIGN.md「提示」）。
  *
- * window.__fenbiSettingsPage.notes(live, attached)：每次打开设置页面由外壳（feature-settings.js）建一份，交给各页（ctx.notes）。
+ * window.__fenbiSettingsPage.notes(live, attached)：每次打开设置页面由主文件（feature-settings.js）建一份，交给各页（ctx.notes）。
  *   live      读屏播报区（对话框里的一个 role="status"）
  *   attached  设置页面还开着没有；关掉后晚到的播报不再写
  * 提示放在提示位里（settings-rows.js 的 slot），一个提示位同一时间只有一条，整个设置页面同一时间只有一问。 */

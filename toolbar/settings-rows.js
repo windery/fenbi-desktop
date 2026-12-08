@@ -1,6 +1,6 @@
 /* 设置页面的零件：卡片、设置行、开关、分段选项、提示位、页标题和 ⓘ 说明（样子照 DESIGN.md「设置行」）。
  *
- * window.__fenbiSettingsPage.rows()：每次打开设置页面由外壳（feature-settings.js）建一份，交给各页（ctx.rows）。
+ * window.__fenbiSettingsPage.rows()：每次打开设置页面由主文件（feature-settings.js）建一份，交给各页（ctx.rows）。
  * 一份里记着两样东西：控件 id 的流水号（读屏靠 aria-labelledby 指到名称上），和这次建过的 ⓘ（Esc 先收开着的那个，closeTip）。 */
 (function () {
   "use strict";

@@ -1,8 +1,8 @@
 /* 设置页面「解析页」页：一张卡片放解析展开方式，另一张放左右分栏和它管的左栏宽度（分栏关着时左栏宽度变灰）。
  * 样子照 DESIGN.md，存的字段是 solution.expand 和 split.*。
  *
- * window.__fenbiSettingsPage.pages.review(ctx)：返回 { build(section), paint(settings) }，由外壳（feature-settings.js）调；
- * 窗口变大小时外壳也重画一次（「窗口宽 1280 以上才分栏」跟着窗口宽度显隐）。保存被拒的原因写在这一页的提示位（"review"）。 */
+ * window.__fenbiSettingsPage.pages.review(ctx)：返回 { build(section), paint(settings) }，由主文件（feature-settings.js）调；
+ * 窗口变大小时主文件也重画一次（「窗口宽 1280 以上才分栏」跟着窗口宽度显隐）。保存被拒的原因写在这一页的提示位（"review"）。 */
 (function () {
   "use strict";
 

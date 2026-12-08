@@ -1,7 +1,7 @@
-/* 设置页面的一页单独跑：只加载那一页的文件和它用的零件（ui.js、settings-rows.js、settings-notes.js），不加载外壳和工具栏。
-   外壳换成一个最小的替身 ctx：change 记下改了哪一组、把改动套到设置上再重画这一页；paint 重画这一页。
-   证明改一页只要读这一页和它用的零件，也锁住各页对外的样子：build(section) 搭、paint(设置, 默认) 画、改动按组交给外壳、按组登记提示位。
-   整个设置页面（外壳、保存队列、切页、Esc）在 feature-settings.test.mjs。 */
+/* 设置页面的一页单独跑：只加载那一页的文件和它用的零件（ui.js、settings-rows.js、settings-notes.js），不加载主文件和工具栏。
+   主文件换成一个最小的替身 ctx：change 记下改了哪一组、把改动套到设置上再重画这一页；paint 重画这一页。
+   证明改一页只要读这一页和它用的零件，也锁住各页对外的样子：build(section) 搭、paint(设置, 默认) 画、改动按组交给主文件、按组登记提示位。
+   整个设置页面（主文件、保存队列、切页、Esc）在 feature-settings.test.mjs。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boot, DEFAULT_SETTINGS } from "../support/boot.mjs";
@@ -62,7 +62,7 @@ async function bootPage(page, files, { settings = DEFAULT_SETTINGS, innerWidth }
   return { env, section, changes, slots, within, rowOf, settings: () => current, repaint: ctx.paint };
 }
 
-test("解析页单独跑：搭出两张卡片、按设置画好；选了就按「review」这一组交给外壳，左栏宽度拖动时只改数字、松手才交", async () => {
+test("解析页单独跑：搭出两张卡片、按设置画好；选了就按「review」这一组交给主文件，左栏宽度拖动时只改数字、松手才交", async () => {
   const page = await bootPage("review", ["settings-review.js"]);
   assert.equal(page.within(".fenbi-page-title")[0].textContent, "解析页");
   assert.equal(page.within(".fenbi-card").length, 2);
@@ -102,5 +102,5 @@ test("解析页单独跑：保存被拒的原因写在分栏那张卡片里（�
 
   narrow.env.window.innerWidth = 1400;
   narrow.repaint();
-  assert.ok(hidden(hint), "窗口拉宽后外壳再画一次，提示收起");
+  assert.ok(hidden(hint), "窗口拉宽后主文件再画一次，提示收起");
 });

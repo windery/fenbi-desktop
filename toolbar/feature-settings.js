@@ -1,5 +1,5 @@
-/* 设置页面的外壳：全屏的模态对话框，左边侧栏（「‹ 返回刷题」、「设置」和四页），右边当前这一页。样子照 DESIGN.md「设置页面」，ADR 0006。
- * 外壳管三件事：侧栏和切页、设置的存取（__fenbiFeatureStore）、什么时候重画；每一页画什么在各自的文件里。分两层：
+/* 设置页面的主文件：全屏的模态对话框，左边侧栏（「‹ 返回刷题」、「设置」和四页），右边当前这一页。样子照 DESIGN.md「设置页面」，ADR 0006。
+ * 主文件管三件事：侧栏和切页、设置的存取（__fenbiFeatureStore）、什么时候重画；每一页画什么在各自的文件里。分两层：
  *
  * window.__fenbiFeatureStore(call)：设置的数据和保存队列。toolbar.js 在工具栏 WebView 启动时建一个，
  *   跟着这个 WebView 活着——设置页面关掉再打开，用的还是同一份队列和同一份「最新的本地意图」，
@@ -21,7 +21,7 @@
  * page() 是现在停在哪一页；dot(页名, 要不要) 给侧栏那一项加 / 去掉小红点（有没看过的新版时「关于」带点）。
  *
  * 每一页是 window.__fenbiSettingsPage.pages 里的一个工厂：pages.<页名>(ctx) 返回 { build(section), paint(settings, defaults) }，
- * 搭一次，之后每次设置变了、页面上的状态变了就按状态重画（不重建节点，键盘焦点不丢）。ctx 是外壳给各页的共用件：
+ * 搭一次，之后每次设置变了、页面上的状态变了就按状态重画（不重建节点，键盘焦点不丢）。ctx 是主文件给各页的共用件：
  *   rows（settings-rows.js：卡片、行、控件）、notes（settings-notes.js：提示）、palette（settings-palette.js：颜色弹层）、
  *   recorder（settings-recorder.js：录键、查键、搜索）、settings() / defaults() / bound(设置)、change(组, 改法)、paint()、
  *   slot(组, 提示位)（保存被拒时原因写在哪）、attached()、lastRejected()，以及 keys、mac、supported、call、about。

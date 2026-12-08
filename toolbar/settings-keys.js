@@ -2,7 +2,7 @@
  * 快捷键表分「做题」「划词标记」「通用」三节，一节一张卡片，「做题」一节的节头有做题快捷键总开关、第一行是题目定位（「快捷键作用于」）。
  * 样子照 DESIGN.md「快捷键页」，存的字段是 shortcuts.*，每一行的名称、默认值、显示都从快捷键表（ctx.keys）来。
  *
- * window.__fenbiSettingsPage.pages.keys(ctx)：返回 { build(section), paint(settings, defaults) }，由外壳（feature-settings.js）调。
+ * window.__fenbiSettingsPage.pages.keys(ctx)：返回 { build(section), paint(settings, defaults) }，由主文件（feature-settings.js）调。
  * 录键、查键和搜索筛选在 settings-recorder.js（ctx.recorder）：这一页把每一行、搜索框和「按键查找」交给它，画的时候读它的状态。
  * 保存被拒的原因写在搜索框那一排下面（"keys"）或那一行快捷键下面（"key:<动作 id>"）。 */
 (function () {

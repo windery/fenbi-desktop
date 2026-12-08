@@ -1,7 +1,7 @@
 /* 设置页面「划词标记」页：标题行右边是总开关；一张卡片放标记方式、标记配色、在解析页显示、保存（总开关关着时整组变灰），
  * 另一张是本机存的标记和「清除全部标记…」。样子照 DESIGN.md，存的字段是 highlight.*。
  *
- * window.__fenbiSettingsPage.pages.mark(ctx)：返回 { build(section), paint(settings, defaults) }，由外壳（feature-settings.js）调。
+ * window.__fenbiSettingsPage.pages.mark(ctx)：返回 { build(section), paint(settings, defaults) }，由主文件（feature-settings.js）调。
  * 搭的时候顺带数一次本机存的标记（marks_summary）；色块交给颜色弹层（ctx.palette），保存被拒的原因写在这一页的提示位（"highlight"）。 */
 (function () {
   "use strict";

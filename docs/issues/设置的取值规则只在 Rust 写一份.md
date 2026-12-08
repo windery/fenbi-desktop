@@ -24,6 +24,6 @@
 ## 要读的文件
 
 - `src-tauri/src/settings.rs`
-- `toolbar/settings-*.js` 各页文件顶上的取值常量，`toolbar/feature-settings.js`（外壳：读设置、交给各页的 `ctx`）
+- `toolbar/settings-*.js` 各页文件顶上的取值常量，`toolbar/feature-settings.js`（主文件：读设置、交给各页的 `ctx`）
 - `CONTRIBUTING.md`「功能设置」
 - `tests/fixtures/default-settings.json`

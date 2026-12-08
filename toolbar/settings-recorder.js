@@ -1,9 +1,9 @@
 /* 快捷键页的按键输入：录键（给一个动作录新键，撞上别的动作时问一句改绑）、查键（按一下键，只留用这个键的动作），
  * 以及和查键一起筛快捷键表的名称搜索（两样一起清：「清除搜索」、Esc）。样子照 DESIGN.md「快捷键页」。
  *
- * window.__fenbiSettingsPage.recorder(ctx)：每次打开设置页面由外壳（feature-settings.js）建一份，交给各页（ctx.recorder）。
+ * window.__fenbiSettingsPage.recorder(ctx)：每次打开设置页面由主文件（feature-settings.js）建一份，交给各页（ctx.recorder）。
  *   快捷键页搭的时候把每一行（row）和搜索框、「按键查找」按钮（search）交过来；画的时候读 recording / looking / filter。
- *   外壳负责：录键、查键时先把按键交给 handleKey（吃掉所有按键）；按下鼠标时调 outside（点别处就取消）；切页时 stop、stopLookup；
+ *   主文件负责：录键、查键时先把按键交给 handleKey（吃掉所有按键）；按下鼠标时调 outside（点别处就取消）；切页时 stop、stopLookup；
  *   Esc 清筛选（filtering / clearFilter）。
  * 改绑的结果写在那一行的提示位上，提示位的 rebind 记着这一笔（快捷键页画的时候按它把结果改成实情）。 */
 (function () {

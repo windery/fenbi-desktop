@@ -1,5 +1,5 @@
 /* 设置页面（模态对话框，侧栏分四页：划词标记 / 解析页 / 快捷键 / 关于）里除「关于」外的三页：
-   按 toolbar/index.html 运行真实的工具栏页面脚本（工具栏 + 设置页面的外壳和各页），断言控件、变灰与显隐、提示、焦点和发给 Rust 的命令。
+   按 toolbar/index.html 运行真实的工具栏页面脚本（工具栏 + 设置页面的主文件和各页），断言控件、变灰与显隐、提示、焦点和发给 Rust 的命令。
    「关于」页和开关设置页面在 toolbar.test.mjs。样子（间距、颜色、开关的拨钮）按 DESIGN.md 在真实应用里核对。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";

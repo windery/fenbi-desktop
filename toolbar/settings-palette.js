@@ -1,9 +1,9 @@
 /* 设置页面的颜色弹层：点「标记配色」的色块弹出 8 种预设色 + 「自定义…」（才调系统取色器）。样子照 DESIGN.md「设置行」的「标记配色」。
  *
- * window.__fenbiSettingsPage.palette(dialog, ctx)：每次打开设置页面由外壳（feature-settings.js）建一份，交给各页（ctx.palette）。
+ * window.__fenbiSettingsPage.palette(dialog, ctx)：每次打开设置页面由主文件（feature-settings.js）建一份，交给各页（ctx.palette）。
  *   弹层和取色器放在对话框里（模态对话框外面的东西点不了）。划词标记页搭色块时用 anchor 把色块交过来：弹层贴着色块开、收起时焦点回色块。
  *   用到 ctx.settings()（当前颜色）和 ctx.change（选了就存进 highlight.colors）。
- *   外壳负责收起它：切页、点弹层外面（outside）、窗口变大小、关设置页面、Esc（Esc 时焦点回色块）。 */
+ *   主文件负责收起它：切页、点弹层外面（outside）、窗口变大小、关设置页面、Esc（Esc 时焦点回色块）。 */
 (function () {
   "use strict";
 

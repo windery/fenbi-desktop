@@ -447,9 +447,9 @@ Rust 会推设置的文档（和 `settings.rs` 的 `push_allowed` 同一条）�
   `page-settings.js` 的 `ready()` 在收到这个文档的第一次推送之前是 false，`highlight.js` 在那之前不处理输入、不读写标记——
   设置改过之后整页重载，新文档里烤进去的还是启动时那份。提交时就推，所以页面上挂着一张迟迟加载不完的图片（`Finished` 一直不来）也不影响划词。
   这段 eval 若早于 `initialization_script` 执行，值先放在 `window.__fenbiLatestSettings`，`page-settings.js` 一开始接过去。分栏样式先按启动时那份画，收到推送再改。
-- **设置页面**：`toolbar/feature-settings.js` 是外壳，管侧栏和切页、设置的存取（`__fenbiFeatureStore`）和什么时候重画；每一页一个文件（`settings-mark.js`、`settings-review.js`、`settings-keys.js`、`settings-about.js`），
+- **设置页面**：`toolbar/feature-settings.js` 是主文件，管侧栏和切页、设置的存取（`__fenbiFeatureStore`）和什么时候重画；每一页一个文件（`settings-mark.js`、`settings-review.js`、`settings-keys.js`、`settings-about.js`），
   对外只有 `build`（搭起来）和 `paint`（按设置重画）两件事，改一页只读那一页和它用的零件：`settings-rows.js`（卡片、行、控件）、`settings-notes.js`（提示）、`settings-palette.js`（颜色弹层）、`settings-recorder.js`（录键、查键、搜索）。
-  外壳把这些零件和存取的入口放在 `ctx` 里交给各页（见 `feature-settings.js` 文件头）；各页的取值（标记方式、解析展开方式、题目定位、左栏宽度范围、颜色格式）写在各自文件顶上。
+  主文件把这些零件和存取的入口放在 `ctx` 里交给各页（见 `feature-settings.js` 文件头）；各页的取值（标记方式、解析展开方式、题目定位、左栏宽度范围、颜色格式）写在各自文件顶上。
   「关于」那一页卡片里的内容（版本号、GitHub 地址、检查更新、下载）由 `toolbar.js` 画好交给它。样式在 `toolbar/settings.css`。
   设置页面是全屏页面，用原生 `<dialog>` 的 `showModal()` 打开：工具栏 WebView 照旧撑满窗口（ADR 0002），工具栏下面整块浅灰底，侧栏和内容区合成一块、最宽 1100、整块居中；
   侧栏最上面是「‹ 返回刷题」，下面是「设置」和四页：划词标记 → 解析页 → 快捷键 → 关于（ADR 0006）。每页的设置按组放在白卡片里。开着时顶上的工具栏看得见、点不了；关它靠「‹ 返回刷题」、Esc 或设置快捷键。
@@ -771,7 +771,7 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
 │   ├── ui.js               # 最先加载：工具栏和设置页面共用的小零件（el、icon、button、show 等）
 │   ├── toolbar.js          # 工具栏：按钮、状态位、开关设置页面；「关于」卡片的内容和检查更新
 │   ├── toolbar.css         # 工具栏的样式
-│   ├── feature-settings.js # 设置页面的外壳：设置的存取和保存队列、侧栏和切页、什么时候重画
+│   ├── feature-settings.js # 设置页面的主文件：设置的存取和保存队列、侧栏和切页、什么时候重画
 │   ├── settings-mark.js    # 设置页面的「划词标记」页（每页只有 build 搭起来、paint 按设置重画）
 │   ├── settings-review.js  # 「解析页」页
 │   ├── settings-keys.js    # 「快捷键」页
