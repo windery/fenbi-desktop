@@ -29,6 +29,7 @@
 //   * 登录是页内模态框，凭证是 HttpOnly cookie，JS 读不到
 //   * login.fenbi.com/api/users/{info,current} 在未登录时也返回 200 + userId，不可作判据
 
+mod js_calls;
 mod login_state;
 mod marks;
 mod page_bundle;
@@ -138,11 +139,8 @@ fn current_login_decision(state: tauri::State<'_, Arc<WatchShared>>) -> (u64, St
 /// eval 只喊一声，**绝不携带序号或判定**：读到什么永远取决于页面重读的那一刻。
 /// 旧文档里发出的 eval 晚到新文档时，只会让新页面重读它自己的 pending，不会把
 /// 旧页面的过期判定写进去——所以这里不需要 document token。
-const REFRESH_DECISION_SCRIPT: &str =
-    "window.__fenbiRefreshLoginDecision && window.__fenbiRefreshLoginDecision();";
-
 fn refresh_page_decision(win: &Webview) {
-    let _ = win.eval(REFRESH_DECISION_SCRIPT);
+    let _ = win.eval(js_calls::refresh_login_decision());
 }
 
 /// 一次页面加载事件对共享状态的更新。生产回调与测试共用这一份。
@@ -413,8 +411,7 @@ fn build_window(
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(ms));
             println!("[fenbi-wrapper] DEBUG: dropping session after {ms}ms");
-            let _ =
-                w.eval("window.__fenbiDebugRequestLogout && window.__fenbiDebugRequestLogout();");
+            let _ = w.eval(js_calls::debug_request_logout());
         });
     }
 

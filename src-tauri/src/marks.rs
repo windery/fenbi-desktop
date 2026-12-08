@@ -22,6 +22,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Manager, Webview};
 
+use super::js_calls;
 use super::settings::SettingsState;
 use super::store;
 use super::toolbar::{CONTENT, TOOLBAR, require_toolbar};
@@ -401,15 +402,11 @@ fn policy(app: &tauri::AppHandle) -> Policy {
     }
 }
 
-/// 在工具栏的提示位上显示一句话（`toolbar.js` 的 `__fenbiShowError`）。
+/// 在工具栏的提示位上显示一句话。
 fn notify_toolbar(app: &tauri::AppHandle, text: &str) {
-    let Some(toolbar) = app.get_webview(TOOLBAR) else {
-        return;
-    };
-    let literal = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
-    let _ = toolbar.eval(format!(
-        "window.__fenbiShowError && window.__fenbiShowError({literal});"
-    ));
+    if let Some(toolbar) = app.get_webview(TOOLBAR) {
+        let _ = toolbar.eval(js_calls::show_error(text));
+    }
 }
 
 /// 粉笔页面：读当前这份练习的标记，回 `[代次, 实际读的练习, 标记]`。`practice` 是页面发起时的练习，
@@ -488,9 +485,7 @@ pub fn clear_practice_marks(webview: Webview, app: tauri::AppHandle) -> Result<(
             .url()
             .is_ok_and(|url| super::settings::push_allowed(&url))
     {
-        let _ = content.eval(format!(
-            "window.__fenbiClearMarks && window.__fenbiClearMarks({generation});"
-        ));
+        let _ = content.eval(js_calls::clear_marks(generation));
     }
     Ok(())
 }

@@ -974,7 +974,7 @@ test("Rust 往粉笔页面推设置：每次页面加载都推，只推给粉笔
   let sites = 0;
   for (const file of ["lib.rs", "settings.rs", "marks.rs"]) {
     const source = read(`src-tauri/src/${file}`);
-    for (const match of source.matchAll(/\.eval\((settings::)?apply_script\(|__fenbiClearMarks\(\{generation\}\)/g)) {
+    for (const match of source.matchAll(/\.eval\((settings::)?apply_script\(|\.eval\(js_calls::(apply_settings|clear_marks)\(/g)) {
       sites++;
       const before = source.slice(Math.max(0, match.index - 400), match.index);
       assert.match(before, /push_allowed\(/, `${file} 里往内容 WebView 推「${match[0]}」之前要先过 settings::push_allowed（只推给粉笔来源的文档）`);
@@ -1213,8 +1213,8 @@ test("#3 站点改版、页面上没有题目容器时画着的标记：Shift+De
 });
 
 test("#5 文档一提交 Rust 就推设置（Finished 一直不来，例如挂着一张加载不完的图片）：划词照常可用；推送早于 page-settings.js 执行时也接得住", async () => {
-  const settingsRs = readFileSync(path.join(REPO_ROOT, "src-tauri/src/settings.rs"), "utf8");
-  const template = /const APPLY_TEMPLATE: &str = "(.*)";/.exec(settingsRs)[1];
+  const jsCallsRs = readFileSync(path.join(REPO_ROOT, "src-tauri/src/js_calls.rs"), "utf8");
+  const template = /const APPLY_TEMPLATE: &str = "(.*)";/.exec(jsCallsRs)[1];
   const applyScript = (settings) => template.replaceAll("__SETTINGS__", JSON.stringify(settings));
 
   // 推送在 initialization_script 之后到（macOS / Linux 的提交时刻）

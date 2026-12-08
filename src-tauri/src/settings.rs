@@ -432,15 +432,10 @@ pub fn push_allowed(url: &tauri::Url) -> bool {
     }
 }
 
-/// 把当前设置推给粉笔页面（`page-settings.js` 的入口）。调用方先过 `push_allowed`。
-/// 文档刚提交时这段 eval 可能先于 initialization_script 执行：那时入口还没有，就把值放在
-/// `window.__fenbiLatestSettings`，page-settings.js 一开始接过去。
+/// 把当前设置推给粉笔页面的脚本（`page-settings.js` 的入口，见 `js_calls::apply_settings`）。调用方先过 `push_allowed`。
 pub fn apply_script(settings: &Settings) -> String {
-    APPLY_TEMPLATE.replace("__SETTINGS__", &settings.to_js())
+    super::js_calls::apply_settings(&settings.to_js())
 }
-
-/// `tests/js/highlight.test.mjs` 读这一行，在替身里执行同一段脚本。
-const APPLY_TEMPLATE: &str = "if (window.__fenbiApplySettings) window.__fenbiApplySettings(__SETTINGS__); else window.__fenbiLatestSettings = __SETTINGS__;";
 
 /// 设置页面打开时读：(当前设置, 默认设置)。默认设置给「恢复默认」用。
 #[tauri::command]

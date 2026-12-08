@@ -206,7 +206,7 @@ pub async fn check_update(
     if found.is_some() {
         // 「检查更新」按钮只在设置页面里，查到的新版用户当场就看到了。
         app.state::<UpdateState>().mark_seen();
-        let _ = webview.eval("window.__fenbiRefreshToolbar && window.__fenbiRefreshToolbar();");
+        super::toolbar::refresh(&app);
     }
     Ok(found)
 }
@@ -248,10 +248,8 @@ pub fn spawn_startup_check(app: &tauri::AppHandle) {
             Ok(latest) => {
                 let updates = app.state::<UpdateState>();
                 // 查完时设置页面已经开着：工具栏重读后把新版画出来，显示一会儿后自己调 mark_update_seen。
-                let found = updates.record(&current, latest);
-                if found && let Some(view) = app.get_webview(super::toolbar::TOOLBAR) {
-                    let _ = view
-                        .eval("window.__fenbiRefreshToolbar && window.__fenbiRefreshToolbar();");
+                if updates.record(&current, latest) {
+                    super::toolbar::refresh(&app);
                 }
             }
             Err(e) => eprintln!("[fenbi-wrapper] 检查更新失败：{e}"),
