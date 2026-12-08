@@ -1,0 +1,20 @@
+{
+  "highlight": {
+    "mode": ["release", "key"],
+    "colors": {
+      "count": 3,
+      "prefix": "#",
+      "digits": "0123456789abcdef",
+      "digitCount": 6
+    }
+  },
+  "split": {
+    "leftPercent": { "min": 30, "max": 70 }
+  },
+  "solution": {
+    "expand": ["site", "expand", "collapse"]
+  },
+  "shortcuts": {
+    "locate": ["mouse", "current"]
+  }
+}

@@ -979,7 +979,7 @@ test("Rust 往粉笔页面推设置：每次页面加载都推，只推给粉笔
   // 划词脚本等「这个文档收到 Rust 推来的设置」才开始干活：文档一提交（Started）就推，不能只在 Finished 推——
   // 页面挂着一张迟迟加载不完的图片时 Finished 一直不来。
   const lib = read("src-tauri/src/lib.rs");
-  const onLoad = lib.slice(lib.indexOf(".on_page_load({"), lib.indexOf("handle_page_event(&shared, payload.event()"));
+  const onLoad = lib.slice(lib.indexOf(".on_page_load({"), lib.indexOf("login.page_loaded(&w, payload.event())"));
   assert.match(onLoad, /settings::apply_script/, "lib.rs 的 on_page_load 要推当前设置");
   assert.doesNotMatch(onLoad, /PageLoadEvent::(Finished|Started)/, "每个页面加载事件都推（Started 提交时、Finished 补推），不能只挑 Finished");
 
