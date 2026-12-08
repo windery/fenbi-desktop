@@ -241,3 +241,51 @@ fn toolbar_navigation_protects_drafts_and_passes_the_catalog_url_as_data() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// 已经装了正式版的用户升级后，收起状态还在原来的文件里、还是原来的写法；开发版的写在 `dev/` 下，不碰正式版那份。
+#[test]
+fn the_collapsed_state_keeps_its_release_file_and_format() {
+    let base = crate::store::temp_dir("toolbar-state");
+    let release = base.join("toolbar-state");
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+    let target = "https://www.fenbi.com/spa/tiku/guide/catalog";
+    // 旧版本直接写进应用数据目录的那份
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(&release, "collapsed").unwrap();
+
+    let state = ToolbarState::open(
+        Some(crate::store::path_in(base.clone(), false, STATE_FILE)),
+        target,
+    );
+    assert!(
+        state.view.lock().unwrap().collapsed,
+        "旧版本存的收起状态照样读回来"
+    );
+    assert!(state.toggle_collapsed());
+    assert_eq!(read(&release), "expanded");
+    assert!(state.toggle_collapsed());
+    assert_eq!(read(&release), "collapsed");
+
+    state.view.lock().unwrap().settings_open = true;
+    assert!(!state.toggle_collapsed(), "设置页面开着时不切");
+    assert_eq!(read(&release), "collapsed", "也不写盘");
+
+    let dev = ToolbarState::open(
+        Some(crate::store::path_in(base.clone(), true, STATE_FILE)),
+        target,
+    );
+    assert!(!dev.view.lock().unwrap().collapsed, "开发版读不到正式版的");
+    assert!(dev.toggle_collapsed());
+    assert_eq!(read(&base.join("dev").join("toolbar-state")), "collapsed");
+    assert!(dev.toggle_collapsed());
+    assert_eq!(read(&base.join("dev").join("toolbar-state")), "expanded");
+    assert_eq!(read(&release), "collapsed", "正式版那份没被碰");
+
+    let mut left: Vec<_> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["dev", "toolbar-state"], "没有留下临时文件");
+    let _ = std::fs::remove_dir_all(base);
+}

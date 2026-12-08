@@ -1,8 +1,9 @@
 //! 检查更新：问 GitHub「本仓库最新发布是哪一版」，比本机新就记下来，工具栏据此画红点。
 //!
-//! 只读一个版本号。不下载、不安装。查到的结果只活在内存里；存盘的只有「已看过的版本号」。
+//! 只读一个版本号。不下载、不安装。查到的结果只活在内存里；存盘的只有「已看过的版本号」（数据目录里的 `seen-version`，见 store.rs）。
 //! 请求的是发布页网址本身：GitHub 用一次跳转回答，跳转地址末尾就是最新发布的 tag。
 //! 草稿和预发布不会成为这个跳转的目标。走不走代理由 proxy.rs 定。
+use super::store;
 use super::toolbar::require_toolbar;
 use semver::Version;
 use std::path::PathBuf;
@@ -17,6 +18,11 @@ pub const RELEASES_URL: &str = "https://github.com/windery/fenbi-desktop/release
 pub const REPO_URL: &str = "https://github.com/windery/fenbi-desktop";
 
 const TIMEOUT: Duration = Duration::from_secs(8);
+
+/// 已看过的版本号的文件名（数据目录里，见 store.rs）。内容是一行版本号，不带换行。
+const SEEN_FILE: &str = "seen-version";
+/// 这个文件不会比这更大；更大的不是包装层写的，当作什么都没看过。
+const MAX_SEEN_BYTES: usize = 256;
 
 /// 检查更新记下的两个版本号。
 #[derive(Default)]
@@ -34,20 +40,17 @@ pub struct UpdateState {
     seen_path: Option<PathBuf>,
 }
 
-/// 已看过的版本号的存盘位置：和工具栏展开/收起状态同一目录。
+/// 已看过的版本号的存盘位置：数据目录里的 `seen-version`（正式版就在应用数据目录里，debug 构建在 `dev/` 下）。
 pub fn seen_path(app: &tauri::AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_data_dir()
-        .ok()
-        .map(|p| p.join("seen-version"))
+    store::path(app, SEEN_FILE)
 }
 
 impl UpdateState {
     /// 启动时读回已看过的版本号。文件没有或读不懂，就当作什么都没看过。
     pub fn load(seen_path: Option<PathBuf>) -> Self {
         let seen = seen_path
-            .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
+            .as_deref()
+            .and_then(|path| store::read_capped(path, MAX_SEEN_BYTES))
             .and_then(|text| Version::parse(text.trim()).ok());
         Self {
             versions: Mutex::new(Versions { newer: None, seen }),
@@ -94,16 +97,10 @@ impl UpdateState {
         if versions.seen.as_ref().is_some_and(|seen| *seen >= newer) {
             return;
         }
-        if let Some(path) = &self.seen_path {
-            let save = || -> std::io::Result<()> {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::write(path, newer.to_string())
-            };
-            if let Err(e) = save() {
-                eprintln!("[fenbi-wrapper] 已看过的版本号没存上：{e}");
-            }
+        if let Some(path) = &self.seen_path
+            && let Err(e) = store::write_atomically(path, newer.to_string().as_bytes())
+        {
+            eprintln!("[fenbi-wrapper] 已看过的版本号没存上：{e}");
         }
         versions.seen = Some(newer);
     }

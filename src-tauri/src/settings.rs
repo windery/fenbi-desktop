@@ -397,7 +397,7 @@ pub struct SettingsState {
 
 impl SettingsState {
     pub fn load(app: &tauri::AppHandle) -> Self {
-        let path = store::data_dir(app).map(|dir| dir.join("feature-settings.json"));
+        let path = store::path(app, "feature-settings.json");
         Self {
             current: Mutex::new(path.as_deref().map(Settings::load).unwrap_or_default()),
             path,

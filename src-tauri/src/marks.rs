@@ -181,7 +181,7 @@ pub struct Policy {
 impl MarksState {
     /// 「记住标记」开着才读文件；关着就一个字节都不碰，等打开时再读（[`MarksState::activate`]）。
     pub fn load(app: &tauri::AppHandle, policy: Policy) -> Self {
-        let path = store::data_dir(app).map(|dir| dir.join("practice-marks.json"));
+        let path = store::path(app, "practice-marks.json");
         Self::open(path, policy)
     }
 

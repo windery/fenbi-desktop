@@ -276,3 +276,39 @@ fn a_check_goes_through_the_proxy_it_is_given() {
         "CONNECT releases.invalid:80 HTTP/1.1"
     );
 }
+
+/// 已经装了正式版的用户升级后，已看过的版本号还在原来的文件里、还是一行版本号；开发版的写在 `dev/` 下，不碰正式版那份。
+#[test]
+fn the_seen_version_keeps_its_release_file_and_format() {
+    let base = crate::store::temp_dir("seen-version");
+    let release = base.join("seen-version");
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+    // 旧版本直接写进应用数据目录的那份
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(&release, "0.1.4").unwrap();
+
+    let state = UpdateState::load(Some(crate::store::path_in(base.clone(), false, SEEN_FILE)));
+    state.record(&v("0.1.3"), v("0.1.4"));
+    assert!(
+        !state.has_unseen_update(),
+        "旧版本记下的已看过的版本号照样认"
+    );
+    state.record(&v("0.1.3"), v("0.1.5"));
+    state.mark_seen();
+    assert_eq!(read(&release), "0.1.5");
+
+    let dev = UpdateState::load(Some(crate::store::path_in(base.clone(), true, SEEN_FILE)));
+    dev.record(&v("0.1.3"), v("0.1.6"));
+    assert!(dev.has_unseen_update(), "开发版读不到正式版的");
+    dev.mark_seen();
+    assert_eq!(read(&base.join("dev").join("seen-version")), "0.1.6");
+    assert_eq!(read(&release), "0.1.5", "正式版那份没被碰");
+
+    let mut left: Vec<_> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["dev", "seen-version"], "没有留下临时文件");
+    let _ = std::fs::remove_dir_all(base);
+}
