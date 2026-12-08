@@ -1,11 +1,12 @@
-/* 粉笔刷题 wrapper —— 题目快捷键、Esc 关弹层、解析默认展开 / 折叠
+/* 粉笔刷题 wrapper —— 题目快捷键、Esc 关弹层、解析默认展开 / 折叠，以及提示这些快捷键的按钮键位提示
  *
  * 按页面脚本包的清单（page/manifest.json）拼进 initialization_script，排在 shortcuts.js、init.js、highlight.js 后面，每个粉笔页面都带，
- * 只在 spa.fenbi.com 上生效。这三件事都是「替用户点一下粉笔页面上**已有**的按钮」，这是 WP-84 用户授权的新例外，
- * 理由和范围见 docs/adr/0005：
+ * 只在 spa.fenbi.com 上生效。前三件事都是「替用户点一下粉笔页面上**已有**的按钮」，这是 WP-84 用户授权的新例外；
+ * 按钮键位提示只加样式、什么都不点。理由和范围见 docs/adr/0005（按钮键位提示在它 2026-12-08 的补充里）：
  *   - 只点站点自己画出来的按钮（收藏、草稿、标记、解析的折叠箭头、答题卡、弹层的关闭 / 退出），不往页面插元素；
- *     加进页面的只有一条样式（题号滚过去不被顶栏挡住的 scroll-margin、当前题的焦点环）和当前题身上的一个
- *     data-fenbi-current 属性（焦点环靠它画，WP-165 用户点名要的提示，样子见 ADR 0009）。
+ *     加进页面的只有两条样式和当前题身上的一个 data-fenbi-current 属性（焦点环靠它画，WP-165 用户点名要的提示，样子见 ADR 0009）：
+ *     一条管题号滚过去不被顶栏挡住的 scroll-margin 和当前题的焦点环；一条是按钮键位提示（鼠标停在收藏、草稿、标记本题上时，
+ *     粉笔的悬停说明后面跟着这个动作现在的键）。
  *   - 只在用户按了快捷键时点；唯一的例外是「答案展开方式」：用户在设置里选了全部展开 / 全部折叠，
  *     进解析页、出现新题时每道题按状态最多点一次它的折叠箭头，用户自己点过的那道（试卷类连同跟着变的整组）不再动；选「跟随粉笔」时完全不碰。
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
@@ -102,8 +103,9 @@
   var known = [];
   var stale = null;
   var paintQueued = false;
-  /* 注入过样式没有：关着做题快捷键启动时一条样式都不插。 */
+  /* 注入过样式没有：styled 是管滚动和焦点环的那条，hinted 是按钮键位提示那条。关着做题快捷键启动时一条样式都不插。 */
   var styled = false;
+  var hinted = false;
 
   function settings() {
     return source.get();
@@ -279,7 +281,7 @@
     return edges;
   }
 
-  /* 加进页面的唯一一条样式：题号滚过去不被顶栏挡住；当前题的焦点环（DESIGN.md，ADR 0009）。
+  /* 管滚动和焦点环的那条样式：题号滚过去不被顶栏挡住；当前题的焦点环（DESIGN.md，ADR 0009）。
    * edges 是 ringEdges 量出的四边，不给就不画焦点环。用 ::before 绝对定位画（不占布局高度、不挪动页面），
    * 贴着卡片边走，正好落在卡片的圆角和 overflow: hidden 的边上、不被裁。一圈 1px 的淡线：不铺底色、没有柔光，
    * 卡片保持粉笔的白。量出的偏移只写进这条样式，不往页面加属性或元素。层级见 RING_LAYER。
@@ -297,6 +299,52 @@
     }
     styled = true;
     runtime.style("question-actions", text);
+  }
+
+  /* 按钮键位提示（ADR 0005 补充，样子见 DESIGN.md）：鼠标停在收藏、草稿、标记本题上时，粉笔弹出的悬停说明
+   * （body 下的 div.tooltip，2026-12-08 读真实解析页）后面跟一个小按键框，写着这个动作现在的键。
+   * 只靠单独一条样式：body:has(<按钮>:hover) 认出鼠标停在哪个按钮上；说明框排成反向的一行，::before 就落在粉笔的字后面。
+   * 粉笔的元素和说明里的字都不动；粉笔按插进去之后的宽度算位置，说明框照样居中。
+   * 每个选择器都带 :has()：不认 :has() 的老内核把整条规则丢掉，只是没有提示（CONTRIBUTING.md 左右分栏那条同理）。 */
+  var HINTED = ["collect", "draft", "flag"];
+  /* 按键框的边：粉笔说明的字色 #5e6d8c（2026-12-08 读真实页面）的 35%，跟着说明的配色走（负责人在原型里选定的样子）。 */
+  var KEY_BORDER = "rgba(94, 109, 140, 0.35)";
+
+  /* 文字写成 CSS 字符串（键位可能是 \ 这类字符）。 */
+  function cssString(text) {
+    return '"' + String(text).replace(/[\\"]/g, "\\$&") + '"';
+  }
+
+  /* 做题快捷键开着才提示（还没收到设置推送时按键也不管用，同样不提示）；某个动作的键是「未设置」，那个按钮不带键。 */
+  function keyHintCss() {
+    var current = source.ready() ? settings() : null;
+    if (!current || !current.shortcuts || !current.shortcuts.question) return "";
+    var keys = KEYS.bindings(current, MAC);
+    /* 题目定位选「当前题」时按键只作用在焦点环那道，别的题的说明带键会误导。 */
+    var scope = locateMouse() ? QUESTION : QUESTION + "[" + CURRENT_ATTR + "]";
+    var tips = [];
+    var rules = [];
+    HINTED.forEach(function (action) {
+      if (!keys[action]) return; // 「未设置」：这个按钮的说明照粉笔原样
+      var tip = "body:has(" + scope + " " + BUTTONS[action] + ":hover) > .tooltip";
+      tips.push(tip);
+      rules.push(tip + "::before { content: " + cssString(KEYS.label(keys[action], MAC)) + "; }");
+    });
+    if (!tips.length) return "";
+    return [
+      tips.join(",\n") + " { display: flex; flex-direction: row-reverse; align-items: center; }",
+      tips.map(function (tip) { return tip + "::before"; }).join(",\n") +
+        " { margin-left: 6px; padding: 0 4px; border: 1px solid " + KEY_BORDER + "; border-radius: 3px;" +
+        " font-size: 11px; line-height: 14px; }",
+    ].concat(rules).join("\n");
+  }
+
+  /* 没有要提示的键、也从没插过这条样式时不插（关着做题快捷键启动时页面上不多一条空样式）。 */
+  function paintKeyHints() {
+    var css = keyHintCss();
+    if (!css && !hinted) return;
+    hinted = true;
+    runtime.style("key-hints", css);
   }
 
   /* 把焦点环挪到当前题上（设置里关了做题快捷键、或题目定位选「鼠标」，就撤掉属性并清掉焦点环样式）。 */
@@ -584,10 +632,12 @@
     });
   } catch (e) {}
 
-  /* 看一遍页面：答案展开方式点该点的折叠箭头，焦点环挪到当前题上。设置变了、换页、定时扫描都走它。 */
+  /* 看一遍页面：答案展开方式点该点的折叠箭头，焦点环挪到当前题上，按钮键位提示按设置重写（内容没变不重写）。
+   * 设置变了、换页、定时扫描都走它。 */
   function rescan() {
     if (!again) expandPass();
     paintBox();
+    paintKeyHints();
   }
   source.subscribe(rescan);
   runtime.onRouteChange(rescan);

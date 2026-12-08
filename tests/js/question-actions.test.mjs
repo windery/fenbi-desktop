@@ -1,4 +1,4 @@
-/* 题目快捷键、Esc 关弹层、答案展开方式（question-actions.js）：执行真实脚本，断言点了哪个站点按钮、按键拦没拦。
+/* 题目快捷键、Esc 关弹层、答案展开方式、按钮键位提示（question-actions.js）：执行真实脚本，断言点了哪个站点按钮、按键拦没拦、注入了什么样式。
    页面结构照站点当日脚本里的组件模板（app-ti 的 .title-right 一排 li.tool、app-result-common 的 .toggle-btn、
    app-solution-note 的笔记框、app-image-preview / app-draft 的关闭按钮）；真实页面上的样子需要登录后核对。 */
 import { test } from "node:test";
@@ -1055,6 +1055,123 @@ test("设置里换了展开方式：按新的重来一遍；换回「跟随粉�
   assert.equal(q.buttons.toggle.clicks, 3);
 });
 
+/* ── 按钮键位提示（ADR 0005 补充，2026-12-08）：鼠标停在收藏、草稿、标记本题上时，粉笔的悬停说明后面跟一个小按键框 ──
+   粉笔悬停时在 body 下插 div.tooltip（2026-12-08 真实解析页）；提示只靠单独一条 <style data-fenbi-wrapper="key-hints">，
+   用 body:has(<按钮>:hover) > .tooltip::before 画。测试环境不算样式，这里读出样式里的规则来断言。 */
+
+const keyHintStyle = (env) => env.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "key-hints");
+
+/** key-hints 样式拆成规则：{ selectors: [...], body: "声明原文" }。 */
+function hintRules(env) {
+  const css = keyHintStyle(env)?.textContent ?? "";
+  return css.split("}").map((s) => s.trim()).filter(Boolean).map((chunk) => {
+    const at = chunk.indexOf("{");
+    return { selectors: chunk.slice(0, at).split(",").map((s) => s.trim()), body: chunk.slice(at + 1) };
+  });
+}
+
+/** CSS 字符串字面量 → 文字（只处理反斜杠转义）。 */
+const cssText = (literal) => literal.slice(1, -1).replace(/\\(.)/g, "$1");
+
+/** 鼠标停在哪个按钮上、说明后面跟什么键：{ collect: { scope, key } …}；scope 是按钮所在的那道题的选择器。 */
+function hintKeys(env) {
+  const out = {};
+  for (const rule of hintRules(env)) {
+    const content = /content:\s*("(?:[^"\\]|\\.)*")/.exec(rule.body);
+    if (!content) continue;
+    for (const selector of rule.selectors) {
+      const m = /^body:has\((\S+) \.title-right \.(collect|draft|mark):hover\) > \.tooltip::before$/.exec(selector);
+      if (m) out[m[2]] = { scope: m[1], key: cssText(content[1]) };
+    }
+  }
+  return out;
+}
+
+test("按钮键位提示：默认设置下鼠标停在收藏 / 草稿 / 标记本题上，粉笔说明后面跟 S / D / M；每个选择器都带 :has()，老内核整条丢掉", async () => {
+  for (const platform of ["MacIntel", "Win32"]) {
+    const env = await bootPage({ url: SOLUTION, settings: DEFAULT_SETTINGS, platform });
+    readingPage(env);
+    ready(env);
+    assert.deepEqual(
+      hintKeys(env),
+      { collect: { scope: "app-ti", key: "S" }, draft: { scope: "app-ti", key: "D" }, mark: { scope: "app-ti", key: "M" } },
+      `${platform}：题目定位是「鼠标」，每道题的按钮都带键`,
+    );
+    const rules = hintRules(env);
+    for (const rule of rules) {
+      for (const selector of rule.selectors) assert.match(selector, /^body:has\(.+\) > \.tooltip(::before)?$/, `${platform}：只改粉笔的说明框 ${selector}`);
+    }
+    const box = rules.find((rule) => rule.selectors.every((s) => s.endsWith("> .tooltip")));
+    assert.ok(box, `${platform}：说明框排成一行`);
+    assert.match(box.body, /display:\s*flex/);
+    assert.match(box.body, /flex-direction:\s*row-reverse/, `${platform}：::before 排到说明文字后面`);
+    assert.deepEqual(env.network, [], "不联网");
+  }
+});
+
+test("按钮键位提示：改了键，说明跟着变，写法和设置页面一样（mac ⇧S、Windows / Linux Shift+S）；设置推过来当场重写", async () => {
+  /** 默认设置改几个键，mac 和 Windows 可以填不同的键（withShortcuts 两边填一样的）。 */
+  const withPlatformKeys = (changes) => {
+    const all = structuredClone(DEFAULT_SETTINGS.shortcuts.keys);
+    Object.assign(all, changes);
+    return { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, keys: all } };
+  };
+  const changed = withPlatformKeys({ collect: { mac: "Shift+KeyS", win: "Shift+KeyS" }, flag: { mac: "Backslash", win: "Alt+KeyF" } });
+  for (const [platform, collect, mark] of [["MacIntel", "⇧S", "\\"], ["Win32", "Shift+S", "Alt+F"]]) {
+    const env = await bootPage({ url: SOLUTION, settings: DEFAULT_SETTINGS, platform });
+    readingPage(env);
+    ready(env);
+    assert.equal(hintKeys(env).collect.key, "S");
+    env.applySettings(changed); // 设置页面保存后 Rust 推过来
+    const now = hintKeys(env);
+    assert.deepEqual([now.collect.key, now.draft.key, now.mark.key], [collect, "D", mark], platform);
+  }
+});
+
+test("按钮键位提示：键是「未设置」的动作，它的按钮说明不带键；三个都未设置就一条规则都不留", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: withShortcuts({ locate: "mouse" }, { draft: "" }) });
+  readingPage(env);
+  ready(env);
+  assert.deepEqual(Object.keys(hintKeys(env)).sort(), ["collect", "mark"]);
+  assert.doesNotMatch(keyHintStyle(env).textContent, /未设置|\.draft/, "草稿的说明照粉笔原样");
+  env.applySettings(withShortcuts({ locate: "mouse" }, { draft: "", collect: "", flag: "" }));
+  assert.equal(keyHintStyle(env).textContent, "", "说明框也不改成一行");
+});
+
+test("按钮键位提示：关掉做题快捷键，样式清空、说明照粉笔原样；重开就回来；关着启动、收到设置推送之前都不插样式", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: MOUSE });
+  readingPage(env);
+  ready(env);
+  assert.equal(Object.keys(hintKeys(env)).length, 3);
+  env.applySettings(withShortcuts({ locate: "mouse", question: false }));
+  assert.equal(keyHintStyle(env).textContent, "");
+  env.applySettings(MOUSE);
+  assert.equal(Object.keys(hintKeys(env)).length, 3, "重开");
+
+  const off = await bootPage({ url: SOLUTION, settings: withShortcuts({ locate: "mouse", question: false }) });
+  readingPage(off);
+  ready(off);
+  assert.equal(keyHintStyle(off), undefined, "关着启动时不插");
+  const early = await bootPage({ url: SOLUTION, settings: MOUSE, pushed: false });
+  readingPage(early);
+  ready(early);
+  assert.equal(keyHintStyle(early), undefined, "按键还不管用时不提示键");
+  early.applySettings(MOUSE);
+  assert.equal(Object.keys(hintKeys(early)).length, 3, "收到推送就画");
+});
+
+test("按钮键位提示：题目定位选「当前题」时只有焦点环那道题的说明带键（按键只作用在那道）；换回「鼠标」每道都带", async () => {
+  const env = await bootPage({ url: SOLUTION });
+  const qs = readingPage(env);
+  ready(env);
+  assert.deepEqual(boxes(qs), [null, "on", null]);
+  const scopes = () => [...new Set(Object.values(hintKeys(env)).map(({ scope }) => scope))];
+  assert.deepEqual(scopes(), ["app-ti[data-fenbi-current]"]);
+  assert.equal(Object.keys(hintKeys(env)).length, 3);
+  env.applySettings(MOUSE);
+  assert.deepEqual(scopes(), ["app-ti"]);
+});
+
 test("question-actions.js：IPC 只许 page_hint，不碰存储", () => {
   const read = (file) => readFileSync(path.join(REPO_ROOT, file), "utf8");
   const source = read("page/question-actions.js");
@@ -1064,7 +1181,11 @@ test("question-actions.js：IPC 只许 page_hint，不碰存储", () => {
   for (const forbidden of ["localStorage", "sessionStorage", "fetch(", "XMLHttpRequest", "innerHTML", "textContent ="]) {
     if (forbidden === "textContent =") {
       assert.equal((source.match(/textContent =/g) || []).length, 0, "样式经页面运行时写");
-      assert.equal((source.match(/runtime\.style\(/g) || []).length, 1, "唯一写进页面的是那条 scroll-margin 样式");
+      assert.deepEqual(
+        Array.from(source.matchAll(/runtime\.style\(([^,)]*)/g), (m) => m[1]),
+        ['"question-actions"', '"key-hints"'],
+        "写进页面的只有两条样式：scroll-margin 和焦点环那条、按钮键位提示那条",
+      );
       continue;
     }
     assert.ok(!source.includes(forbidden), `question-actions.js 不该用 ${forbidden}`);
