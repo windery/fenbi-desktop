@@ -5,6 +5,8 @@
 //!   缺的字段按默认值补上，以后加设置项时老文件照样能读；快捷键缺的动作按快捷键表补默认。
 //!   第二版（WP-68）文件里自定义的划词三个键沿用，和它撞上的新动作置为「未设置」（见 [`Settings::adopt_v2_keys`]）。
 //! - 去掉的设置项（旧文件里的 `retentionDays`、`shortcuts.escape` 等）读时不认，下次写盘时消失。
+//! - 每项能取哪些值、范围多大（取值规则）只写在这里：校验用它，`feature_settings` 也把它发给设置页面（见 [`rules`]），
+//!   设置页面按它画选项、做限制，不另写一份。
 //! - 键位是空串表示「未设置」：不响应任何按键、不占键位，设置页面显示「未设置」，点开可以录。
 //! - 快捷键只有一处定义：`shared/shortcuts.json` 的快捷键表（见 shortcuts.rs），默认值、认得的动作、校验都从它来。
 //! - 读写命令只授权给本地工具栏 WebView（`capabilities/toolbar.json`），粉笔页面拿不到。
@@ -86,11 +88,38 @@ pub struct Keys {
     pub win: String,
 }
 
+// 取值规则：校验（validate）和发给设置页面的那份（rules，`feature_settings` 返回）都从这几个常量来，设置页面不另写一份。
+/// 标记配色的默认值，它的长度就是标记配色有几种。
 pub const DEFAULT_COLORS: [&str; 3] = ["#ffd8a8", "#c3f0c8", "#ffc9de"];
+/// 一种颜色的写法：前缀加几位规定的字符，即小写的 `#rrggbb`。粉笔页面的 highlight.js 收到的颜色都过了这条。
+const COLOR_PREFIX: &str = "#";
+const COLOR_DIGITS: &str = "0123456789abcdef";
+const COLOR_DIGIT_COUNT: usize = 6;
+/// 左栏宽度的上下限（含两端），单位 %。
 pub const LEFT_PERCENT: (u32, u32) = (30, 70);
+/// 标记方式、解析展开方式、题目定位各自能取的值，设置页面按这个顺序摆选项。
 const MODES: [&str; 2] = ["release", "key"];
 const EXPANDS: [&str; 3] = ["site", "expand", "collapse"];
 const LOCATES: [&str; 2] = ["mouse", "current"];
+
+/// 发给设置页面的取值规则，字段的路径和设置里的同名字段一样（`highlight.mode` 是 `settings.highlight.mode` 能取的值）。
+/// JS 测试从 `tests/fixtures/settings-rules.json` 读同一份，Rust 测试锁住两边一致。
+pub fn rules() -> serde_json::Value {
+    serde_json::json!({
+        "highlight": {
+            "mode": MODES,
+            "colors": {
+                "count": DEFAULT_COLORS.len(),
+                "prefix": COLOR_PREFIX,
+                "digits": COLOR_DIGITS,
+                "digitCount": COLOR_DIGIT_COUNT,
+            },
+        },
+        "split": { "leftPercent": { "min": LEFT_PERCENT.0, "max": LEFT_PERCENT.1 } },
+        "solution": { "expand": EXPANDS },
+        "shortcuts": { "locate": LOCATES },
+    })
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -163,11 +192,10 @@ fn uses_escape(shortcut: &str) -> bool {
 }
 
 fn valid_color(color: &str) -> bool {
-    color.len() == 7
-        && color.starts_with('#')
-        && color[1..]
-            .chars()
-            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+    color.strip_prefix(COLOR_PREFIX).is_some_and(|digits| {
+        digits.chars().count() == COLOR_DIGIT_COUNT
+            && digits.chars().all(|c| COLOR_DIGITS.contains(c))
+    })
 }
 
 impl Settings {
@@ -440,14 +468,14 @@ pub fn apply_script(settings: &Settings) -> String {
 /// `tests/js/highlight.test.mjs` 读这一行，在替身里执行同一段脚本。
 const APPLY_TEMPLATE: &str = "if (window.__fenbiApplySettings) window.__fenbiApplySettings(__SETTINGS__); else window.__fenbiLatestSettings = __SETTINGS__;";
 
-/// 设置页面打开时读：(当前设置, 默认设置)。默认设置给「恢复默认」用。
+/// 工具栏启动时读：(当前设置, 默认设置, 取值规则)。默认设置给「恢复默认」用；取值规则（[`rules`]）给设置页面画选项、做限制。
 #[tauri::command]
 pub fn feature_settings(
     webview: Webview,
     state: tauri::State<'_, SettingsState>,
-) -> Result<(Settings, Settings), String> {
+) -> Result<(Settings, Settings, serde_json::Value), String> {
     require_toolbar(webview.label())?;
-    Ok((state.current(), Settings::default()))
+    Ok((state.current(), Settings::default(), rules()))
 }
 
 /// 保存一份完整设置并立刻推给粉笔页面；返回存下的那份。不合法就原样拒绝、文件不动。

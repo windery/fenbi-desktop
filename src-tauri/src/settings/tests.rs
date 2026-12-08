@@ -51,6 +51,105 @@ fn defaults_match_the_fixture_the_js_tests_use() {
     assert!(Settings::default().validate().is_ok());
 }
 
+#[test]
+fn rules_match_the_fixture_the_js_tests_use() {
+    // JS 测试用 tests/fixtures/settings-rules.json 当作 feature_settings 发来的取值规则。两边必须一致。
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/settings-rules.json")).unwrap();
+    assert_eq!(rules(), fixture);
+}
+
+#[test]
+fn every_value_the_rules_offer_can_be_saved_and_nothing_outside_them() {
+    // 设置页面只摆取值规则里的选项、只在它给的范围里取值：这些都得存得下（读回来一样），规则外的都得被拒、文件不动。
+    let rules = rules();
+    let (state, dir) = saving_in("settings-rules");
+    let path = dir.join("feature-settings.json");
+    let accepts = |next: Settings, what: &str| {
+        assert_eq!(state.save(next.clone()), Ok(next.clone()), "{what}");
+        assert_eq!(Settings::load(&path), next, "{what}：写进了文件");
+    };
+    let rejects = |next: Settings, what: &str| {
+        let before = std::fs::read(&path).unwrap();
+        assert!(state.save(next).is_err(), "{what}");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "{what}：被拒的不写盘"
+        );
+    };
+
+    let choices: [(&str, fn(&mut Settings, &str), [&str; 3]); 3] = [
+        (
+            "/highlight/mode",
+            |s, v| s.highlight.mode = v.into(),
+            ["hover", "", "Release"],
+        ),
+        (
+            "/solution/expand",
+            |s, v| s.solution.expand = v.into(),
+            ["half", "", "Expand"],
+        ),
+        (
+            "/shortcuts/locate",
+            |s, v| s.shortcuts.locate = v.into(),
+            ["hover", "", "Mouse"],
+        ),
+    ];
+    for (at, set, outside) in choices {
+        for value in rules.pointer(at).unwrap().as_array().unwrap() {
+            let value = value.as_str().unwrap();
+            accepts(changed(|s| set(s, value)), &format!("{at} = {value}"));
+        }
+        for value in outside {
+            rejects(changed(|s| set(s, value)), &format!("{at} = {value:?}"));
+        }
+    }
+
+    let range = &rules["split"]["leftPercent"];
+    let (min, max) = (
+        range["min"].as_u64().unwrap() as u32,
+        range["max"].as_u64().unwrap() as u32,
+    );
+    for percent in [min, (min + max) / 2, max] {
+        accepts(
+            changed(|s| s.split.left_percent = percent),
+            &format!("左栏 {percent}%"),
+        );
+    }
+    for percent in [0, min - 1, max + 1, 100] {
+        rejects(
+            changed(|s| s.split.left_percent = percent),
+            &format!("左栏 {percent}%"),
+        );
+    }
+
+    let colors = &rules["highlight"]["colors"];
+    let count = colors["count"].as_u64().unwrap() as usize;
+    let prefix = colors["prefix"].as_str().unwrap();
+    let digits = colors["digits"].as_str().unwrap();
+    let digit_count = colors["digitCount"].as_u64().unwrap() as usize;
+    let palette = |color: &str, n: usize| changed(|s| s.highlight.colors = vec![color.into(); n]);
+    // 规定的每个字符都用上一次
+    for c in digits.chars() {
+        let color = format!("{prefix}{}", c.to_string().repeat(digit_count));
+        accepts(palette(&color, count), &color);
+    }
+    rejects(palette("#ffd8a8", count - 1), "少一种颜色");
+    rejects(palette("#ffd8a8", count + 1), "多一种颜色");
+    for color in [
+        "#FFD8A8",
+        "#gggggg",
+        "ffd8a8",
+        "#ffd8a",
+        "#ffd8a80",
+        "＃ffd8a8",
+    ] {
+        rejects(palette(color, count), color);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 设置页面改了一项后 Rust 做的事（`save_feature_settings` 去掉 WebView 那层）：存进临时目录里的这一份设置。
 fn saving_in(name: &str) -> (SettingsState, PathBuf) {
     let dir = store::temp_dir(name);
