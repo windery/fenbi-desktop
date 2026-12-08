@@ -9,10 +9,11 @@
 // 并在做题页提供只叠底色的划词标记（`highlight.js`，见 docs/adr/0004）。
 // 它不驱动答题、不提交试卷、不选分类、不调用站点私有接口。
 //
-// ## 它确实会读 cookie —— 但只读名字
+// ## 它确实会读 cookie —— 但只看名字和域
 //
-// 为了判断"还要不要弹登录框"，这里用 `Webview::cookies_for_url()` 读本地凭证信号，
-// 只看粉笔域下的 cookie 名字。
+// 为了判断"还要不要弹登录框"，这里读 WebView 的 cookie 存储（`Webview::cookies()`）
+// 得到本地凭证信号：只看会发给跳转目标主机的 cookie 叫什么，不用它的值。
+// 为什么不用 `cookies_for_url()` 见 `read_credentials`。
 // 读到凭证**不等于**登录有效：那只是一个本地观测，服务端可能早就拒绝了它。
 // 所以代码和文案里都不写"已验证登录"，只写"观测到凭证"。
 // 判定的分层见 `login_state.rs` 的模块文档。
@@ -92,22 +93,33 @@ fn parse_checked_url(raw: &str, what: &str) -> Result<tauri::Url, Box<dyn std::e
 
 /// 读一次本地凭证信号。
 ///
-/// 只取粉笔域（`site` 是跳转目标 URL）下的 cookie：站内第三方 iframe 若恰好也
-/// 种了同名 cookie，不能把它当成粉笔凭证。
+/// 读 cookie 存储里的**全部** cookie（`Webview::cookies()`），交给
+/// [`login_state::credentials_from`] 按跳转目标 `site` 的主机挑出会发给它的那些。
+///
+/// 不用 `Webview::cookies_for_url()`：wry 0.55.1 在 macOS 上的实现先取全部 cookie，
+/// 再要求 cookie 的域与 URL 的主机**全等**，而 `Cookie::domain()` 会去掉开头的点。
+/// 粉笔的登录 cookie 都种在 `.fenbi.com`，读出来是 `fenbi.com`，永远不等于
+/// `www.fenbi.com`，于是全被滤掉，macOS 上的凭证信号永远是 `Absent`。
+/// Windows / Linux 的 `cookies_for_url()` 由系统做域名匹配，没有这个问题；
+/// 自己匹配让三个平台走同一条路。
 ///
 /// 读取失败映射成 [`Credentials::Unknown`]，**不是** `Absent`：一次读取故障
 /// 不等于用户登出，把它当登出会弹出本不该弹的登录框。
 fn read_credentials(win: &Webview, site: &tauri::Url) -> Credentials {
-    let names = win
-        .cookies_for_url(site.clone())
+    // 跳转目标过了 entry_url_policy，一定带主机。万一没有也只能算「读不出」，不能当登出。
+    let Some(host) = site.host_str() else {
+        return Credentials::Unknown;
+    };
+    let cookies = win
+        .cookies()
         .map(|cookies| {
             cookies
                 .iter()
-                .map(|c| c.name().to_string())
+                .map(|c| (c.name().to_string(), c.domain().map(str::to_string)))
                 .collect::<Vec<_>>()
         })
         .map_err(|_| ());
-    login_state::credentials_from(names)
+    login_state::credentials_from(cookies, host)
 }
 
 /// 注入脚本重读当前判定。返回 `[seq, "pending" | "logged-in" | "logged-out"]`。
