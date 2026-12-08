@@ -1,4 +1,7 @@
 //! App-owned toolbar and content occupy separate child WebViews.
+use super::js_calls;
+use super::store;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, Webview, Window};
 
@@ -64,15 +67,28 @@ impl View {
     }
 }
 
+/// 工具栏收起状态的文件名（数据目录里，见 store.rs）。内容是 `collapsed` 或 `expanded`。
+const STATE_FILE: &str = "toolbar-state";
+/// 这个文件不会比这更大；更大的不是包装层写的，当作展开。
+const MAX_STATE_BYTES: usize = 64;
+
 pub struct ToolbarState {
     view: Mutex<View>,
     target: String,
+    /// 收起状态存在哪个文件；空表示不存盘。
+    state_path: Option<PathBuf>,
 }
 
 impl ToolbarState {
     pub fn new(app: &tauri::AppHandle, target: &str) -> Self {
-        let collapsed = state_path(app)
-            .and_then(|path| std::fs::read_to_string(path).ok())
+        Self::open(store::path(app, STATE_FILE), target)
+    }
+
+    /// 读回上次的收起状态。文件没有或读不懂，就是展开。
+    fn open(state_path: Option<PathBuf>, target: &str) -> Self {
+        let collapsed = state_path
+            .as_deref()
+            .and_then(|path| store::read_capped(path, MAX_STATE_BYTES))
             .is_some_and(|s| s.trim() == "collapsed");
         Self {
             view: Mutex::new(View {
@@ -82,15 +98,27 @@ impl ToolbarState {
                 practice_page: false,
             }),
             target: target.into(),
+            state_path,
         }
     }
-}
 
-fn state_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
-    app.path()
-        .app_data_dir()
-        .ok()
-        .map(|p| p.join("toolbar-state"))
+    /// 展开 / 收起工具栏并存盘，返回有没有真的切换（设置页面开着时不切）。存盘失败只打日志。
+    fn toggle_collapsed(&self) -> bool {
+        let collapsed = {
+            let mut view = self.view.lock().unwrap();
+            if !view.toggle_collapsed() {
+                return false;
+            }
+            view.collapsed
+        };
+        if let Some(path) = &self.state_path {
+            let text = if collapsed { "collapsed" } else { "expanded" };
+            if let Err(e) = store::write_atomically(path, text.as_bytes()) {
+                eprintln!("[fenbi-wrapper] toolbar state save: {e}");
+            }
+        }
+        true
+    }
 }
 
 pub fn local_url_allowed(url: &tauri::Url) -> bool {
@@ -104,6 +132,14 @@ pub(crate) fn require_toolbar(label: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err("仅本地工具栏可调用此命令".into())
+    }
+}
+
+pub(crate) fn require_content(label: &str) -> Result<(), String> {
+    if label == CONTENT {
+        Ok(())
+    } else {
+        Err("仅粉笔页面可调用此命令".into())
     }
 }
 
@@ -134,19 +170,22 @@ pub fn refresh_practice_page(webview: &Webview) -> Result<(), String> {
             serde_json::to_string(&view.snapshot(&webview.state::<super::update::UpdateState>()))
                 .map_err(|e| e.to_string())?;
         toolbar
-            .eval(format!(
-                "window.__fenbiApplyToolbarState && window.__fenbiApplyToolbarState({snapshot});"
-            ))
+            .eval(js_calls::apply_toolbar_state(&snapshot))
             .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
+/// 叫工具栏页面重读状态、重画。状态变了以后调。
+pub fn refresh(app: &tauri::AppHandle) {
+    if let Some(view) = app.get_webview(TOOLBAR) {
+        let _ = view.eval(js_calls::refresh_toolbar());
+    }
+}
+
 #[tauri::command]
 pub fn practice_page_changed(webview: Webview) -> Result<(), String> {
-    if webview.label() != CONTENT {
-        return Err("仅粉笔页面可调用此命令".into());
-    }
+    require_content(webview.label())?;
     refresh_practice_page(&webview)
 }
 
@@ -159,33 +198,15 @@ pub async fn toggle_toolbar(webview: Webview, app: tauri::AppHandle) -> Result<(
     }
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let state = handle.state::<ToolbarState>();
-        let collapsed = {
-            let mut view = state.view.lock().unwrap();
-            if !view.toggle_collapsed() {
-                return;
-            }
-            view.collapsed
-        };
-        if let Some(path) = state_path(&handle) {
-            let save = || -> std::io::Result<()> {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::write(path, if collapsed { "collapsed" } else { "expanded" })
-            };
-            if let Err(e) = save() {
-                eprintln!("[fenbi-wrapper] toolbar state save: {e}");
-            }
+        if !handle.state::<ToolbarState>().toggle_collapsed() {
+            return;
         }
         if let Some(window) = handle.get_window(super::WINDOW_LABEL)
             && let Err(e) = layout(&window)
         {
             eprintln!("[fenbi-wrapper] toolbar layout: {e}");
         }
-        if let Some(view) = handle.get_webview(TOOLBAR) {
-            let _ = view.eval("window.__fenbiRefreshToolbar && window.__fenbiRefreshToolbar();");
-        }
+        refresh(&handle);
         if let Some(view) = handle.get_webview(CONTENT) {
             let _ = view.set_focus();
         }
@@ -242,9 +263,7 @@ pub async fn toggle_settings(webview: Webview, app: tauri::AppHandle) -> Result<
         {
             eprintln!("[fenbi-wrapper] settings layout: {e}");
         }
-        if let Some(view) = handle.get_webview(TOOLBAR) {
-            let _ = view.eval("window.__fenbiRefreshToolbar && window.__fenbiRefreshToolbar();");
-        }
+        refresh(&handle);
         if let Some(view) = handle.get_webview(if open { TOOLBAR } else { CONTENT }) {
             let _ = view.set_focus();
         }
@@ -283,11 +302,7 @@ fn hint_script(kind: &str, value: u32) -> Result<String, String> {
     if !PAGE_HINTS.contains(&kind) {
         return Err("未知的提示".into());
     }
-    let literal = serde_json::to_string(kind).map_err(|e| e.to_string())?;
-    Ok(format!(
-        "window.__fenbiShowHint && window.__fenbiShowHint({literal}, {});",
-        value.min(HINT_VALUE_MAX)
-    ))
+    Ok(js_calls::show_hint(kind, value.min(HINT_VALUE_MAX)))
 }
 
 /// 在工具栏状态位上显示一种固定提示（Rust 自己也用，例如以后的站外链接提示）。
@@ -307,9 +322,7 @@ pub fn page_hint(
     kind: String,
     value: Option<u32>,
 ) -> Result<(), String> {
-    if webview.label() != CONTENT {
-        return Err("仅粉笔页面可调用此命令".into());
-    }
+    require_content(webview.label())?;
     show_hint(&app, &kind, value.unwrap_or(0))
 }
 

@@ -1,8 +1,9 @@
 //! 检查更新：问 GitHub「本仓库最新发布是哪一版」，比本机新就记下来，工具栏据此画红点。
 //!
-//! 只读一个版本号。不下载、不安装。查到的结果只活在内存里；存盘的只有「已看过的版本号」。
+//! 只读一个版本号。不下载、不安装。查到的结果只活在内存里；存盘的只有「已看过的版本号」（数据目录里的 `seen-version`，见 store.rs）。
 //! 请求的是发布页网址本身：GitHub 用一次跳转回答，跳转地址末尾就是最新发布的 tag。
-//! 草稿和预发布不会成为这个跳转的目标。
+//! 草稿和预发布不会成为这个跳转的目标。走不走代理由 proxy.rs 定。
+use super::store;
 use super::toolbar::require_toolbar;
 use semver::Version;
 use std::path::PathBuf;
@@ -17,6 +18,11 @@ pub const RELEASES_URL: &str = "https://github.com/windery/fenbi-desktop/release
 pub const REPO_URL: &str = "https://github.com/windery/fenbi-desktop";
 
 const TIMEOUT: Duration = Duration::from_secs(8);
+
+/// 已看过的版本号的文件名（数据目录里，见 store.rs）。内容是一行版本号，不带换行。
+const SEEN_FILE: &str = "seen-version";
+/// 这个文件不会比这更大；更大的不是包装层写的，当作什么都没看过。
+const MAX_SEEN_BYTES: usize = 256;
 
 /// 检查更新记下的两个版本号。
 #[derive(Default)]
@@ -34,20 +40,17 @@ pub struct UpdateState {
     seen_path: Option<PathBuf>,
 }
 
-/// 已看过的版本号的存盘位置：和工具栏展开/收起状态同一目录。
+/// 已看过的版本号的存盘位置：数据目录里的 `seen-version`（正式版就在应用数据目录里，debug 构建在 `dev/` 下）。
 pub fn seen_path(app: &tauri::AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_data_dir()
-        .ok()
-        .map(|p| p.join("seen-version"))
+    store::path(app, SEEN_FILE)
 }
 
 impl UpdateState {
     /// 启动时读回已看过的版本号。文件没有或读不懂，就当作什么都没看过。
     pub fn load(seen_path: Option<PathBuf>) -> Self {
         let seen = seen_path
-            .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
+            .as_deref()
+            .and_then(|path| store::read_capped(path, MAX_SEEN_BYTES))
             .and_then(|text| Version::parse(text.trim()).ok());
         Self {
             versions: Mutex::new(Versions { newer: None, seen }),
@@ -94,16 +97,10 @@ impl UpdateState {
         if versions.seen.as_ref().is_some_and(|seen| *seen >= newer) {
             return;
         }
-        if let Some(path) = &self.seen_path {
-            let save = || -> std::io::Result<()> {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::write(path, newer.to_string())
-            };
-            if let Err(e) = save() {
-                eprintln!("[fenbi-wrapper] 已看过的版本号没存上：{e}");
-            }
+        if let Some(path) = &self.seen_path
+            && let Err(e) = store::write_atomically(path, newer.to_string().as_bytes())
+        {
+            eprintln!("[fenbi-wrapper] 已看过的版本号没存上：{e}");
         }
         versions.seen = Some(newer);
     }
@@ -115,256 +112,9 @@ fn version_from_location(location: &str) -> Option<Version> {
     Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
 }
 
-/// 检查更新走哪个代理：环境变量里的优先；没有就用系统设置里的代理；都没有就直连。
-///
-/// - 环境变量（`HTTPS_PROXY` 等）里的代理只配环境变量 `NO_PROXY` 里的排除项。
-/// - 系统设置里的代理：Windows 读注册表，macOS 读 `scutil --proxy`，都只用 HTTPS 那一项；
-///   系统设置里的排除项（按系统的通配写法匹配）和环境变量 `NO_PROXY` 里的都照样直连。从访达或程序坞打开的
-///   Mac 应用拿不到终端里设的环境变量，所以 Mac 上实际靠的是系统设置这一步。
-/// - Linux 只认环境变量。
-/// - 读不出来或格式不认识，当作没有代理，检查照常直连。PAC 自动配置和 SOCKS 代理不管。
-fn update_proxy(url: &str) -> Option<ureq::Proxy> {
-    pick_proxy(ureq::Proxy::try_from_env(), || {
-        let no_proxy = std::env::var("NO_PROXY")
-            .or_else(|_| std::env::var("no_proxy"))
-            .ok();
-        build_system_proxy(system_proxy()?, url, no_proxy.as_deref())
-    })
-}
-
-/// 有环境变量里的代理就用它，不再读系统设置（macOS 上读一次要起一个子进程）。
-fn pick_proxy(
-    from_env: Option<ureq::Proxy>,
-    system: impl FnOnce() -> Option<ureq::Proxy>,
-) -> Option<ureq::Proxy> {
-    from_env.or_else(system)
-}
-
-/// 系统设置里给 HTTPS 请求用的代理。
-#[derive(Debug, PartialEq)]
-struct SystemProxy {
-    /// `主机:端口`，或带上连代理用的协议：`https://主机:端口`。
-    address: String,
-    /// 系统设置里不走代理的主机。
-    exceptions: Vec<String>,
-}
-
-/// 用系统设置里的代理给去 `url` 的请求建 ureq 的代理；返回空就直连。
-///
-/// - `url` 的主机命中系统设置里的排除项（按 `bypass_matches` 的通配写法）就直连。
-/// - 只认 http / https 代理，要有主机和非零端口，否则当作没有代理。地址里带的账号密码保留。
-/// - `no_proxy` 是环境变量 `NO_PROXY` 的值，交给 ureq 按它自己的写法匹配。
-fn build_system_proxy(
-    found: SystemProxy,
-    url: &str,
-    no_proxy: Option<&str>,
-) -> Option<ureq::Proxy> {
-    let host = url
-        .parse::<ureq::http::Uri>()
-        .ok()?
-        .host()?
-        .to_ascii_lowercase();
-    if found
-        .exceptions
-        .iter()
-        .any(|pattern| bypass_matches(pattern, &host))
-    {
-        return None;
-    }
-    let address = if found.address.contains("://") {
-        found.address
-    } else {
-        format!("http://{}", found.address)
-    };
-    let parsed = ureq::Proxy::new(&address).ok()?;
-    let protocol = parsed.protocol();
-    if !matches!(
-        protocol,
-        ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
-    ) || parsed.host().is_empty()
-    {
-        return None;
-    }
-    let port = parsed.uri().port_u16().filter(|port| *port != 0)?;
-    let mut proxy = ureq::Proxy::builder(protocol)
-        .host(parsed.host())
-        .port(port);
-    if let Some(username) = parsed.username() {
-        proxy = proxy.username(username);
-    }
-    if let Some(password) = parsed.password() {
-        proxy = proxy.password(password);
-    }
-    for exception in no_proxy.unwrap_or_default().split(',') {
-        let exception = exception.trim();
-        if !exception.is_empty() {
-            proxy = proxy.no_proxy(exception);
-        }
-    }
-    proxy.build().ok()
-}
-
-/// 系统设置里的一条排除项是否命中主机。两个系统都用同一种写法：`*` 代表任意一段字符
-/// （可以在开头、中间、结尾，例如 `*.local`、`127.*`、`*github*`），不分大小写，整个主机名
-/// 都要对上。前面写了 `http://` / `https://` 的照样认。`192.168.0.0/16` 这类网段写法
-/// 对不上主机名，等于不生效（GitHub 是域名，用不上它）。
-fn bypass_matches(pattern: &str, host: &str) -> bool {
-    let pattern = pattern.trim().to_ascii_lowercase();
-    let pattern = pattern
-        .strip_prefix("https://")
-        .or_else(|| pattern.strip_prefix("http://"))
-        .unwrap_or(&pattern);
-    if pattern.is_empty() {
-        return false;
-    }
-    let mut parts = pattern.split('*');
-    let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = host.strip_prefix(first) else {
-        return false;
-    };
-    let others: Vec<&str> = parts.collect();
-    let Some((last, middle)) = others.split_last() else {
-        return rest.is_empty();
-    };
-    for piece in middle {
-        match rest.find(piece) {
-            Some(at) => rest = &rest[at + piece.len()..],
-            None => return false,
-        }
-    }
-    rest.ends_with(last)
-}
-
-#[cfg(target_os = "macos")]
-fn system_proxy() -> Option<SystemProxy> {
-    let output = std::process::Command::new("/usr/sbin/scutil")
-        .arg("--proxy")
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    proxy_from_scutil(&String::from_utf8_lossy(&output.stdout))
-}
-
-#[cfg(windows)]
-fn system_proxy() -> Option<SystemProxy> {
-    use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
-    let settings = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(
-            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-            KEY_READ,
-        )
-        .ok()?;
-    let enabled = settings
-        .get_value::<u32, _>("ProxyEnable")
-        .is_ok_and(|enable| enable == 1);
-    let server: String = settings.get_value("ProxyServer").unwrap_or_default();
-    let overrides: String = settings.get_value("ProxyOverride").unwrap_or_default();
-    proxy_from_windows(enabled, &server, &overrides)
-}
-
-/// Linux 不读系统设置里的代理。
-#[cfg(not(any(target_os = "macos", windows)))]
-fn system_proxy() -> Option<SystemProxy> {
-    None
-}
-
-/// 从 `scutil --proxy` 的输出里读 HTTPS 代理（系统设置里的「安全网页代理」）。
-///
-/// 检查更新只发 HTTPS 请求，系统对 HTTPS 请求也只用这一项，所以只开了 HTTP 代理时不用它。
-/// 只看最外层的键：`__SCOPED__` 里是各网卡自己的设置，最外层才是正在生效的那份。
-/// `ExceptionsList` 是系统设置里「忽略这些主机的代理设置」。
-#[cfg(any(target_os = "macos", test))]
-fn proxy_from_scutil(output: &str) -> Option<SystemProxy> {
-    let mut depth = 0usize;
-    let mut in_exceptions = false;
-    let (mut enabled, mut host, mut port) = (false, None, None);
-    let mut exceptions = Vec::new();
-    for line in output.lines().map(str::trim) {
-        if line == "}" {
-            depth = depth.saturating_sub(1);
-            in_exceptions = false;
-            continue;
-        }
-        if let Some((key, value)) = line.split_once(" : ") {
-            match (depth, key) {
-                (1, "HTTPSEnable") => enabled = value == "1",
-                (1, "HTTPSProxy") => host = Some(value),
-                (1, "HTTPSPort") => port = Some(value),
-                (1, "ExceptionsList") => in_exceptions = true,
-                (2, _) if in_exceptions => exceptions.push(value.to_string()),
-                _ => {}
-            }
-        }
-        if line.ends_with('{') {
-            depth += 1;
-        }
-    }
-    if !enabled {
-        return None;
-    }
-    let host = host.filter(|host| !host.is_empty())?;
-    let port = port?.parse::<u16>().ok().filter(|port| *port != 0)?;
-    Some(SystemProxy {
-        address: format!("{host}:{port}"),
-        exceptions,
-    })
-}
-
-/// 从 Windows 注册表的三项读 HTTPS 代理：`ProxyEnable`、`ProxyServer`、`ProxyOverride`。
-///
-/// `ProxyServer` 有两种写法：所有协议共用一个（`主机:端口`），或按协议分开
-/// （`http=主机:端口;https=主机:端口;socks=…`），后者只用 `https=` 那一项，没有就直连。
-/// 每一项都可以带上连代理用的协议（`https://主机:端口`）；省略端口时用这个协议的默认端口
-/// （http 80、https 443），和系统一样。`ProxyOverride` 用分号分隔，
-/// `<local>` 指不带点的内网主机名，GitHub 用不上，跳过。系统代理关着时排除项也不用。
-#[cfg(any(windows, test))]
-fn proxy_from_windows(enabled: bool, server: &str, overrides: &str) -> Option<SystemProxy> {
-    if !enabled {
-        return None;
-    }
-    let server = server.trim();
-    let address = if server.contains('=') {
-        server.split(';').find_map(|entry| {
-            let (protocol, address) = entry.split_once('=')?;
-            protocol
-                .trim()
-                .eq_ignore_ascii_case("https")
-                .then(|| address.trim())
-        })?
-    } else {
-        server
-    };
-    if address.is_empty() {
-        return None;
-    }
-    let (scheme, host_port) = address.split_once("://").unwrap_or(("http", address));
-    let address = if host_port.contains(':') {
-        address.to_string()
-    } else {
-        let port = if scheme.eq_ignore_ascii_case("https") {
-            443
-        } else {
-            80
-        };
-        format!("{address}:{port}")
-    };
-    let exceptions = overrides
-        .split(';')
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty() && *entry != "<local>")
-        .map(str::to_string)
-        .collect();
-    Some(SystemProxy {
-        address,
-        exceptions,
-    })
-}
-
 /// `proxy` 为空就直连。不交给 ureq 默认的「读环境变量」，走不走代理只由调用方决定。
-fn fetch_latest(
+/// 代理的测试（proxy/tests.rs）也拿它真发一次请求，看建出来的代理把请求带到了哪。
+pub(crate) fn fetch_latest(
     url: &str,
     user_agent: &str,
     proxy: Option<ureq::Proxy>,
@@ -443,7 +193,7 @@ pub async fn check_update(
             &handle.state::<UpdateState>(),
             &current,
             &url,
-            update_proxy(&url),
+            super::proxy::for_url(&url),
             TIMEOUT,
         )
     })
@@ -453,7 +203,7 @@ pub async fn check_update(
     if found.is_some() {
         // 「检查更新」按钮只在设置页面里，查到的新版用户当场就看到了。
         app.state::<UpdateState>().mark_seen();
-        let _ = webview.eval("window.__fenbiRefreshToolbar && window.__fenbiRefreshToolbar();");
+        super::toolbar::refresh(&app);
     }
     Ok(found)
 }
@@ -491,14 +241,12 @@ pub fn spawn_startup_check(app: &tauri::AppHandle) {
         let current = app.package_info().version.clone();
         let user_agent = format!("fenbi-desktop/{current}");
         let url = check_url();
-        match fetch_latest(&url, &user_agent, update_proxy(&url), TIMEOUT) {
+        match fetch_latest(&url, &user_agent, super::proxy::for_url(&url), TIMEOUT) {
             Ok(latest) => {
                 let updates = app.state::<UpdateState>();
                 // 查完时设置页面已经开着：工具栏重读后把新版画出来，显示一会儿后自己调 mark_update_seen。
-                let found = updates.record(&current, latest);
-                if found && let Some(view) = app.get_webview(super::toolbar::TOOLBAR) {
-                    let _ = view
-                        .eval("window.__fenbiRefreshToolbar && window.__fenbiRefreshToolbar();");
+                if updates.record(&current, latest) {
+                    super::toolbar::refresh(&app);
                 }
             }
             Err(e) => eprintln!("[fenbi-wrapper] 检查更新失败：{e}"),
@@ -506,5 +254,6 @@ pub fn spawn_startup_check(app: &tauri::AppHandle) {
     });
 }
 
+// 本机假发布页、假代理和 `v()` 也给代理的测试用（proxy/tests.rs）。
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
