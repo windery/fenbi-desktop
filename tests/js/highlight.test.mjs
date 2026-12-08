@@ -472,6 +472,19 @@ test("鼠标在内容区里移动时离开某个元素（relatedTarget 不为空
   assert.equal(env.markCount("fenbi-mark-hover"), 1);
 });
 
+test("页面脚本造的 mousemove（isTrusted 为 false）不算鼠标位置：悬停不跟着变，清本题也不落到它指的那道", async () => {
+  const { env, q1, t1 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  env.hover(20, 15, q1, false);
+  assert.equal(env.markCount("fenbi-mark-hover"), 0, "悬停不跟造的事件");
+  assert.equal(press(env, CLEAR).defaultPrevented, false, "清本题不落到造的事件指的那道");
+  assert.deepEqual(counts(env), [1, 0, 0]);
+  env.hover(20, 15, q1);
+  assert.equal(env.markCount("fenbi-mark-hover"), 1, "真的移过去照常悬停");
+  assert.equal(press(env, CLEAR).defaultPrevented, true);
+  assert.deepEqual(counts(env), [0, 0, 0]);
+});
+
 /* ── 换页、站点重绘 ───────────────────────────────────── */
 
 test("站点换页（SPA 改地址）后不按任何键：鼠标一动、页面一滚或前进后退就清掉旧页面的标记", async () => {

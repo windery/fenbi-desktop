@@ -18,7 +18,7 @@
  *     被 moved 拒掉的那份直接丢掉、不留不重试：回到那份练习时磁盘存档是唯一真相，读回什么就画什么。
  *     代价是改完不到一次写盘往返就换练习的那一笔会丢（ADR 0004 写明并接受）。
  *     写盘失败由 Rust 在工具栏上提示，这里不往页面加任何提示。
- *   - 每个文档在收到 Rust 推来的最新设置（runtime.js 的 ready）之前什么都不做。
+ *   - 每个文档在收到 Rust 推来的最新设置（页面运行时 runtime.js 的 ready）之前什么都不做。
  *   - 站点 SPA 换练习时，在确认页面上的题目属于新练习（旧题目全部卸下，或出现了新题目）之前，
  *     不恢复、不标记、不删改，免得把新练习的存档画到旧题目上、或在旧题目上删掉新练习的记录。
  *   - 浏览器不支持 CSS.highlights 时整个功能不出现。
@@ -51,7 +51,9 @@
 (function () {
   "use strict";
 
-  if (location.hostname !== "spa.fenbi.com") return;
+  /* 页面运行时（runtime.js）：做题站和做题页地址、往工具栏报一句话、插样式、鼠标位置。 */
+  var runtime = window.__fenbiRuntime;
+  if (!runtime || !runtime.spa) return;
   var CSSApi = typeof CSS !== "undefined" ? CSS : null;
   if (!CSSApi || !CSSApi.highlights || typeof Highlight !== "function") return;
   var source = window.__fenbiSettings;
@@ -61,6 +63,8 @@
   var KEYS = window.__fenbiKeys;
   if (!KEYS) return;
   var MAC = KEYS.isMac();
+  /* 在工具栏上回一句固定提示（toolbar.rs 的 PAGE_HINTS）。只是回应，失败了静默忽略。 */
+  var hint = runtime.hint;
 
   /* 解析页上划词只在选择题里生效（见文件头）。 */
   var REVIEW_SCOPE = "app-solution-choice";
@@ -96,9 +100,7 @@
   var pending = [];
   var groups = null;
   var hoverGroup = null;
-  var style = null;
   var hovered = null;
-  var pointer = null;
   var hidden = false;
   var pen = 0;
   /* 当前练习（exercise:<id> / memorize:<id>），不在做题页时为 null。 */
@@ -144,7 +146,7 @@
 
   /* 地址 → { practice, review }；解析页在设置里关了「解析页显示标记」时不算。 */
   function pageOf(path) {
-    var page = source.practicePage(path);
+    var page = runtime.practicePage(path);
     return page && (!page.review || settings.review) ? page : null;
   }
 
@@ -183,12 +185,6 @@
     }
   }
 
-  /* 在工具栏上回一句固定提示（toolbar.rs 的 PAGE_HINTS）。只是回应，失败了不影响操作本身，静默忽略。 */
-  function hint(kind, value) {
-    if (!invoke) return;
-    call("page_hint", { kind: kind, value: value || 0 }).then(null, function () {});
-  }
-
   /* ── 画 ─────────────────────────────────────────────── */
 
   /* 隐藏（或关掉划词）时整条样式清空：几组高亮照旧登记着，只是没有样式就不画。
@@ -202,20 +198,19 @@
     return luma < DARK_BACKGROUND ? LIGHT_TEXT : DARK_TEXT;
   }
 
+  /* 样式第一次标记时（ensureRegistered）才插进页面。 */
   function paintStyle() {
-    if (!style) return;
-    if (!settings.enabled || hidden) {
-      style.textContent = "";
-      return;
-    }
+    if (!groups) return;
     var css = "";
-    for (var i = 0; i < NAMES.length; i++) {
-      css +=
-        "::highlight(" + NAMES[i] + ") { background-color: " + settings.colors[i] +
-        "; color: " + textOn(settings.colors[i]) + "; }\n";
+    if (settings.enabled && !hidden) {
+      for (var i = 0; i < NAMES.length; i++) {
+        css +=
+          "::highlight(" + NAMES[i] + ") { background-color: " + settings.colors[i] +
+          "; color: " + textOn(settings.colors[i]) + "; }\n";
+      }
+      css += "::highlight(" + HOVER_NAME + ") { text-decoration: " + HOVER_LINE + "; }\n";
     }
-    css += "::highlight(" + HOVER_NAME + ") { text-decoration: " + HOVER_LINE + "; }\n";
-    style.textContent = css;
+    runtime.style("highlight", css);
   }
 
   /* 显示 / 隐藏只改样式（见 paintStyle）；几组高亮第一次标记时登记一次，之后一直登记着。 */
@@ -239,11 +234,6 @@
     hoverGroup.priority = 1;
     for (var j = 0; j < NAMES.length; j++) CSSApi.highlights.set(NAMES[j], groups[j]);
     CSSApi.highlights.set(HOVER_NAME, hoverGroup);
-    try {
-      style = document.createElement("style");
-      style.setAttribute("data-fenbi-wrapper", "highlight");
-      (document.head || document.documentElement).appendChild(style);
-    } catch (e) {}
     paintStyle();
   }
 
@@ -705,6 +695,7 @@
   }
 
   function markAtPointer() {
+    var pointer = runtime.pointer();
     return pointer ? markAt(pointer.x, pointer.y) : null;
   }
 
@@ -766,7 +757,7 @@
    * 返回清掉了几处（0 = 没动）。没有题目容器时清掉的标记算不出题号、不在撤销记录里，这一下不进撤销栈。 */
   function targetQuestion() {
     var current = window.__fenbiCurrentQuestion ? window.__fenbiCurrentQuestion() : undefined;
-    if (current === undefined) return pointer ? closestQuestion(pointerTarget()) : null;
+    if (current === undefined) return closestQuestion(runtime.pointerTarget());
     return current && !current.querySelector("app-draft") ? current : null;
   }
 
@@ -774,7 +765,7 @@
     if (!marks.length && !pending.length) return 0;
     var question = targetQuestion();
     if (!questions().length) {
-      if (!question && !pointer) return 0;
+      if (!question && !runtime.pointer()) return 0;
       var live = marks.length;
       clearLive();
       return live;
@@ -802,11 +793,6 @@
     return removed;
   }
 
-  /* 鼠标指着的元素。 */
-  function pointerTarget() {
-    return pointer && document.elementFromPoint ? document.elementFromPoint(pointer.x, pointer.y) : null;
-  }
-
   /* 正在打字（文本框、可编辑区域）、在站点弹层里：判断和题目快捷键共用 shortcuts.js 的同一份。 */
   var typing = KEYS.typing;
   var inLayer = KEYS.inLayer;
@@ -823,7 +809,7 @@
 
   /* 鼠标指着草稿纸或弹层：作用在「鼠标下面」的按键（清本题、标记键、撤销）让给它，不动、不拦。 */
   function pointerInLayer() {
-    var target = pointerTarget();
+    var target = runtime.pointerTarget();
     return !!target && inLayer(target);
   }
 
@@ -997,18 +983,6 @@
     if (marks.length && !hidden) setHovered(markAtPointer());
   }
 
-  function onPointer(e) {
-    pointer = { x: e.clientX, y: e.clientY };
-    refresh();
-  }
-
-  /* 鼠标离开这个 WebView（工具栏是另一个 WebView）或窗口失焦：忘掉指针，
-   * 否则内容区还留着键盘焦点，按 Shift+Delete 会清掉鼠标早已不在上面的那道题。 */
-  function forgetPointer() {
-    pointer = null;
-    setHovered(null);
-  }
-
   /* Rust 推来设置（文档提交、加载完成时各一次，之后每次保存一次）：换颜色、开关、记住与否立即生效。
    * 刚打开「记住标记」时先读回存着的再合并写入（和画着的按位置去重）。
    * 刚关掉时作废还在路上的读取，还没恢复上的存档记录也先不管（不画），重新打开时再读。 */
@@ -1069,17 +1043,14 @@
   window.addEventListener("mouseup", onMouseUp, PASSIVE);
   window.addEventListener("click", onClick, true);
   window.addEventListener("contextmenu", onContextMenu, true);
-  window.addEventListener("mousemove", onPointer, PASSIVE);
   window.addEventListener("scroll", refresh, PASSIVE);
   window.addEventListener("popstate", refresh);
-  window.addEventListener(
-    "mouseout",
-    function (e) {
-      if (!e.relatedTarget) forgetPointer();
-    },
-    PASSIVE
-  );
-  window.addEventListener("blur", forgetPointer);
+  /* 鼠标真的移动了就跟着更新悬停；鼠标离开这个 WebView（工具栏是另一个 WebView）或窗口失焦时运行时忘掉指针，
+   * 这里撤掉悬停——否则内容区还留着键盘焦点，按 Shift+Delete 会清掉鼠标早已不在上面的那道题。 */
+  runtime.onPointer(function (pointer) {
+    if (pointer) refresh();
+    else setHovered(null);
+  });
   setInterval(watch, WATCH_MS);
   sync();
 })();

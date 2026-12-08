@@ -274,6 +274,8 @@
   var CLEAN_CSS = UI_TWEAKS ? buildCleanCss() : "";
 
   var pageSettings = window.__fenbiSettings || null;
+  /* 页面运行时（runtime.js）：往工具栏报一句话、往页面插样式。 */
+  var runtime = window.__fenbiRuntime;
   var keys = window.__fenbiKeys;
   /* 浏览器自带按键（Backspace 后退、刷新、打印…）兜底屏蔽，规则见 shortcuts.js 的 nativeBlocked。
    * 装在域名判断之前：窗口里不论停在哪个站点，误按 Backspace 都不该把人带离当前页。 */
@@ -357,8 +359,7 @@
               e.preventDefault();
               e.stopPropagation();
             }
-            var pending = invoke("page_hint", { kind: "leaveBlocked", value: 0 });
-            if (pending) pending.catch(function (err) { log("leaveBlocked hint failed", String(err)); });
+            runtime.hint("leaveBlocked");
           }
           return;
         }
@@ -384,27 +385,14 @@
 
   function applyUiTweaks() {
     if (!CLEAN_CSS) return;
-    try {
-      var style = document.createElement("style");
-      style.setAttribute("data-fenbi-wrapper", "tweaks");
-      style.textContent = CLEAN_CSS;
-      (document.head || document.documentElement).appendChild(style);
-    } catch (e) {}
+    runtime.style("tweaks", CLEAN_CSS);
     applySplit();
   }
 
   /* 分栏单独一条样式：设置一变只重写它。 */
-  var splitStyle = null;
   function applySplit() {
     if (!UI_TWEAKS || !pageSettings) return;
-    try {
-      if (!splitStyle) {
-        splitStyle = document.createElement("style");
-        splitStyle.setAttribute("data-fenbi-wrapper", "split");
-        (document.head || document.documentElement).appendChild(splitStyle);
-      }
-      splitStyle.textContent = splitCss(pageSettings.get().split);
-    } catch (e) {}
+    runtime.style("split", splitCss(pageSettings.get().split));
   }
 
   function isVisible(el) {
