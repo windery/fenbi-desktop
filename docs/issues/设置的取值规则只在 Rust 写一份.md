@@ -8,10 +8,10 @@
 
 现在两边各写一份的（2026-12-07 走查时）：
 
-- 左栏宽度 30–70：`settings.rs` 和 `toolbar/feature-settings.js`。
-- 标记方式、答案展开方式、题目定位的取值：同上两处，`question-actions.js` 里也有。
-- 标记颜色的格式：`settings.rs` 和 `feature-settings.js` 只认小写，`highlight.js` 不分大小写。
-- 分栏门槛 1280：`init.js` 和 `feature-settings.js`。
+- 左栏宽度 30–70：`settings.rs` 和 `toolbar/settings-review.js`（`RATIO`）。
+- 标记方式、答案展开方式、题目定位的取值：`settings.rs` 和设置页面各页文件顶上（`settings-mark.js` 的 `MODES`、`settings-review.js` 的 `EXPAND`、`settings-keys.js` 的 `LOCATES`），`question-actions.js` 里也有。
+- 标记颜色的格式：`settings.rs` 和 `toolbar/settings-palette.js`（`COLOR_FORMAT`）只认小写，`highlight.js` 不分大小写。
+- 分栏门槛 1280：`init.js` 和 `toolbar/settings-review.js`（`SPLIT_MIN_WIDTH`）。
 
 ## 用户看得到的毛病
 
@@ -24,6 +24,6 @@
 ## 要读的文件
 
 - `src-tauri/src/settings.rs`
-- `toolbar/feature-settings.js`
+- `toolbar/settings-*.js` 各页文件顶上的取值常量，`toolbar/feature-settings.js`（外壳：读设置、交给各页的 `ctx`）
 - `CONTRIBUTING.md`「功能设置」
 - `tests/fixtures/default-settings.json`
