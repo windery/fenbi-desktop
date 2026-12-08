@@ -1055,15 +1055,19 @@ test("设置里换了展开方式：按新的重来一遍；换回「跟随粉�
   assert.equal(q.buttons.toggle.clicks, 3);
 });
 
-/* ── 按钮键位提示（ADR 0005 补充，2026-12-08）：鼠标停在收藏、草稿、标记本题上时，粉笔的悬停说明后面跟一个小按键框 ──
-   粉笔悬停时在 body 下插 div.tooltip（2026-12-08 真实解析页）；提示只靠单独一条 <style data-fenbi-wrapper="key-hints">，
-   用 body:has(<按钮>:hover) > .tooltip::before 画。测试环境不算样式，这里读出样式里的规则来断言。 */
+/* ── 按钮键位提示（ADR 0005 补充，2026-12-08）：鼠标停在题目快捷键对应的按钮上时，悬停说明后面跟一个小按键框 ──
+   收藏、草稿、标记本题：粉笔悬停时在 body 下插 div.tooltip（2026-12-08 真实解析页），用 body:has(<按钮>:hover) > .tooltip::before 画。
+   解析折叠箭头、答题卡：粉笔没有说明，包装层在按钮自己（答题卡是外层）的伪元素上照粉笔的样子补一个。
+   提示只靠单独一条 <style data-fenbi-wrapper="key-hints">。测试环境不算样式，这里读出样式里的规则来断言。 */
 
 const keyHintStyle = (env) => env.document.head.children.find((el) => el.getAttribute("data-fenbi-wrapper") === "key-hints");
 
-/** key-hints 样式拆成规则：{ selectors: [...], body: "声明原文" }。 */
+/** key-hints 样式里的淡入：系统没开「减少动态效果」时才有 @keyframes。 */
+const FADE_IN = /@media \(prefers-reduced-motion: no-preference\) \{ @keyframes ([\w-]+) \{ from \{ opacity: 0; \} \} \}/;
+
+/** key-hints 样式拆成普通规则（不含淡入那段 @media）：{ selectors: [...], body: "声明原文" }。 */
 function hintRules(env) {
-  const css = keyHintStyle(env)?.textContent ?? "";
+  const css = (keyHintStyle(env)?.textContent ?? "").replace(FADE_IN, "");
   return css.split("}").map((s) => s.trim()).filter(Boolean).map((chunk) => {
     const at = chunk.indexOf("{");
     return { selectors: chunk.slice(0, at).split(",").map((s) => s.trim()), body: chunk.slice(at + 1) };
@@ -1087,7 +1091,43 @@ function hintKeys(env) {
   return out;
 }
 
-test("按钮键位提示：默认设置下鼠标停在收藏 / 草稿 / 标记本题上，粉笔说明后面跟 S / D / M；每个选择器都带 :has()，老内核整条丢掉", async () => {
+const ARROW_TIP = /^(\S+) app-result-common \.result-common-container:has\(> \.toggle-btn:hover\) > \.toggle-btn(\.toggle-btn-active)?::(before|after)$/;
+const CARD_TIP = /^app-answer-card \.answer-card-content:has\(> \.answer-card-tag:hover\)::(before|after)$/;
+
+/** 补出来的说明：{ solution: { scope, expanded, collapsed, key }, answerCard: { label, key } }。
+    说明框（::before）里写着动作名和键（键只是占位，撑出按键框的位置），按键框（::after）盖在那个键上。 */
+function hintTips(env) {
+  const out = {};
+  for (const rule of hintRules(env)) {
+    const content = /content:\s*("(?:[^"\\]|\\.)*")/.exec(rule.body);
+    if (!content) continue;
+    const text = cssText(content[1]);
+    for (const selector of rule.selectors) {
+      const arrow = ARROW_TIP.exec(selector);
+      if (arrow) (out.solution ??= { scope: arrow[1] })[arrow[3] === "after" ? "key" : arrow[2] ? "collapsed" : "expanded"] = text;
+      const card = CARD_TIP.exec(selector);
+      if (card) (out.answerCard ??= {})[card[1] === "after" ? "key" : "label"] = text;
+    }
+  }
+  return out;
+}
+
+/** 某条规则的声明：{ 属性: 值 }（值里不含分号）。 */
+function hintDeclarations(env, selector) {
+  const rule = hintRules(env).find((r) => r.selectors.includes(selector));
+  assert.ok(rule, `样式里要有 ${selector}`);
+  return Object.fromEntries(rule.body.split(";").map((d) => d.trim()).filter(Boolean)
+    .map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]));
+}
+
+/** 某条规则 0.2 秒淡入（和粉笔的说明一样），动画只在系统没开「减少动态效果」时有定义（DESIGN.md）。 */
+function assertFadeIn(env, decls, label) {
+  const name = /^([\w-]+)\s+0\.2s/.exec(decls.animation ?? "")?.[1];
+  assert.ok(name, `${label}：0.2 秒淡入`);
+  assert.equal(FADE_IN.exec(keyHintStyle(env).textContent)?.[1], name, `${label}：开了「减少动态效果」时直接出现`);
+}
+
+test("按钮键位提示：默认设置下鼠标停在收藏 / 草稿 / 标记本题上，粉笔说明后面跟 S / D / M；每个选择器都带 :has()，老内核整条丢掉；粉笔的元素只动说明框的排法", async () => {
   for (const platform of ["MacIntel", "Win32"]) {
     const env = await bootPage({ url: SOLUTION, settings: DEFAULT_SETTINGS, platform });
     readingPage(env);
@@ -1099,7 +1139,10 @@ test("按钮键位提示：默认设置下鼠标停在收藏 / 草稿 / 标记�
     );
     const rules = hintRules(env);
     for (const rule of rules) {
-      for (const selector of rule.selectors) assert.match(selector, /^body:has\(.+\) > \.tooltip(::before)?$/, `${platform}：只改粉笔的说明框 ${selector}`);
+      for (const selector of rule.selectors) {
+        assert.match(selector, /:has\(/, `${platform}：${selector} 带 :has()`);
+        assert.match(selector, /(> \.tooltip|::before|::after)$/, `${platform}：只画伪元素、只改粉笔说明框的排法 ${selector}`);
+      }
     }
     const box = rules.find((rule) => rule.selectors.every((s) => s.endsWith("> .tooltip")));
     assert.ok(box, `${platform}：说明框排成一行`);
@@ -1116,8 +1159,13 @@ test("按钮键位提示：改了键，说明跟着变，写法和设置页面�
     Object.assign(all, changes);
     return { ...DEFAULT_SETTINGS, shortcuts: { ...DEFAULT_SETTINGS.shortcuts, keys: all } };
   };
-  const changed = withPlatformKeys({ collect: { mac: "Shift+KeyS", win: "Shift+KeyS" }, flag: { mac: "Backslash", win: "Alt+KeyF" } });
-  for (const [platform, collect, mark] of [["MacIntel", "⇧S", "\\"], ["Win32", "Shift+S", "Alt+F"]]) {
+  const changed = withPlatformKeys({
+    collect: { mac: "Shift+KeyS", win: "Shift+KeyS" },
+    flag: { mac: "Backslash", win: "Alt+KeyF" },
+    solution: { mac: "Shift+KeyE", win: "Shift+KeyE" },
+    answerCard: { mac: "KeyQ", win: "Alt+KeyQ" },
+  });
+  for (const [platform, collect, mark, solution, card] of [["MacIntel", "⇧S", "\\", "⇧E", "Q"], ["Win32", "Shift+S", "Alt+F", "Shift+E", "Alt+Q"]]) {
     const env = await bootPage({ url: SOLUTION, settings: DEFAULT_SETTINGS, platform });
     readingPage(env);
     ready(env);
@@ -1125,16 +1173,23 @@ test("按钮键位提示：改了键，说明跟着变，写法和设置页面�
     env.applySettings(changed); // 设置页面保存后 Rust 推过来
     const now = hintKeys(env);
     assert.deepEqual([now.collect.key, now.draft.key, now.mark.key], [collect, "D", mark], platform);
+    const tips = hintTips(env);
+    assert.deepEqual(
+      [tips.solution.expanded, tips.solution.collapsed, tips.solution.key, tips.answerCard.label, tips.answerCard.key],
+      [`收起解析\u2003${solution}`, `展开解析\u2003${solution}`, solution, `答题卡\u2003${card}`, card],
+      `${platform}：补出来的说明里占位的键和按键框一起变`,
+    );
   }
 });
 
-test("按钮键位提示：键是「未设置」的动作，它的按钮说明不带键；三个都未设置就一条规则都不留", async () => {
-  const env = await bootPage({ url: SOLUTION, settings: withShortcuts({ locate: "mouse" }, { draft: "" }) });
+test("按钮键位提示：键是「未设置」的动作，它的按钮不带键（粉笔有说明的照原样，补的说明不补）；五个都未设置就一条规则都不留", async () => {
+  const env = await bootPage({ url: SOLUTION, settings: withShortcuts({ locate: "mouse" }, { draft: "", solution: "" }) });
   readingPage(env);
   ready(env);
   assert.deepEqual(Object.keys(hintKeys(env)).sort(), ["collect", "mark"]);
-  assert.doesNotMatch(keyHintStyle(env).textContent, /未设置|\.draft/, "草稿的说明照粉笔原样");
-  env.applySettings(withShortcuts({ locate: "mouse" }, { draft: "", collect: "", flag: "" }));
+  assert.deepEqual(Object.keys(hintTips(env)), ["answerCard"], "箭头不补说明");
+  assert.doesNotMatch(keyHintStyle(env).textContent, /未设置|\.draft|toggle-btn/, "草稿的说明照粉笔原样");
+  env.applySettings(withShortcuts({ locate: "mouse" }, { draft: "", collect: "", flag: "", solution: "", answerCard: "" }));
   assert.equal(keyHintStyle(env).textContent, "", "说明框也不改成一行");
 });
 
@@ -1142,11 +1197,13 @@ test("按钮键位提示：关掉做题快捷键，样式清空、说明照粉�
   const env = await bootPage({ url: SOLUTION, settings: MOUSE });
   readingPage(env);
   ready(env);
-  assert.equal(Object.keys(hintKeys(env)).length, 3);
+  const all = (e) => [...Object.keys(hintKeys(e)), ...Object.keys(hintTips(e))].sort();
+  const FIVE = ["answerCard", "collect", "draft", "mark", "solution"];
+  assert.deepEqual(all(env), FIVE);
   env.applySettings(withShortcuts({ locate: "mouse", question: false }));
   assert.equal(keyHintStyle(env).textContent, "");
   env.applySettings(MOUSE);
-  assert.equal(Object.keys(hintKeys(env)).length, 3, "重开");
+  assert.deepEqual(all(env), FIVE, "重开");
 
   const off = await bootPage({ url: SOLUTION, settings: withShortcuts({ locate: "mouse", question: false }) });
   readingPage(off);
@@ -1157,19 +1214,80 @@ test("按钮键位提示：关掉做题快捷键，样式清空、说明照粉�
   ready(early);
   assert.equal(keyHintStyle(early), undefined, "按键还不管用时不提示键");
   early.applySettings(MOUSE);
-  assert.equal(Object.keys(hintKeys(early)).length, 3, "收到推送就画");
+  assert.deepEqual(all(early), FIVE, "收到推送就画");
 });
 
-test("按钮键位提示：题目定位选「当前题」时只有焦点环那道题的说明带键（按键只作用在那道）；换回「鼠标」每道都带", async () => {
+test("按钮键位提示：题目定位选「当前题」时只有焦点环那道题的按钮带键（按键只作用在那道），解析折叠箭头也是；换回「鼠标」每道都带", async () => {
   const env = await bootPage({ url: SOLUTION });
   const qs = readingPage(env);
   ready(env);
   assert.deepEqual(boxes(qs), [null, "on", null]);
-  const scopes = () => [...new Set(Object.values(hintKeys(env)).map(({ scope }) => scope))];
+  const scopes = () => [...new Set([...Object.values(hintKeys(env)), hintTips(env).solution].map(({ scope }) => scope))];
   assert.deepEqual(scopes(), ["app-ti[data-fenbi-current]"]);
   assert.equal(Object.keys(hintKeys(env)).length, 3);
+  assert.ok(hintTips(env).answerCard, "答题卡只有一张，照样带键");
   env.applySettings(MOUSE);
   assert.deepEqual(scopes(), ["app-ti"]);
+});
+
+test("按钮键位提示：解析折叠箭头补一个说明，跟着状态写——展开着「收起解析」、折叠着「展开解析」，后面跟 E；往左弹、淡入", async () => {
+  for (const platform of ["MacIntel", "Win32"]) {
+    const env = await bootPage({ url: SOLUTION, settings: DEFAULT_SETTINGS, platform });
+    readingPage(env);
+    ready(env);
+    assert.deepEqual(
+      hintTips(env).solution,
+      { scope: "app-ti", expanded: "收起解析\u2003E", collapsed: "展开解析\u2003E", key: "E" },
+      `${platform}：题目定位是「鼠标」，每道题的箭头都带键`,
+    );
+  }
+  const env = await bootPage({ url: SOLUTION, settings: DEFAULT_SETTINGS });
+  readingPage(env);
+  ready(env);
+  const host = "app-ti app-result-common .result-common-container:has(> .toggle-btn:hover) > .toggle-btn";
+  const tip = hintDeclarations(env, host + "::before");
+  assert.equal(tip.position, "absolute");
+  assert.equal(tip["pointer-events"], "none", "说明不挡鼠标");
+  // 往左弹：解析折叠后粉笔把箭头所在那一块缩到 60px 高、裁掉超出的，箭头下面只剩 9px，往下弹会被裁掉
+  assert.equal(tip.right, "calc(100% + 5px)", "在箭头左边，小三角的尖离箭头 5px");
+  assert.equal(tip.top, "4px", "和 28px 高的箭头图标上下居中（说明框 20px 高）");
+  assert.match(tip["border-right"], /^5px solid transparent$/, "小三角画在透明的右边框里");
+  assert.match(tip.background, /^conic-gradient\(from 225deg at 100% 50%, #f1f4ff /, "小三角朝右，指着箭头");
+  assert.match(tip.background, /, #f1f4ff padding-box$/, "粉笔说明的底色");
+  assert.equal(tip.color, "#5e6d8c", "粉笔说明的字色");
+  assert.equal(tip["z-index"], "160", "粉笔说明的层级");
+  assertFadeIn(env, tip, "说明框");
+  const key = hintDeclarations(env, host + "::after");
+  assert.equal(key.background, "#f1f4ff", "按键框铺说明的底色，盖住框里占位的键");
+  assert.equal(key.border, "1px solid rgba(94, 109, 140, 0.35)", "和三个按钮说明里的按键框一样");
+  assert.equal(key.right, "calc(100% + 17px)", "按键框让过小三角 5px，右边离说明框 7px，和三个按钮的说明一样");
+  assert.equal(key.top, "6px", "和说明的字在同一行");
+  assert.equal(key["pointer-events"], "none");
+  assertFadeIn(env, key, "按键框");
+});
+
+test("按钮键位提示：答题卡补一个说明「答题卡 A」，往上弹、贴着标签露出来的部分；不分题目定位（答题卡只有一个）", async () => {
+  for (const settings of [DEFAULT_SETTINGS, BASE]) {
+    const env = await bootPage({ url: SOLUTION, settings });
+    readingPage(env);
+    ready(env);
+    assert.deepEqual(hintTips(env).answerCard, { label: "答题卡\u2003A", key: "A" }, settings.shortcuts.locate);
+  }
+  const env = await bootPage({ url: SOLUTION, settings: DEFAULT_SETTINGS });
+  readingPage(env);
+  ready(env);
+  const host = "app-answer-card .answer-card-content:has(> .answer-card-tag:hover)";
+  const tip = hintDeclarations(env, host + "::before");
+  assert.equal(tip.position, "absolute");
+  assert.equal(tip["pointer-events"], "none");
+  assert.match(tip.bottom, /^calc\(100% \+ \d+px\)$/, "在答题卡上方（答题卡贴着窗口底边）");
+  assert.match(tip["border-bottom"], /transparent/, "小三角画在透明的下边框里，朝下");
+  assert.match(tip.background, /^conic-gradient\(from -45deg at 50% 100%, #f1f4ff /, "小三角朝下，指着标签");
+  assert.match(tip.background, /, #f1f4ff padding-box$/, "粉笔说明的底色");
+  assertFadeIn(env, tip, "说明框");
+  const key = hintDeclarations(env, host + "::after");
+  assert.equal(key.background, "#f1f4ff");
+  assertFadeIn(env, key, "按键框");
 });
 
 test("question-actions.js：IPC 只许 page_hint，不碰存储", () => {

@@ -6,7 +6,7 @@
  *   - 只点站点自己画出来的按钮（收藏、草稿、标记、解析的折叠箭头、答题卡、弹层的关闭 / 退出），不往页面插元素；
  *     加进页面的只有两条样式和当前题身上的一个 data-fenbi-current 属性（焦点环靠它画，WP-165 用户点名要的提示，样子见 ADR 0009）：
  *     一条管题号滚过去不被顶栏挡住的 scroll-margin 和当前题的焦点环；一条是按钮键位提示（鼠标停在收藏、草稿、标记本题上时，
- *     粉笔的悬停说明后面跟着这个动作现在的键）。
+ *     粉笔的悬停说明后面跟着这个动作现在的键；解析折叠箭头和答题卡粉笔没有说明，照粉笔的样子用伪元素补一个）。
  *   - 只在用户按了快捷键时点；唯一的例外是「答案展开方式」：用户在设置里选了全部展开 / 全部折叠，
  *     进解析页、出现新题时每道题按状态最多点一次它的折叠箭头，用户自己点过的那道（试卷类连同跟着变的整组）不再动；选「跟随粉笔」时完全不碰。
  *   - 不读题目数据（只看按钮在不在、折叠箭头的 class），不调站点接口、不联网、不存任何东西。
@@ -301,18 +301,103 @@
     runtime.style("question-actions", text);
   }
 
-  /* 按钮键位提示（ADR 0005 补充，样子见 DESIGN.md）：鼠标停在收藏、草稿、标记本题上时，粉笔弹出的悬停说明
-   * （body 下的 div.tooltip，2026-12-08 读真实解析页）后面跟一个小按键框，写着这个动作现在的键。
-   * 只靠单独一条样式：body:has(<按钮>:hover) 认出鼠标停在哪个按钮上；说明框排成反向的一行，::before 就落在粉笔的字后面。
-   * 粉笔的元素和说明里的字都不动；粉笔按插进去之后的宽度算位置，说明框照样居中。
-   * 每个选择器都带 :has()：不认 :has() 的老内核把整条规则丢掉，只是没有提示（CONTRIBUTING.md 左右分栏那条同理）。 */
-  var HINTED = ["collect", "draft", "flag"];
-  /* 按键框的边：粉笔说明的字色 #5e6d8c（2026-12-08 读真实页面）的 35%，跟着说明的配色走（负责人在原型里选定的样子）。 */
-  var KEY_BORDER = "rgba(94, 109, 140, 0.35)";
+  /* 按钮键位提示（ADR 0005 补充，样子见 DESIGN.md）：鼠标停在题目快捷键对应的按钮上时，悬停说明后面跟一个小按键框，
+   * 写着这个动作现在的键。全部写在单独一条样式里，粉笔的元素和说明里的字都不动：
+   *   - 收藏、草稿、标记本题：粉笔自己有悬停说明（body 下的 div.tooltip，2026-12-08 读真实解析页），见 fenbiTipRules。
+   *   - 解析折叠箭头、答题卡：粉笔没有说明，照粉笔说明的样子补一个，见 tipRules、arrowRules、cardRules。
+   * 每个选择器都带 :has()：不认 :has() 的老内核把这些规则都丢掉，整个按钮键位提示都不显示（CONTRIBUTING.md 左右分栏那条同理）。 */
+  var FENBI_TIPPED = ["collect", "draft", "flag"];
+  /* 粉笔说明的底色、字色、层级（2026-12-08 读真实页面：div.tooltip 的 z-index 是 160）。 */
+  var TIP_BG = "#f1f4ff";
+  var TIP_FG = "#5e6d8c";
+  var TIP_LAYER = 160;
+  /* 按键框：边用粉笔说明字色的 35%，跟着说明的配色走（负责人在原型里选定的样子）。 */
+  var KEY_FACE = "padding: 0 4px; border: 1px solid rgba(94, 109, 140, 0.35); border-radius: 3px; font-size: 11px; line-height: 14px;";
+  /* 补出来的说明淡入 0.2 秒，和粉笔的说明一样；系统开了「减少动态效果」就直接出现（DESIGN.md）。 */
+  var FADE = "fenbi-key-hint-in";
+  /* 补出来的说明里动作名和键之间的全角空格（1em 宽）：给盖上去的按键框留出和字之间的空当。 */
+  var GAP = "\u2003";
 
   /* 文字写成 CSS 字符串（键位可能是 \ 这类字符）。 */
   function cssString(text) {
     return '"' + String(text).replace(/[\\"]/g, "\\$&") + '"';
+  }
+
+  /* 收藏、草稿、标记本题：body:has(<按钮>:hover) 认出鼠标停在哪个按钮上；粉笔的说明框排成反向的一行，
+   * ::before 就落在粉笔的字后面。粉笔按插进去之后的宽度算位置，说明框照样居中。 */
+  function fenbiTipRules(scope, keys) {
+    var tips = [];
+    var rules = [];
+    FENBI_TIPPED.forEach(function (action) {
+      if (!keys[action]) return; // 「未设置」：这个按钮的说明照粉笔原样
+      var tip = "body:has(" + scope + " " + BUTTONS[action] + ":hover) > .tooltip";
+      tips.push(tip);
+      rules.push(tip + "::before { content: " + cssString(KEYS.label(keys[action], MAC)) + "; }");
+    });
+    if (!tips.length) return [];
+    return [
+      tips.join(",\n") + " { display: flex; flex-direction: row-reverse; align-items: center; }",
+      tips.map(function (tip) { return tip + "::before"; }).join(",\n") + " { margin-left: 6px; " + KEY_FACE + " }",
+    ].concat(rules);
+  }
+
+  /* 离 host 左边 x 像素的那条竖线，写成 right 的值（x 是负数就在 host 左边外面）。 */
+  function rightAt(x) {
+    return x < 0 ? "calc(100% + " + -x + "px)" : "calc(100% - " + x + "px)";
+  }
+
+  /* 补出来的说明（解析折叠箭头、答题卡）。一个元素只有两个伪元素：
+   *   ::before 是说明框：粉笔说明的样子，小三角（5px × 10px）画在朝按钮那一边的透明边框里（conic-gradient）。
+   *     框里写着动作名和键：键只是占位，把框撑到刚好放下按键框。
+   *   ::after 是按键框：铺说明的底色，盖在占位的键上。
+   * 说明框靠右边定位、按键框跟着右边走，所以不用知道字有多宽。右内边距 12px：按键框比占位的键宽出约 10px，
+   * 居中盖上去后，按键框右边离说明框右边 7px，和三个按钮的说明一样。
+   * place 说的都是按 host 的盒子量的像素：right 是说明框右外沿离 host 左边多远；
+   *   side 是 left（说明在按钮左边，小三角在右边框里、上下居中）时，top 是说明框的上边；
+   *   side 是 above（说明在按钮上方，小三角在下边框里）时，above 是说明框下外沿高出 host 上边多少，triangle 是小三角离说明框右边多远。 */
+  function tipRules(host, label, key, place) {
+    var left = place.side === "left";
+    var shared = "position: absolute; z-index: " + TIP_LAYER + "; pointer-events: none; white-space: nowrap; box-sizing: content-box;" +
+      " font-weight: 400; color: " + TIP_FG + "; animation: " + FADE + " 0.2s;";
+    var edge = left
+      ? "border-right: 5px solid transparent; border-radius: 4px 9px 9px 4px / 4px; background: conic-gradient(from 225deg at 100% 50%, " +
+        TIP_BG + " 25%, transparent 0) right center / 5px 10px no-repeat border-box, " + TIP_BG + " padding-box; top: " + place.top + "px;"
+      : "border-bottom: 5px solid transparent; border-radius: 4px / 4px 4px 9px 9px; background: conic-gradient(from -45deg at 50% 100%, " +
+        TIP_BG + " 25%, transparent 0) right " + place.triangle + "px bottom / 10px 5px no-repeat border-box, " + TIP_BG + " padding-box;" +
+        " bottom: calc(100% + " + place.above + "px);";
+    /* 按键框和说明的字同一行（让过小三角的边框和 2px 内边距），右边离说明框内沿 7px。 */
+    var keyAt = left
+      ? "top: " + (place.top + 2) + "px; right: " + rightAt(place.right - 5 - 7) + ";"
+      : "bottom: calc(100% + " + (place.above + 5 + 2) + "px); right: " + rightAt(place.right - 7) + ";";
+    return [
+      host + "::before { content: " + cssString(label + GAP + key) + "; " + shared +
+        " padding: 2px 12px 2px 7px; font-size: 12px; line-height: 16px; letter-spacing: normal; " + edge + " right: " + rightAt(place.right) + "; }",
+      host + "::after { content: " + cssString(key) + "; " + shared + " " + KEY_FACE + " background: " + TIP_BG + "; " + keyAt + " }",
+    ];
+  }
+
+  /* 解析折叠箭头（2026-12-08 读真实解析页：28×34 的方块，28 高的图标贴着顶边，是 .result-common-container 的直接子元素）。
+   * 说明往左弹：解析折叠时粉笔把 .result-common-container 缩到 60px 高、裁掉超出的，箭头下面只剩 9px，往下弹会被裁掉；
+   * 往左弹只占箭头旁边 20px 高，展开、折叠都放得下。说明框和图标上下居中（top 4px），小三角的尖离箭头 5px。
+   * 跟着状态写：展开着写「收起解析」，折叠着（带 toggle-btn-active）写「展开解析」。
+   * 挂在箭头自己的伪元素上，靠外层 .result-common-container:has(> .toggle-btn:hover) 认出悬停，这样和别的规则一样，老内核整条丢掉。 */
+  function arrowRules(scope, keys) {
+    if (!keys.solution) return [];
+    var key = KEYS.label(keys.solution, MAC);
+    var host = scope + " app-result-common .result-common-container:has(> .toggle-btn:hover) > .toggle-btn";
+    return tipRules(host, "收起解析", key, { side: "left", right: -5, top: 4 })
+      .concat(host + "." + COLLAPSED + "::before { content: " + cssString("展开解析" + GAP + key) + "; }");
+  }
+
+  /* 答题卡（2026-12-08 读真实解析页）：说明往上弹，不分题目定位（页面上只有一张答题卡），名字取快捷键表里的。
+   * 标签自己的 ::after 被粉笔占了，两个框挂在外层 .answer-card-content（position: relative）的伪元素上。
+   * 标签元素上面有一截透明区，露出来的部分（path.main-bg）在 .answer-card-content 上方 47px、横跨 0–168px：
+   * 小三角的尖在它上面 5px（above 52），以露出部分的中间（84px）为中心——默认「答题卡 A」约 74px 宽，右边放在 121px，
+   * 小三角离右边 32px；键更长时框往左长，小三角仍对着标签中间。 */
+  function cardRules(keys) {
+    if (!keys.answerCard) return [];
+    return tipRules("app-answer-card .answer-card-content:has(> .answer-card-tag:hover)", KEYS.find("answerCard").name,
+      KEYS.label(keys.answerCard, MAC), { side: "above", right: 121, above: 52, triangle: 32 });
   }
 
   /* 做题快捷键开着才提示（还没收到设置推送时按键也不管用，同样不提示）；某个动作的键是「未设置」，那个按钮不带键。 */
@@ -322,21 +407,9 @@
     var keys = KEYS.bindings(current, MAC);
     /* 题目定位选「当前题」时按键只作用在焦点环那道，别的题的说明带键会误导。 */
     var scope = locateMouse() ? QUESTION : QUESTION + "[" + CURRENT_ATTR + "]";
-    var tips = [];
-    var rules = [];
-    HINTED.forEach(function (action) {
-      if (!keys[action]) return; // 「未设置」：这个按钮的说明照粉笔原样
-      var tip = "body:has(" + scope + " " + BUTTONS[action] + ":hover) > .tooltip";
-      tips.push(tip);
-      rules.push(tip + "::before { content: " + cssString(KEYS.label(keys[action], MAC)) + "; }");
-    });
-    if (!tips.length) return "";
-    return [
-      tips.join(",\n") + " { display: flex; flex-direction: row-reverse; align-items: center; }",
-      tips.map(function (tip) { return tip + "::before"; }).join(",\n") +
-        " { margin-left: 6px; padding: 0 4px; border: 1px solid " + KEY_BORDER + "; border-radius: 3px;" +
-        " font-size: 11px; line-height: 14px; }",
-    ].concat(rules).join("\n");
+    var rules = fenbiTipRules(scope, keys).concat(arrowRules(scope, keys), cardRules(keys));
+    if (!rules.length) return "";
+    return rules.concat("@media (prefers-reduced-motion: no-preference) { @keyframes " + FADE + " { from { opacity: 0; } } }").join("\n");
   }
 
   /* 没有要提示的键、也从没插过这条样式时不插（关着做题快捷键启动时页面上不多一条空样式）。 */
