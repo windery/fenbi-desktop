@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boot, bootToolbar, DEFAULT_SETTINGS, press } from "../support/boot.mjs";
+import { boot, bootToolbar, DEFAULT_SETTINGS, press, SETTINGS_RULES } from "../support/boot.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -685,7 +685,7 @@ test("换笔颜色的回应前面画一个那种颜色的小圆点（颜色按�
   const env = await bootToolbar({
     invoke(command) {
       if (command === "toolbar_state") return Promise.resolve([1, false, false, false]);
-      if (command === "feature_settings") return Promise.resolve([structuredClone(custom), structuredClone(DEFAULT_SETTINGS)]);
+      if (command === "feature_settings") return Promise.resolve([structuredClone(custom), structuredClone(DEFAULT_SETTINGS), structuredClone(SETTINGS_RULES)]);
       return Promise.resolve(null);
     },
   });
@@ -708,7 +708,7 @@ test("设置里改了工具栏快捷键：按钮上的提示和工具栏里按�
   const env = await bootToolbar({
     invoke(command, args) {
       if (command === "toolbar_state") return Promise.resolve([1, false, false, false]);
-      if (command === "feature_settings") return Promise.resolve([structuredClone(current), structuredClone(DEFAULT_SETTINGS)]);
+      if (command === "feature_settings") return Promise.resolve([structuredClone(current), structuredClone(DEFAULT_SETTINGS), structuredClone(SETTINGS_RULES)]);
       return Promise.resolve(null);
     },
   });
@@ -726,7 +726,7 @@ test("目录进练习、交卷进解析以及浏览器前进后退，立即更�
   const toolbar = await bootToolbar({
     invoke(command) {
       if (command === "toolbar_state") return Promise.resolve([revision, false, false, false, practice]);
-      if (command === "feature_settings") return Promise.resolve([DEFAULT_SETTINGS, DEFAULT_SETTINGS]);
+      if (command === "feature_settings") return Promise.resolve([DEFAULT_SETTINGS, DEFAULT_SETTINGS, SETTINGS_RULES]);
       return Promise.resolve(null);
     },
   });
@@ -796,7 +796,7 @@ test("5 类键位提示随页面、开关和实际绑定切换，未保存提醒
         }
         const env = await bootToolbar({ invoke(command) {
           return Promise.resolve(command === "toolbar_state"
-            ? [1, false, false, false, practice] : [saved, DEFAULT_SETTINGS]);
+            ? [1, false, false, false, practice] : [saved, DEFAULT_SETTINGS, SETTINGS_RULES]);
         } });
         const status = env.document.querySelector(".fenbi-toolbar-status");
         for (const [kind, value, text, suffix] of messages) {
@@ -813,7 +813,7 @@ test("做题时每个按钮的悬停、焦点和读屏名称均省略键位，�
     let collapsed = false;
     const env = await bootToolbar({ platform, invoke(command) {
       return Promise.resolve(command === "toolbar_state"
-        ? [collapsed ? 2 : 1, collapsed, true, false, true] : [DEFAULT_SETTINGS, DEFAULT_SETTINGS]);
+        ? [collapsed ? 2 : 1, collapsed, true, false, true] : [DEFAULT_SETTINGS, DEFAULT_SETTINGS, SETTINGS_RULES]);
     } });
     const status = env.document.querySelector(".fenbi-toolbar-status");
     const buttons = [

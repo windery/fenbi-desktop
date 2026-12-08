@@ -20,6 +20,9 @@ export const PRACTICE_URL = "https://spa.fenbi.com/ti/exam/exercise/1234567";
 /** Rust 注入的默认功能设置（settings.rs 的 Settings::default，Rust 测试锁住两边一致）。 */
 export const DEFAULT_SETTINGS = JSON.parse(readFileSync(path.join(REPO_ROOT, "tests/fixtures/default-settings.json"), "utf8"));
 
+/** feature_settings 连设置一起发来的取值规则（settings.rs 的 rules()，Rust 测试锁住两边一致）。 */
+export const SETTINGS_RULES = JSON.parse(readFileSync(path.join(REPO_ROOT, "tests/fixtures/settings-rules.json"), "utf8"));
+
 /** 页面脚本包的占位符在测试里填的值（Rust 填的是启动时的设置、跳转目标和诊断开关）。 */
 export function pageValues(settings = DEFAULT_SETTINGS) {
   return {

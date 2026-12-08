@@ -3,6 +3,7 @@
  * 样子照 DESIGN.md「快捷键页」，存的字段是 shortcuts.*，每一行的名称、默认值、显示都从快捷键表（ctx.keys）来。
  *
  * window.__fenbiSettingsPage.pages.keys(ctx)：返回 { build(section), paint(settings, defaults) }，由主文件（feature-settings.js）调。
+ * 题目定位有哪些选项按 Rust 的取值规则（ctx.rules().shortcuts.locate）搭。
  * 录键、查键和搜索筛选在 settings-recorder.js（ctx.recorder）：这一页把每一行、搜索框和「按键查找」交给它，画的时候读它的状态。
  * 保存被拒的原因写在搜索框那一排下面（"keys"）或那一行快捷键下面（"key:<动作 id>"）。 */
 (function () {
@@ -18,12 +19,12 @@
   var QUIET_HINTS = "做题时隐藏快捷键提示";
   /* 「做题」一节第一行的题目定位，写作「快捷键作用于」（shortcuts.locate，ADR 0010）：两段选项，名称旁一个 ⓘ 说明（DESIGN.md「目标」里的例外）。 */
   var LOCATE = "快捷键作用于";
-  /* 题目定位（shortcuts.locate）的取值：[值, 字]。 */
-  var LOCATES = [["mouse", "鼠标指着的题"], ["current", "当前题"]];
-  var LOCATE_TIPS = [
-    ["鼠标指着的题", "快捷键作用在鼠标指着的那道题，页面上不显示任何东西。"],
-    ["当前题", "快捷键作用在正在看的那道，题目边上有一圈淡蓝线；点一下别的题就换成那道。"],
-  ];
+  /* 题目定位（shortcuts.locate）每个取值在界面上的字，和 ⓘ 里对它的一句说明。 */
+  var LOCATE_TEXT = { mouse: "鼠标指着的题", current: "当前题" };
+  var LOCATE_TIPS = {
+    mouse: "快捷键作用在鼠标指着的那道题，页面上不显示任何东西。",
+    current: "快捷键作用在正在看的那道，题目边上有一圈淡蓝线；点一下别的题就换成那道。",
+  };
   /* 三节：[节 id, 节名, 归到这一节的快捷键表分组]。 */
   var SECTIONS = [["question", "做题", ["question"]], ["highlight", "划词标记", ["highlight"]], ["window", "通用", ["toolbar"]]];
   /* 划词标记的鼠标操作：「划词标记」一节里两行只读的 [名称, 带不带 ⇧]。「通用」一节末尾另有一行只读的「关闭弹窗 Esc」（Esc 固定，不能改绑）。 */
@@ -157,9 +158,14 @@
 
     /* 题目定位（「快捷键作用于」）一行：名称、ⓘ 说明、两段选项（鼠标指着的题｜当前题）。做题快捷键关着时选项变灰、不可选，ⓘ 照样能看。 */
     function locateRow(parent) {
+      var options = rows.choices(ctx.rules().shortcuts.locate, LOCATE_TEXT);
       var r = rows.row(parent, LOCATE, "fenbi-row-locate");
-      rows.info(r, LOCATE, LOCATE_TIPS);
-      var seg = rows.segmented(r.ctl, r.label, "locate", LOCATES, function (value) {
+      rows.info(r, LOCATE, options.filter(function (option) {
+        return Object.prototype.hasOwnProperty.call(LOCATE_TIPS, option[0]);
+      }).map(function (option) {
+        return [option[1], LOCATE_TIPS[option[0]]];
+      }));
+      var seg = rows.segmented(r.ctl, r.label, "locate", options, function (value) {
         ctx.change("keys", function (next) {
           next.shortcuts.locate = value;
         });
@@ -278,7 +284,7 @@
       var sc = s.shortcuts;
       ui.questionOn.checked = !!sc.question;
       flag(ui.locate.line, "fenbi-row-off", !sc.question);
-      ui.locate.seg.set(sc.locate === "current" ? "current" : "mouse");
+      ui.locate.seg.set(sc.locate);
       ui.locate.seg.items.forEach(function (item) {
         disable(item.input, !sc.question);
       });

@@ -2,6 +2,7 @@
  * 另一张是本机存的标记和「清除全部标记…」。样子照 DESIGN.md，存的字段是 highlight.*。
  *
  * window.__fenbiSettingsPage.pages.mark(ctx)：返回 { build(section), paint(settings, defaults) }，由主文件（feature-settings.js）调。
+ * 标记方式有哪些选项、标记配色有几种，按 Rust 的取值规则（ctx.rules().highlight）搭。
  * 搭的时候顺带数一次本机存的标记（marks_summary）；色块交给颜色弹层（ctx.palette），保存被拒的原因写在这一页的提示位（"highlight"）。 */
 (function () {
   "use strict";
@@ -11,10 +12,8 @@
   var button = window.__fenbiUi.button;
   var show = window.__fenbiUi.show;
   var disable = window.__fenbiUi.disable;
-  /* 标记方式（highlight.mode）的取值：[值, 字]。「按键标」画的时候换成当前的标记键（「按 H 标」）。 */
-  var MODES = [["release", "松手就标"], ["key", "按键标"]];
-  /* 标记配色有几种（highlight.colors 的长度）。 */
-  var COLOR_COUNT = 3;
+  /* 标记方式（highlight.mode）每个取值在界面上的字。「按键标」画的时候换成当前的标记键（「按 H 标」）。 */
+  var MODE_TEXT = { release: "松手就标", key: "按键标" };
 
   ns.pages.mark = function (ctx) {
     var rows = ctx.rows;
@@ -25,6 +24,7 @@
     var summary = null;
 
     function build(page) {
+      var rules = ctx.rules().highlight;
       var head = rows.pageHead(page, "划词标记");
       ui.markOn = rows.named(head.head.appendChild(rows.switchInput()), head.title);
       ui.markOn.addEventListener("change", function () {
@@ -40,7 +40,7 @@
       ui.children = settingsCard.appendChild(el("fieldset", "fenbi-children"));
 
       var mode = rows.row(ui.children, "标记方式", "fenbi-row-first");
-      ui.mode = rows.segmented(mode.ctl, mode.label, "mode", MODES, function (value) {
+      ui.mode = rows.segmented(mode.ctl, mode.label, "mode", rows.choices(rules.mode, MODE_TEXT), function (value) {
         ctx.change("highlight", function (next) {
           next.highlight.mode = value;
         });
@@ -59,7 +59,7 @@
       ui.wells.setAttribute("role", "group");
       rows.named(ui.wells, colors.label);
       ui.wellButtons = [];
-      for (var i = 0; i < COLOR_COUNT; i++) ui.wellButtons.push(well(i));
+      for (var i = 0; i < rules.colors.count; i++) ui.wellButtons.push(well(i));
       palette.anchor(ui.wells, ui.wellButtons);
 
       var review = rows.row(ui.children, "在解析页显示", "", "label");
@@ -142,7 +142,9 @@
       disable(ui.markOn, !ctx.supported);
       disable(ui.children, !markOn);
       ui.mode.set(h.mode);
-      ui.mode.items[1].text.textContent = now.markKey ? "按 " + ctx.keys.label(now.markKey, ctx.mac) + " 标" : "按键标";
+      ui.mode.items.forEach(function (item) {
+        if (item.value === "key") item.text.textContent = now.markKey ? "按 " + ctx.keys.label(now.markKey, ctx.mac) + " 标" : MODE_TEXT.key;
+      });
       ui.wellButtons.forEach(function (node, i) {
         palette.swatch(node, h.colors[i]);
         node.setAttribute("aria-label", "第 " + (i + 1) + " 种颜色，现在是" + palette.colorName(h.colors[i]) + "。点一下更换");

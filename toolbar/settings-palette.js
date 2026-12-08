@@ -2,7 +2,7 @@
  *
  * window.__fenbiSettingsPage.palette(dialog, ctx)：每次打开设置页面由主文件（feature-settings.js）建一份，交给各页（ctx.palette）。
  *   弹层和取色器放在对话框里（模态对话框外面的东西点不了）。划词标记页搭色块时用 anchor 把色块交过来：弹层贴着色块开、收起时焦点回色块。
- *   用到 ctx.settings()（当前颜色）和 ctx.change（选了就存进 highlight.colors）。
+ *   用到 ctx.settings()（当前颜色）、ctx.change（选了就存进 highlight.colors）和 ctx.rules()（颜色的写法，不合的不交给 Rust）。
  *   主文件负责收起它：切页、点弹层外面（outside）、窗口变大小、关设置页面、Esc（Esc 时焦点回色块）。 */
 (function () {
   "use strict";
@@ -12,14 +12,20 @@
   var button = window.__fenbiUi.button;
   /* 8 种预设色（色值是设计定下的，和默认的 3 种同一套）：[色值, 名字]。 */
   var PRESETS = [["#ffd8a8", "橙"], ["#fff1a6", "黄"], ["#c3f0c8", "绿"], ["#b8ecea", "青"], ["#c4dcff", "蓝"], ["#dfd2ff", "紫"], ["#ffc9de", "粉"], ["#e3e5ea", "灰"]];
-  /* 存进设置的颜色格式：小写 #rrggbb。 */
-  var COLOR_FORMAT = /^#[0-9a-f]{6}$/;
   var CHECK_ICON = [12, 12, 1.8, ["m2.5 6.4 2.3 2.3 4.7-5.2"]];
 
   /* 色块显示的颜色：样式表按 --c 画。 */
   function swatch(node, color) {
     if (node.style.setProperty) node.style.setProperty("--c", color);
     else node.style["--c"] = color;
+  }
+
+  /* 颜色合不合取值规则里的写法（highlight.colors：前缀加几位规定的字符，现在是小写 #rrggbb）。 */
+  function validColor(color, rule) {
+    var digits = color.slice(rule.prefix.length);
+    if (color.indexOf(rule.prefix) !== 0 || digits.length !== rule.digitCount) return false;
+    for (var i = 0; i < digits.length; i++) if (rule.digits.indexOf(digits.charAt(i)) < 0) return false;
+    return true;
   }
 
   /* 预设色报名字，别的都是「自定义」。 */
@@ -82,7 +88,7 @@
     });
 
     function setColor(i, color) {
-      if (i < 0 || !COLOR_FORMAT.test(color)) return;
+      if (i < 0 || !validColor(color, ctx.rules().highlight.colors)) return;
       ctx.change("highlight", function (next) {
         next.highlight.colors[i] = color;
       });

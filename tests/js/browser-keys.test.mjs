@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { boot, bootToolbar, DEFAULT_SETTINGS, pageSource, press } from "../support/boot.mjs";
+import { boot, bootToolbar, DEFAULT_SETTINGS, pageSource, press, SETTINGS_RULES } from "../support/boot.mjs";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const clone = (value) => structuredClone(value);
@@ -208,7 +208,7 @@ async function bootSettings({ platform = "MacIntel", current = DEFAULT_SETTINGS 
     invoke(command, args) {
       if (command === "toolbar_state") return Promise.resolve([1, false, false, true]);
       if (command === "settings_info") return Promise.resolve(["0.2.0", null]);
-      if (command === "feature_settings") return Promise.resolve([clone(current), clone(DEFAULT_SETTINGS)]);
+      if (command === "feature_settings") return Promise.resolve([clone(current), clone(DEFAULT_SETTINGS), clone(SETTINGS_RULES)]);
       if (command === "save_feature_settings") {
         saved.push(clone(args.settings));
         return Promise.resolve(clone(args.settings));
