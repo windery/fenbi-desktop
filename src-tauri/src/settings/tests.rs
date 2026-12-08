@@ -754,7 +754,7 @@ fn the_page_script_carries_settings_as_data() {
     assert!(script.contains("\"toggleMarks\":{\"mac\":\"KeyV\",\"win\":\"KeyV\"}"));
     assert!(
         script.contains("else window.__fenbiLatestSettings = {"),
-        "早于 page-settings.js 执行时把值留给它"
+        "早于 runtime.js 执行时把值留给它"
     );
 }
 

@@ -5,7 +5,7 @@
 //!   只存「第几道题 + 题内文字偏移 + 颜色 + 最后修改时间」，不存选中的文字。先写临时文件再改名。
 //! - 粉笔页面只拿到两条窄命令：读、写**当前这份练习**（`allow-practice-marks`，单独一份 capability
 //!   `capabilities/practice-marks.json`，只给 `https://spa.fenbi.com` 上的 main WebView）。
-//!   练习由 Rust 从调用方 WebView 的当前地址认定（[`practice_of`]，和 page-settings.js 的
+//!   练习由 Rust 从调用方 WebView 的当前地址认定（[`practice_of`]，和 runtime.js 的
 //!   PRACTICE_PATH 是同一条规则，`tests/fixtures/practice-urls.json` 锁住两边一致；解析页 `/ti/exam/solution/<id>`
 //!   和练习页同一个 id，算同一份练习，只在设置里开着「解析页显示标记」时能读写）。命令带上页面发起时的
 //!   练习键只作声明：和按地址认出来的不一致（请求在路上时站点 SPA 换了练习、或地址已不是做题页）就拒绝，
@@ -22,9 +22,10 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Manager, Webview};
 
+use super::js_calls;
 use super::settings::SettingsState;
 use super::store;
-use super::toolbar::{CONTENT, TOOLBAR, require_toolbar};
+use super::toolbar::{CONTENT, TOOLBAR, require_content, require_toolbar};
 
 /// [第几道题, 题内起点偏移, 题内终点偏移, 颜色下标]
 pub type Mark = [u32; 4];
@@ -66,7 +67,7 @@ fn valid_practice(practice: &str) -> bool {
     }
 }
 
-/// 页面地址 → 练习键；不是做题页（含它的解析页）就是 None。权威判断在这里，page-settings.js 的 PRACTICE_PATH
+/// 页面地址 → 练习键；不是做题页（含它的解析页）就是 None。权威判断在这里，runtime.js 的 PRACTICE_PATH
 /// 只是同一条规则的页面侧副本。
 ///   https://spa.fenbi.com/ti/exam/exercise/<id>   练习
 ///   https://spa.fenbi.com/ti/exam/solution/<id>   这份练习的解析页：同一个 id、同一份标记（复盘时显示做题时的标记）
@@ -180,7 +181,7 @@ pub struct Policy {
 impl MarksState {
     /// 「记住标记」开着才读文件；关着就一个字节都不碰，等打开时再读（[`MarksState::activate`]）。
     pub fn load(app: &tauri::AppHandle, policy: Policy) -> Self {
-        let path = store::data_dir(app).map(|dir| dir.join("practice-marks.json"));
+        let path = store::path(app, "practice-marks.json");
         Self::open(path, policy)
     }
 
@@ -286,7 +287,6 @@ impl MarksState {
         Ok(())
     }
 
-    /// 删掉文件、清空内存，代次加一；返回新代次（推给页面，页面之后的写入带它）。
     /// 本机存了多少：(练习份数, 标记总处数)。
     /// 只数条数，不碰内容。读过文件就数内存里的；没读过（「记住标记」关着启动）就只读不存：
     /// 这是给设置页面看的，不能顺手改文件。
@@ -314,6 +314,7 @@ impl MarksState {
         )
     }
 
+    /// 删掉文件、清空内存，代次加一；返回新代次（推给页面，页面之后的写入带它）。
     fn clear(&self) -> Result<u64, String> {
         let mut inner = self.inner.lock().map_err(|e| e.to_string())?;
         if let Some(path) = self.path.as_deref() {
@@ -326,14 +327,6 @@ impl MarksState {
         inner.book = Some(Book::new());
         inner.generation += 1;
         Ok(inner.generation)
-    }
-}
-
-fn require_content(label: &str) -> Result<(), String> {
-    if label == CONTENT {
-        Ok(())
-    } else {
-        Err("仅粉笔页面可调用此命令".into())
     }
 }
 
@@ -401,15 +394,11 @@ fn policy(app: &tauri::AppHandle) -> Policy {
     }
 }
 
-/// 在工具栏的提示位上显示一句话（`toolbar.js` 的 `__fenbiShowError`）。
+/// 在工具栏的提示位上显示一句话。
 fn notify_toolbar(app: &tauri::AppHandle, text: &str) {
-    let Some(toolbar) = app.get_webview(TOOLBAR) else {
-        return;
-    };
-    let literal = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into());
-    let _ = toolbar.eval(format!(
-        "window.__fenbiShowError && window.__fenbiShowError({literal});"
-    ));
+    if let Some(toolbar) = app.get_webview(TOOLBAR) {
+        let _ = toolbar.eval(js_calls::show_error(text));
+    }
 }
 
 /// 粉笔页面：读当前这份练习的标记，回 `[代次, 实际读的练习, 标记]`。`practice` 是页面发起时的练习，
@@ -488,9 +477,7 @@ pub fn clear_practice_marks(webview: Webview, app: tauri::AppHandle) -> Result<(
             .url()
             .is_ok_and(|url| super::settings::push_allowed(&url))
     {
-        let _ = content.eval(format!(
-            "window.__fenbiClearMarks && window.__fenbiClearMarks({generation});"
-        ));
+        let _ = content.eval(js_calls::clear_marks(generation));
     }
     Ok(())
 }

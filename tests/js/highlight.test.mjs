@@ -472,6 +472,19 @@ test("鼠标在内容区里移动时离开某个元素（relatedTarget 不为空
   assert.equal(env.markCount("fenbi-mark-hover"), 1);
 });
 
+test("页面脚本造的 mousemove（isTrusted 为 false）不算鼠标位置：悬停不跟着变，清本题也不落到它指的那道", async () => {
+  const { env, q1, t1 } = await practicePage();
+  env.drag(t1, 0, 5, at(10, 10));
+  env.hover(20, 15, q1, false);
+  assert.equal(env.markCount("fenbi-mark-hover"), 0, "悬停不跟造的事件");
+  assert.equal(press(env, CLEAR).defaultPrevented, false, "清本题不落到造的事件指的那道");
+  assert.deepEqual(counts(env), [1, 0, 0]);
+  env.hover(20, 15, q1);
+  assert.equal(env.markCount("fenbi-mark-hover"), 1, "真的移过去照常悬停");
+  assert.equal(press(env, CLEAR).defaultPrevented, true);
+  assert.deepEqual(counts(env), [0, 0, 0]);
+});
+
 /* ── 换页、站点重绘 ───────────────────────────────────── */
 
 test("站点换页（SPA 改地址）后不按任何键：鼠标一动、页面一滚或前进后退就清掉旧页面的标记", async () => {
@@ -974,7 +987,7 @@ test("Rust 往粉笔页面推设置：每次页面加载都推，只推给粉笔
   let sites = 0;
   for (const file of ["lib.rs", "settings.rs", "marks.rs"]) {
     const source = read(`src-tauri/src/${file}`);
-    for (const match of source.matchAll(/\.eval\((settings::)?apply_script\(|__fenbiClearMarks\(\{generation\}\)/g)) {
+    for (const match of source.matchAll(/\.eval\((settings::)?apply_script\(|\.eval\(js_calls::(apply_settings|clear_marks)\(/g)) {
       sites++;
       const before = source.slice(Math.max(0, match.index - 400), match.index);
       assert.match(before, /push_allowed\(/, `${file} 里往内容 WebView 推「${match[0]}」之前要先过 settings::push_allowed（只推给粉笔来源的文档）`);
@@ -1212,9 +1225,9 @@ test("#3 站点改版、页面上没有题目容器时画着的标记：Shift+De
   assert.deepEqual(store.get(A), [[0, 0, 5, 0]], "存档里看不见的那条还在");
 });
 
-test("#5 文档一提交 Rust 就推设置（Finished 一直不来，例如挂着一张加载不完的图片）：划词照常可用；推送早于 page-settings.js 执行时也接得住", async () => {
-  const settingsRs = readFileSync(path.join(REPO_ROOT, "src-tauri/src/settings.rs"), "utf8");
-  const template = /const APPLY_TEMPLATE: &str = "(.*)";/.exec(settingsRs)[1];
+test("#5 文档一提交 Rust 就推设置（Finished 一直不来，例如挂着一张加载不完的图片）：划词照常可用；推送早于 runtime.js 执行时也接得住", async () => {
+  const jsCallsRs = readFileSync(path.join(REPO_ROOT, "src-tauri/src/js_calls.rs"), "utf8");
+  const template = /const APPLY_TEMPLATE: &str = "(.*)";/.exec(jsCallsRs)[1];
   const applyScript = (settings) => template.replaceAll("__SETTINGS__", JSON.stringify(settings));
 
   // 推送在 initialization_script 之后到（macOS / Linux 的提交时刻）
@@ -1226,7 +1239,7 @@ test("#5 文档一提交 Rust 就推设置（Finished 一直不来，例如挂�
   assert.equal(press(late, H).defaultPrevented, true, "按 Rust 推来的新设置（选中后按键）标记");
   assert.deepEqual(counts(late), [1, 0, 0]);
 
-  // 推送比 page-settings.js 还早（平台先跑了 eval）：值留在页面里，page-settings.js 一开始接过去
+  // 推送比 runtime.js 还早（平台先跑了 eval）：值留在页面里，runtime.js 一开始接过去
   const early = await bootHighlight({ finished: false, preload: applyScript(KEY_MODE) });
   const t2 = early.textNode(early.element("p", "", early.element("app-ti")));
   early.select(t2, 0, 5, at(10, 10));

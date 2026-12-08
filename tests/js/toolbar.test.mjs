@@ -652,9 +652,9 @@ test("Rust 让工具栏提示一句（标记没保存上）：展开时在状态
   assert.equal(label.textContent, "展开");
   assert.equal(label.getAttribute("data-kind"), "hint");
 
-  // Rust 那边写盘失败时就是调这个入口（marks.rs 的 notify_toolbar）
-  const rust = readFileSync(path.join(REPO_ROOT, "src-tauri/src/marks.rs"), "utf8");
-  assert.match(rust, /window\.__fenbiShowError && window\.__fenbiShowError\(/);
+  // Rust 那边写盘失败时就是调这个入口（marks.rs 的 notify_toolbar，脚本在 js_calls.rs）
+  const rust = readFileSync(path.join(REPO_ROOT, "src-tauri/src/js_calls.rs"), "utf8");
+  assert.match(rust, /call\("__fenbiShowError"/);
 });
 
 test("粉笔页面操作的回应（page_hint）：只认 HINTS 里的几种，按当前键位拼文案，过一会儿自己撤掉", async () => {
