@@ -1212,7 +1212,7 @@ test("#3 站点改版、页面上没有题目容器时画着的标记：Shift+De
   assert.deepEqual(store.get(A), [[0, 0, 5, 0]], "存档里看不见的那条还在");
 });
 
-test("#5 文档一提交 Rust 就推设置（Finished 一直不来，例如挂着一张加载不完的图片）：划词照常可用；推送早于 page-settings.js 执行时也接得住", async () => {
+test("#5 文档一提交 Rust 就推设置（Finished 一直不来，例如挂着一张加载不完的图片）：划词照常可用；推送早于 runtime.js 执行时也接得住", async () => {
   const settingsRs = readFileSync(path.join(REPO_ROOT, "src-tauri/src/settings.rs"), "utf8");
   const template = /const APPLY_TEMPLATE: &str = "(.*)";/.exec(settingsRs)[1];
   const applyScript = (settings) => template.replaceAll("__SETTINGS__", JSON.stringify(settings));
@@ -1226,7 +1226,7 @@ test("#5 文档一提交 Rust 就推设置（Finished 一直不来，例如挂�
   assert.equal(press(late, H).defaultPrevented, true, "按 Rust 推来的新设置（选中后按键）标记");
   assert.deepEqual(counts(late), [1, 0, 0]);
 
-  // 推送比 page-settings.js 还早（平台先跑了 eval）：值留在页面里，page-settings.js 一开始接过去
+  // 推送比 runtime.js 还早（平台先跑了 eval）：值留在页面里，runtime.js 一开始接过去
   const early = await bootHighlight({ finished: false, preload: applyScript(KEY_MODE) });
   const t2 = early.textNode(early.element("p", "", early.element("app-ti")));
   early.select(t2, 0, 5, at(10, 10));

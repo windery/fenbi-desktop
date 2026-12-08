@@ -334,7 +334,7 @@ fn build_window(
                 // Started 在三个平台上都是新文档已经提交的时候（macOS didCommitNavigation、
                 // Windows ContentLoading、Linux Committed），这时就推，不等 Finished：页面上挂着一张
                 // 迟迟加载不完的图片时 Finished 一直不来，划词会一直不能用。Finished 再补推一次。
-                // 划词脚本收到推送之前不处理输入（page-settings.js 的 ready），整页重载后不会用旧设置。
+                // 划词脚本收到推送之前不处理输入（runtime.js 的 ready），整页重载后不会用旧设置。
                 // 站外文档（主 WebView 的同窗导航可以离开粉笔域）不推。
                 if settings::push_allowed(payload.url()) {
                     let current = w.state::<settings::SettingsState>().current();

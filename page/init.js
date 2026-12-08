@@ -183,7 +183,7 @@
   var SPLIT_CONTAINER =
     ".solution-choice-container:has(> app-question-choice):has(> app-solution-overall):has(> app-result-common)";
 
-  /* 开关、左栏占比来自设置页面（settings.rs 的 split，page-settings.js 推过来），改了立即重写这条样式。
+  /* 开关、左栏占比来自设置页面（settings.rs 的 split，runtime.js 推过来），改了立即重写这条样式。
    * 关掉时样式为空，页面退回站点原来的上下排。窗口内容区至少 SPLIT_MIN_WIDTH 宽才分栏：负责人定的固定值，
    * 不给设置（1080p 150% 缩放的笔记本正好 1280）；设置页面「左右分栏」下面的提示写的是同一个数（feature-settings.js）。 */
   var SPLIT_MIN_WIDTH = 1280;
@@ -313,7 +313,7 @@
    * 会离开当前文档的四个（返回、前进、刷新、回题库）在多行输入（文本框、可编辑区域，例如解析页的笔记框）里
    * 提示先保存。笔记失焦后如果站点仍显示保存栏，也拦下导航。改绑为打字用的裸键时仍安静地交给输入框。
    * 只认用户真的按的键（isTrusted）：页面脚本造的键盘事件不能借包装层刷新、跳走。
-   * Rust 会推设置的粉笔文档，在收到这个文档的第一次推送（page-settings.js 的 ready）之前不响应：
+   * Rust 会推设置的粉笔文档，在收到这个文档的第一次推送（runtime.js 的 ready）之前不响应：
    * 改键后整页重载，新文档一开始拿到的是启动时那份旧键位（WP-86 建议 2）。不推设置的文档按启动时那份。
    * ------------------------------------------------------------------ */
 

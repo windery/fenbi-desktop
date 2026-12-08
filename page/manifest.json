@@ -1,7 +1,7 @@
 {
   "scripts": [
     {
-      "file": "page-settings.js",
+      "file": "runtime.js",
       "note": "排最前：带着启动时的功能设置，并接住 Rust 之后推来的设置；后面的脚本都从它读设置和做题页的地址规则"
     },
     {
@@ -28,7 +28,7 @@
   ],
   "placeholders": {
     "__SHORTCUT_TABLE__": "快捷键表（shared/shortcuts.json 的内容），shortcuts.js 用",
-    "__FENBI_SETTINGS__": "启动时的功能设置（JSON 对象），page-settings.js 用",
+    "__FENBI_SETTINGS__": "启动时的功能设置（JSON 对象），runtime.js 用",
     "__TARGET_URL__": "跳转目标（JSON 字符串字面量，带引号），init.js 用",
     "__DEBUG__": "诊断日志开关（true / false），init.js 用"
   }
