@@ -35,22 +35,15 @@
 
 - **打开就是题库**：启动直接进题库目录页，记得你上次选的考试分类
 - **划词标记**：拖选题目文字就标上底色，交卷后在解析页也看得到
+  <br><img src="docs/images/highlight.png" width="760" alt="划词标记：三种底色，解析页也看得到">
 - **题目快捷键**：按一个键就能收藏、打开草稿、展开解析、翻题，默认作用在鼠标指着的那道题
+  <br><img src="docs/images/key-hint-favorite.png" width="348" alt="题目快捷键：悬停按钮时说明后面跟着键">
 - **解析页左右分栏**：宽屏时题目在左、解析在右
+  <br><img src="docs/images/split.png" width="760" alt="解析页左右分栏：题目在左、解析在右">
 - **页面更清爽**：隐藏顶部导航、活动横幅、会员推广这些和刷题无关的内容
 - **独立工具栏**：返回、前进、刷新、回题库，一直在窗口顶部
 - **都能自己调**：功能开关、标记颜色、快捷键都能在设置里改
 - **轻量**：安装包约 3 MB
-
-<table>
-  <tr>
-    <td colspan="2"><img src="docs/images/highlight.png" width="800" alt="划词标记：三种底色，解析页也看得到"><br><sub>划词标记：三种底色，解析页也看得到</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/split.png" width="380" alt="解析页左右分栏：题目在左、解析在右"><br><sub>解析页左右分栏：题目在左、解析在右</sub></td>
-    <td width="50%"><img src="docs/images/key-hint-favorite.png" width="348" alt="题目快捷键：悬停按钮时说明后面跟着键"><br><sub>题目快捷键：悬停按钮时说明后面跟着键</sub></td>
-  </tr>
-</table>
 
 ## 下载安装
 
