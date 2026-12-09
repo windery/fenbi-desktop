@@ -727,7 +727,7 @@ Rust 看不到页面结构，只校验记录是数字、容量不超；非选择
   跟着变了的箭头都记成用户点过的。否则试卷类里用户点开一道、全组跟着展开，自动扫描随后又把全组折回去（WP-90 建议 1）。
   折叠与否看箭头上的 `toggle-btn-active`（站点模板 `ngClass {"toggle-btn-active": collapse}`）。设置换了就清空记录按新的重来；「跟随粉笔」时一个都不点。
   没用纯 CSS：站点的折叠是 Angular 动画写的行内 `height: 0; overflow: hidden`，用 `!important` 盖住会让站点自己的箭头失灵。
-- 加进页面的只有一条 `<style data-fenbi-wrapper="question-actions">`（`app-ti { scroll-margin-top: 72px }` 让上一题 / 下一题滚过去时题号不被顶栏挡住，题目定位选「当前题」时外加当前题的焦点环）和当前题身上的 `data-fenbi-current` 属性。
+- 加进页面的只有两条样式和当前题身上的 `data-fenbi-current` 属性：`<style data-fenbi-wrapper="question-actions">`（`app-ti { scroll-margin-top: 72px }` 让上一题 / 下一题滚过去时题号不被顶栏挡住，题目定位选「当前题」时外加当前题的焦点环），和 `<style data-fenbi-wrapper="key-hints">`（按钮键位提示，由 `keyHintCss` 生成，画法见那一段的注释）。
 - `tests/js/question-actions.test.mjs` 按站点组件模板摆替身页面，断言点了哪道题的哪个按钮、拦没拦；真实页面需要登录后核对（交付说明里列了步骤）。
 
 ### UI 裁剪
@@ -1125,6 +1125,13 @@ Windows / Linux 上的等价行为**未验证**。
 
 - 做题页没有「上一题 / 下一题」按钮（整页长列表），也没有「纠错」按钮；`remove-wrong`（移除错题）会改错题本，没做快捷键
 - 脚本里处理按键的地方只有弹层的 Esc / ← / →、视频播放器的空格 / ← / →，没有字母键；题目快捷键默认的 S / N / D / M / E / J / K / A 都不和站点抢
+
+**解析页按钮的悬停说明（2026-12-08 用内置浏览器实测，已登录，一份已完成练习的解析页）**：
+
+- 收藏、草稿、标记的说明文字写在 `li` 的 `apptooltip` 属性上。悬停时粉笔在 body 下插一个 `div.tooltip`（`::after` 画小三角，`::before` 空着），鼠标移开按钮时当场删掉，所以相邻按钮之间移动不会两个说明并存。粉笔按说明框插进去之后的实际宽度算位置，所以往说明框里多加内容，它照样居中。
+- 解析折叠箭头 `.toggle-btn` 和答题卡标签 `.answer-card-tag` 没有悬停说明；答题卡标签的 `::after` 被粉笔占着。
+- 解析折叠时，`.result-common-container` 变成高 60px、`overflow: hidden`，箭头下面只剩 9px。
+- 开发版的 WKWebView 认 `:has()`。
 
 **/tiku 下旧解析组件的会员相关结构（2026-11-27 读站点当日的脚本模板得到；真实页面未核对）**：
 
