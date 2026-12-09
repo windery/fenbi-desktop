@@ -865,7 +865,8 @@ CSS 选择器只能对着**真实页面**定，`pnpm check` 证明不了它们�
 │   ├── page-bundle.mjs     # 页面脚本包的 Node 这一侧：测试和 build-ui 按清单 / index.html 拼脚本
 │   ├── build-ui.mjs        # 工具栏资源复制到 dist（共用脚本填好快捷键表）
 │   ├── check-js.mjs        # 按目录给全部脚本做语法检查
-│   └── dev-run.mjs         # pnpm dev：关掉旧实例、增量编译、启动 debug 版
+│   ├── dev-run.mjs         # pnpm dev：关掉旧实例、增量编译、启动 debug 版
+│   └── readme-shots/       # 重截 README 和发版说明的图（只在 macOS 跑，见「开发环境」）
 ├── package.json            # 只有 @tauri-apps/cli
 ├── tests/                  # JS 行为测试与模拟页面
 └── src-tauri/              # 只放 Rust 工程
@@ -1187,7 +1188,7 @@ pnpm check    # 提交前必跑
 ### 检查与测试
 
 `pnpm check` 依次跑：`pnpm build`（把本地工具栏资源复制到 `dist`，`generate_context!` 编译期读取）
-→ JS 语法检查（`scripts/check-js.mjs` 对 `page/`、`shared/`、`toolbar/`、`scripts/` 下每个脚本跑 `node --check`）→ JS 测试（`node --test`）→ `cargo fmt --check`
+→ JS 语法检查（`scripts/check-js.mjs` 对 `page/`、`shared/`、`toolbar/`、`scripts/` 下（含子目录）每个脚本跑 `node --check`）→ JS 测试（`node --test`）→ `cargo fmt --check`
 → `cargo clippy -D warnings` → Rust 测试。
 退出码如实反映失败，CI（`.github/workflows/check.yml`）调用的就是同一个入口。
 
@@ -1291,6 +1292,27 @@ const PRACTICE_URL: &str = "https://www.fenbi.com/spa/tiku/guide/catalog";
 | 事业单位 笔试-公基 | `/tiku/guide/home/sydw/sydw?labelId=4147` |
 
 但用目录页更好——它自己会恢复分类，不用你维护。
+
+### 重截 README 和发版说明的图
+
+README 和发版说明用的截图（`docs/images/` 里的 `catalog.jpg`、`highlight.png`、`split.png`）由 `scripts/readme-shots/` 的脚本截。
+脚本启动开发版，换好设置和标记，等页面就绪后按窗口截图，再打码、裁剪、压缩。
+有看得见的新功能、界面改了、粉笔改版让图过时的时候用它。
+只能在 macOS 上跑，要 Xcode Command Line Tools（编译两个 Swift 小工具）和 ffmpeg，开发版里要登录着粉笔。
+
+```bash
+node scripts/readme-shots/run.mjs dry catalog solution nomarks   # 后台试跑：只看页面能不能就绪，不截图
+node scripts/readme-shots/run.mjs real catalog solution nomarks  # 真截图
+node scripts/readme-shots/make.mjs                               # 出成品图到 .previews/readme-shots/final/
+node scripts/readme-shots/gallery.mjs                            # 出评审页，给负责人逐张看
+node scripts/readme-shots/make.mjs --apply                       # 负责人看过以后，换进 docs/images/
+```
+
+- `real` 等键盘鼠标停 20 秒后，把开发版拉到前台截一张，截完马上把前台还回去。跑之前先和负责人说好，等负责人停手。`bg` 不拉前台也能截，但窗口左上角的红黄绿圆点是灰的。
+- 原始截图、本地配置、日志、成品候选图和评审页都在 `.previews/readme-shots/`，不进 git：原始截图里有没打码的头像和练习历史。
+- 解析页那两张截的是负责人账号里的一次练习。练习地址和标记位置写在本地配置 `.previews/readme-shots/local.json`，不进仓库，格式见 `run.mjs` 开头的注释。
+- `make.mjs` 里打码和裁剪的框，是照探针报回的元素位置量的。粉笔改版、换了题、截图时的窗口大小变了，都要先 `dry` 一遍，照新位置重量。
+- 场景、模式和输出的细节见各脚本开头的注释。
 
 ### 独立工具栏迁移验收
 
