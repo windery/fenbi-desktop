@@ -9,10 +9,10 @@ edition = "2024"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
-# The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
+# 库名带 `_lib` 后缀，免得和 bin 同名。
+# 只编 rlib：staticlib / cdylib 是 Tauri 给 iOS / Android 留的，本项目只出桌面版。理由见 docs/adr/0013。
 name = "fenbi_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
