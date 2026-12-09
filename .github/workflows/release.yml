@@ -144,10 +144,12 @@ jobs:
           # 会被当字面量原样输出。这里用 [name]（productName）作基名。
           # 中文的 productName 只在"应用显示名"里保留，下载文件名走 ASCII。
           assetNamePattern: "fenbi-desktop_[version]_[platform]_[arch][setup].[ext]"
+          # 每版共用的固定段；「本版更新」在草稿里手动加在最前面再公开。
+          # 用法不在这里写，指到 README「使用」，免得两边各写一份、这边过时。
           releaseBody: |
-            粉笔题库桌面版。三平台产物见下方 Assets。
-
             ## 安装
+
+            安装包在下方 Assets 里。
 
             **macOS**：下载 `.dmg`，拖进「应用程序」。
             无 Apple 开发者签名，首次打开提示「无法验证开发者」时：macOS 15 及以上到「系统设置 → 隐私与安全性」点「仍要打开」；macOS 14 及以下**右键 →「打开」**。
@@ -157,13 +159,9 @@ jobs:
 
             **Linux**：`.AppImage` 加执行权限直接运行；`.deb` / `.rpm` 用系统包管理器装。
 
-            ## 用法
-
-            打开即进题库目录页，上次选的分类会自动恢复。
-            未登录会弹登录框，登录一次后通常不用再登（会话本身由粉笔网站控制）。
-            快捷键 `Cmd/Ctrl + R` 刷新页面。
-
             macOS 日常在用；Windows 和 Linux 能装能打开，登录和做题实机测得少。
+
+            怎么用见 [README 的「使用」](https://github.com/windery/fenbi-desktop#使用)。
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
