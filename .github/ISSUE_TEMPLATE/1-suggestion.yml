@@ -1,0 +1,43 @@
+name: 用着不顺手 / 建议
+description: 哪里用着别扭、麻烦，或者想要一个新功能
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这是个人维护的非官方客户端，题库内容和账号由粉笔网站管理，这方面的问题请联系粉笔。
+
+        这一页填写的内容会公开，任何人都能看到，请不要写账号、密码、验证码和手机号。标题用一句话概括就行，例如「标记颜色太浅」。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想改进什么
+      description: 说说你当时在做什么，哪一步觉得别扭或麻烦；想要新功能的话，说说你想用它做什么。一两句话就够。
+      placeholder: 例如：划词标记的颜色太浅，在我的屏幕上看不清标在哪里。
+    validations:
+      required: true
+  - type: textarea
+    id: wish
+    attributes:
+      label: 希望怎样改
+      description: 想不出具体做法也没关系，可以不填。
+    validations:
+      required: false
+  - type: dropdown
+    id: os
+    attributes:
+      label: 电脑是什么系统
+      options:
+        - Mac（苹果电脑）
+        - Windows
+        - Linux
+        - 不清楚
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      description: 点窗口顶部工具栏右侧的齿轮打开设置，版本号写在「关于」页，形如 v0.3.3。不知道可以不填。
+    validations:
+      required: false

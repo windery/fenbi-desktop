@@ -1,0 +1,43 @@
+name: 出问题了
+description: 例如应用打不开、点了没反应、页面显示不对、登录不上
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这是个人维护的非官方客户端，题库内容和账号由粉笔网站管理，这方面的问题请联系粉笔。
+
+        这一页填写的内容会公开，任何人都能看到，请不要写账号、密码、验证码和手机号。标题用一句话概括就行，例如「解析页按 E 没反应」。
+  - type: textarea
+    id: what
+    attributes:
+      label: 出了什么问题
+      description: 你在哪个页面做了什么，看到了什么，原本应该是什么样。
+      placeholder: 例如：在解析页按 E，解析没有展开，页面也没有任何变化。
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 电脑是什么系统
+      options:
+        - Mac（苹果电脑）
+        - Windows
+        - Linux
+        - 不清楚
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      description: 点窗口顶部工具栏右侧的齿轮打开设置，版本号写在「关于」页，形如 v0.3.3。应用打不开的话，看下载的安装包文件名，里面的数字就是版本号。
+    validations:
+      required: false
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: 截图
+      description: 可以把截图拖进这个框，也可以复制后直接粘贴。截图里有头像或手机号的话，请先遮住。没有截图可以不填。
+    validations:
+      required: false

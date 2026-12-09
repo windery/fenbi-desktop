@@ -365,7 +365,7 @@ async function bootSettings({ current = "0.1.3", newer = null, check } = {}) {
 }
 const dotShown = (env, page) => env.settingsNavDot(page).getAttribute("hidden") === null;
 
-test("「关于」页：一张卡片里是应用图标、名称、版本号、GitHub 地址和「检查更新」按钮，结果位空着；打开设置页面不自己联网", async () => {
+test("「关于」页：一张卡片里是应用图标、名称、版本号、「项目地址」「反馈问题」两个链接和「检查更新」按钮，结果位空着；打开设置页面不自己联网", async () => {
   const env = await bootSettings({ current: "0.1.3" });
   assert.equal(env.settingsCurrent(), "mark", "没有新版时不停在「关于」");
   env.settingsNav("about").click();
@@ -381,8 +381,11 @@ test("「关于」页：一张卡片里是应用图标、名称、版本号、Gi
   assert.equal(about.querySelector(".fenbi-about-name").textContent, "粉笔刷题");
   assert.equal(about.querySelector(".fenbi-about-num").textContent, "v0.1.3");
   assert.equal(env.settingsRepo().tagName, "BUTTON");
-  assert.equal(env.settingsRepo().textContent, "github.com/windery/fenbi-desktop");
-  assert.ok(about.contains(env.settingsRepo()), "GitHub 地址在「关于」那一块里");
+  assert.equal(env.settingsRepo().textContent, "项目地址");
+  assert.ok(about.contains(env.settingsRepo()), "项目地址在「关于」那一块里");
+  assert.equal(env.settingsFeedback().tagName, "BUTTON");
+  assert.equal(env.settingsFeedback().textContent, "反馈问题");
+  assert.ok(about.contains(env.settingsFeedback()), "反馈问题在「关于」那一块里");
   assert.equal(env.settingsCheck().textContent, "检查更新");
   assert.equal(env.settingsResult().textContent, "", "没有结果时结果位空着");
   assert.equal(env.settingsResult().getAttribute("role"), "status", "结果位一直在，结果出来时读屏才会播报");
@@ -454,20 +457,26 @@ test("点「下载 v…」只发一次打开发布页的命令，不带任何网
   assert.deepEqual(env.navigations, [], "不能在工具栏 WebView 自身导航");
 });
 
-test("点 GitHub 地址只发一次打开 GitHub 地址的命令，不带任何网址、不算看过新版；这条命令只授权给本地工具栏", async () => {
-  const env = await bootSettings({ newer: "0.1.4" });
-  const before = env.calls.length;
-  env.settingsRepo().click();
-  assert.deepEqual(env.calls.slice(before), [{ command: "open_repo_page", args: undefined }]);
-  await settle();
-  assert.ok(dotShown(env, "about"), "红点照旧");
-  assert.deepEqual(env.navigations, [], "不能在工具栏 WebView 自身导航");
+for (const [label, pick, command] of [
+  ["项目地址", (env) => env.settingsRepo(), "open_repo_page"],
+  ["反馈问题", (env) => env.settingsFeedback(), "open_feedback_page"],
+]) {
+  test(`点「${label}」只发一次 ${command}，不带任何网址、不算看过新版；这条命令只授权给本地工具栏`, async () => {
+    const env = await bootSettings({ newer: "0.1.4" });
+    const before = env.calls.length;
+    pick(env).click();
+    assert.deepEqual(env.calls.slice(before), [{ command, args: undefined }]);
+    await settle();
+    assert.ok(dotShown(env, "about"), "红点照旧");
+    assert.deepEqual(env.navigations, [], "不能在工具栏 WebView 自身导航");
 
-  const remoteCaps = ["src-tauri/capabilities/default.json", "src-tauri/capabilities/practice-marks.json", "src-tauri/capabilities/dev/loopback.json"]
-    .map((file) => readFileSync(path.join(REPO_ROOT, file), "utf8"));
-  assert.ok(remoteCaps.every((text) => !text.includes("allow-open-repo-page")));
-  assert.match(readFileSync(path.join(REPO_ROOT, "src-tauri/capabilities/toolbar.json"), "utf8"), /allow-open-repo-page/);
-});
+    const permission = "allow-" + command.replaceAll("_", "-");
+    const remoteCaps = ["src-tauri/capabilities/default.json", "src-tauri/capabilities/practice-marks.json", "src-tauri/capabilities/dev/loopback.json"]
+      .map((file) => readFileSync(path.join(REPO_ROOT, file), "utf8"));
+    assert.ok(remoteCaps.every((text) => !text.includes(permission)));
+    assert.ok(readFileSync(path.join(REPO_ROOT, "src-tauri/capabilities/toolbar.json"), "utf8").includes(`"${permission}"`));
+  });
+}
 
 test("关掉设置页面再打开，「已是最新」和「检查失败」不再显示（重开仍停在「关于」）", async () => {
   for (const check of [() => Promise.resolve(null), () => Promise.reject(new Error("超时"))]) {

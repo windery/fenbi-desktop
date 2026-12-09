@@ -965,10 +965,16 @@ fieldset:disabled .fenbi-well {
   font-variant-numeric: tabular-nums;
 }
 
-/* GitHub 地址：版本号下面一行链接，字和名称左边对齐。 */
-.fenbi-about-repo {
-  display: block;
+/* 「项目地址 · 反馈问题」：版本号下面一行两个链接，第一个字和名称左边对齐。 */
+.fenbi-about-links {
+  display: flex;
+  align-items: center;
   margin: 2px 0 0 -4px;
+}
+
+.fenbi-about-sep {
+  color: var(--sub);
+  font-size: 12px;
 }
 
 .fenbi-about-result:not(:empty) {

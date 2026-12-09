@@ -1,4 +1,4 @@
-/* 设置页面「关于」页：页标题和一张卡片。卡片里的内容（应用图标、名称、版本号和检查结果、GitHub 地址、检查更新 / 下载按钮）
+/* 设置页面「关于」页：页标题和一张卡片。卡片里的内容（应用图标、名称、版本号和检查结果、项目地址和反馈问题两个链接、检查更新 / 下载按钮）
  * 由 toolbar.js 画好交过来（ctx.about）：版本号、新版、红点和「看过新版」都归工具栏管，这一页只负责摆。
  *
  * window.__fenbiSettingsPage.pages.about(ctx)：返回 { build(section), paint() }，由主文件（feature-settings.js）调。
