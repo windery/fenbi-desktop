@@ -1048,9 +1048,14 @@ export function createEnv(options = {}) {
       return document.querySelectorAll(".fenbi-settings-back")[0] ?? null;
     },
 
-    /** 「关于」页上的 GitHub 地址。 */
+    /** 「关于」页上的「项目地址」。 */
     settingsRepo() {
       return document.querySelectorAll(".fenbi-about-repo")[0] ?? null;
+    },
+
+    /** 「关于」页上的「反馈问题」。 */
+    settingsFeedback() {
+      return document.querySelectorAll(".fenbi-about-feedback")[0] ?? null;
     },
 
     /** 侧栏里某一页的那一项（mark / review / keys / about）。 */

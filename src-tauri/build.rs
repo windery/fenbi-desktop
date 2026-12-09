@@ -39,6 +39,7 @@ fn main() {
                 "mark_update_seen",
                 "open_release_page",
                 "open_repo_page",
+                "open_feedback_page",
             ])),
     )
     .expect("生成 Tauri 权限失败")

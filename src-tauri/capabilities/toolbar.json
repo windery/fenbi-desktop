@@ -18,6 +18,7 @@
     "allow-check-update",
     "allow-mark-update-seen",
     "allow-open-release-page",
-    "allow-open-repo-page"
+    "allow-open-repo-page",
+    "allow-open-feedback-page"
   ]
 }

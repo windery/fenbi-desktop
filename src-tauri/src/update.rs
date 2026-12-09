@@ -14,8 +14,11 @@ use tauri::Manager;
 /// 发布页。检查更新请求它，下载新版也只打开它。
 pub const RELEASES_URL: &str = "https://github.com/windery/fenbi-desktop/releases/latest";
 
-/// GitHub 地址：本仓库在 GitHub 上的首页。「关于」页上显示它，点了只打开它。
+/// 项目地址：本仓库在 GitHub 上的首页。「关于」页上的「项目地址」点了只打开它。
 pub const REPO_URL: &str = "https://github.com/windery/fenbi-desktop";
+
+/// 反馈页：本仓库在 GitHub 上新建议题、先挑模板的那一页。「关于」页上的「反馈问题」点了只打开它。
+pub const FEEDBACK_URL: &str = "https://github.com/windery/fenbi-desktop/issues/new/choose";
 
 const TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -227,11 +230,18 @@ pub fn open_release_page(webview: tauri::Webview) -> Result<(), String> {
     open::that_detached(RELEASES_URL).map_err(|e| e.to_string())
 }
 
-/// 「关于」页上的 GitHub 地址：让系统浏览器打开本仓库首页。网址写死，界面传不进别的。
+/// 「关于」页上的「项目地址」：让系统浏览器打开本仓库首页。网址写死，界面传不进别的。
 #[tauri::command]
 pub fn open_repo_page(webview: tauri::Webview) -> Result<(), String> {
     require_toolbar(webview.label())?;
     open::that_detached(REPO_URL).map_err(|e| e.to_string())
+}
+
+/// 「关于」页上的「反馈问题」：让系统浏览器打开反馈页。网址写死，界面传不进别的。
+#[tauri::command]
+pub fn open_feedback_page(webview: tauri::Webview) -> Result<(), String> {
+    require_toolbar(webview.label())?;
+    open::that_detached(FEEDBACK_URL).map_err(|e| e.to_string())
 }
 
 /// 启动时查一次。在后台线程里跑，失败不出提示。

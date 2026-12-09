@@ -305,7 +305,7 @@
     return dialog;
   }
 
-  /* 「关于」：图标、名称、版本号，检查更新的结果跟在版本号后面，下面一行 GitHub 地址；有新版时按钮换成「下载 v…」。会变的部分留在 card 里，由 paintCard 填。 */
+  /* 「关于」：图标、名称、版本号，检查更新的结果跟在版本号后面，下面一行「项目地址 · 反馈问题」两个链接；有新版时按钮换成「下载 v…」。会变的部分留在 card 里，由 paintCard 填。 */
   function buildAbout() {
     var wrap = el("div", "fenbi-about");
     var image = el("img", "fenbi-about-icon");
@@ -320,13 +320,11 @@
     /* 结果的位置一直在，读屏软件才会在结果出来时播报。 */
     var result = line.appendChild(el("span", "fenbi-about-result"));
     result.setAttribute("role", "status");
-    /* 网址写死在 Rust（open_repo_page），这里只显示、不传网址。 */
-    var repo = text.appendChild(el("button", "fenbi-link fenbi-about-repo", "github.com/windery/fenbi-desktop"));
-    repo.setAttribute("type", "button");
-    repo.addEventListener("click", function () {
-      clearError();
-      call("open_repo_page").catch(report);
-    });
+    /* 两个链接的网址都写死在 Rust（open_repo_page / open_feedback_page），这里只发命令、不传网址。 */
+    var links = text.appendChild(el("div", "fenbi-about-links"));
+    links.appendChild(aboutLink("fenbi-about-repo", "项目地址", "open_repo_page"));
+    links.appendChild(el("span", "fenbi-about-sep", "·")).setAttribute("aria-hidden", "true");
+    links.appendChild(aboutLink("fenbi-about-feedback", "反馈问题", "open_feedback_page"));
     var button = el("button", "fenbi-btn fenbi-check");
     button.setAttribute("type", "button");
     button.addEventListener("click", function () {
@@ -339,6 +337,16 @@
     card = { version: version, result: result, button: button };
     paintCard();
     return wrap;
+  }
+
+  function aboutLink(className, label, command) {
+    var link = el("button", "fenbi-link " + className, label);
+    link.setAttribute("type", "button");
+    link.addEventListener("click", function () {
+      clearError();
+      call(command).catch(report);
+    });
+    return link;
   }
 
   var RESULTS = {

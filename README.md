@@ -12,7 +12,7 @@
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[下载安装](#下载安装) · [使用](#使用) · [隐私与安全](#隐私与安全) · [常见问题](#常见问题) · [参与开发](#参与开发)
+[下载安装](#下载安装) · [使用](#使用) · [隐私与安全](#隐私与安全) · [常见问题](#常见问题) · [反馈](https://github.com/windery/fenbi-desktop/issues/new/choose) · [参与开发](#参与开发)
 
 <br>
 

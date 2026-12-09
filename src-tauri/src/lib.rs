@@ -215,6 +215,7 @@ pub fn run() {
             update::mark_update_seen,
             update::open_release_page,
             update::open_repo_page,
+            update::open_feedback_page,
             #[cfg(debug_assertions)]
             login_watch::debug_request_logout,
         ])
