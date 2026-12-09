@@ -63,6 +63,13 @@
 
 ## 文档
 
+文档只写代码里看不出来的：为什么这样做、边界在哪、用户看到的样子、站点事实。
+
+- 代码和注释说得清的（画法、数值、选择器、实现步骤），文档里写一句它在代码的哪里。例如「画法和数值见 `page/question-actions.js` 的 `keyHintCss` 注释」。
+- 防的是：同一件事在代码和文档里各写一遍，改代码时漏改文档，文档越写越长。
+
+各份文档写什么：
+
 - 使用说明与安装：[README.md](README.md)
 - 实现细节、站点事实、排查手册、发布流程：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 待办与优先级：`docs/issues/` 下的本地议题，操作约定见 `docs/agents/issue-tracker.md`
