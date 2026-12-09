@@ -1,0 +1,4 @@
+# macOS 开发编译不保留每次编译的 .o：rustc 1.88 起它们会无限堆积（rust-lang/rust#161824）。
+# 不能写进 Cargo.toml 的 [profile.dev]：Windows MSVC 不接受 off。理由见 docs/adr/0012。
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "split-debuginfo=off"]
